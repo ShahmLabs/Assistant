@@ -1,8 +1,96 @@
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index d30c87c..47ff8a4 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -41,4 +41,4 @@ libc = "0.2"
+ gtk = "0.19"
+ 
+ [target.'cfg(windows)'.dependencies]
+-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
++windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
 diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
-index 9fbc456..de10732 100644
+index 9fbc456..38e6cc4 100644
 --- a/src-tauri/src/app.rs
 +++ b/src-tauri/src/app.rs
-@@ -798,6 +798,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+@@ -40,6 +40,23 @@ use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
+ use crate::shortcuts::{self, Platform};
+ use crate::update::{self, CheckError, Curl, Os, Update, Version};
+ 
++#[cfg(windows)]
++#[path = "floating.rs"]
++mod floating;
++
++#[tauri::command]
++fn overlay_menu(app: AppHandle) -> Result<(), String> {
++    #[cfg(windows)]
++    floating::menu(&app).map_err(|e| e.to_string())?;
++    Ok(())
++}
++
++#[tauri::command]
++fn overlay_hover(app: AppHandle, hover: bool, reduced: bool) {
++    #[cfg(windows)]
++    floating::hover(&app, hover, reduced);
++}
++
+ const BAR: &str = "bar";
+ const INK: &str = "ink";
+ const SETTINGS: &str = "settings";
+@@ -121,6 +138,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
+     let fake = env_fake || settings.model.is_demo();
+     let mut invocation = Invocation::bridge(dir, fake, windows);
+     invocation.env.extend(settings.model.env());
++    if windows { invocation.env.push(("COMPUTER_USE_OPENSKYDIVE_BAR".into(), "1".into())); }
+     if !settings.confirm_risky {
+         invocation.args.push("--no-confirm".into());
+     }
+@@ -221,6 +239,11 @@ fn with_app_notes(core: &Core, line: String) -> String {
+ fn place_bar(app: AppHandle, width: f64, height: f64) {
+     let Some(bar) = window(&app, BAR) else { return };
+     let core = app.state::<Core>();
++    #[cfg(windows)]
++    if let Some((area, _)) = work_area(&bar) {
++        let (w,h) = clamp_size(area,width.ceil(),height.ceil());
++        return floating::place(&app, &bar, area, w, h);
++    }
+     let appearance = core.store.load().appearance;
+     // The popover hangs from the tray icon, so a spot dragged in another style does not apply to it.
+     let spot = (*core.spot.lock().unwrap()).filter(|_| appearance != Appearance::Popover);
+@@ -311,6 +334,8 @@ fn save_spot(core: &Core) {
+ 
+ #[tauri::command]
+ fn show_bar(app: AppHandle) {
++    #[cfg(windows)]
++    if floating::hidden(&app) { return; }
+     if let Some(bar) = window(&app, BAR) {
+         let _ = bar.show();
+     }
+@@ -325,6 +350,8 @@ fn hide_bar(app: AppHandle) {
+ 
+ #[tauri::command]
+ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
++    #[cfg(windows)]
++    if floating::hidden(&app) { return; }
+     core.focus.lock().unwrap().remember();
+     if let Some(bar) = window(&app, BAR) {
+         let _ = bar.show();
+@@ -506,8 +533,14 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
+     let change = ring::change(*held, marks);
+     *held = marks;
+     drop(held);
++    #[cfg(windows)]
++    if floating::hidden(&app) { return; }
++    apply_marks(&app, change);
++}
++
++fn apply_marks(app: &AppHandle, change: ring::Change) {
+     if let Some(next) = change.ring {
+-        show_ring(&app, next);
++        show_ring(app, next);
+     }
+     if let Some(wanted) = change.ink {
+         if let Some(ink) = app.get_webview_window(INK) {
+@@ -798,6 +831,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
  
  /// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
  /// The glass is square here; `round_corners` clips the whole window, anti-aliased.
@@ -10,7 +98,7 @@ index 9fbc456..de10732 100644
  fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
      use tauri::window::{Effect, EffectState, EffectsBuilder};
      let effect = if cfg!(target_os = "macos") {
-@@ -822,8 +823,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+@@ -822,8 +856,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
          // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
          .content_protected(hidden_from_capture())
          .accept_first_mouse(true)
@@ -22,11 +110,471 @@ index 9fbc456..de10732 100644
      // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
      // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
      // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
+@@ -1097,7 +1132,7 @@ const MASCOT_MARGIN: f64 = 16.0;
+ /// Shows Beebou in the bottom-right corner of the screen, or hides it.
+ fn show_mascot(app: &AppHandle, on: bool) {
+     let Some(mascot) = window(app, MASCOT) else { return };
+-    if !on {
++    if !on || cfg!(windows) {
+         let _ = mascot.hide();
+         return;
+     }
+@@ -1137,6 +1172,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
+     };
+     menu.separator()
+         .text("open", "Open openSkydive")
++        .text("reset-hidden", "Forget hidden apps")
+         .text("history", "History")
+         .text("settings", "Settings…")
+         .text("welcome", "Permissions and key…")
+@@ -1181,6 +1217,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+                 eprintln!("openSkydive: {error}");
+             }
+         }
++        #[cfg(windows)]
++        "reset-hidden" => floating::forget(app),
+         "quit" => app.exit(0),
+         _ => {}
+     })
+@@ -1469,7 +1507,11 @@ pub fn run() {
+                     .unwrap_or(data.join("mcp.json")),
+                 marks: Mutex::new(Marks::default()),
+             });
++            #[cfg(windows)]
++            floating::register(&handle, data.join("hidden-apps.json"));
+             build_overlay_windows(&handle)?;
++            #[cfg(windows)]
++            floating::start(&handle);
+             build_tray(&handle)?;
+             let settings = handle.state::<Core>().store.load();
+             bind_shortcuts(&handle, &settings);
+@@ -1491,6 +1533,8 @@ pub fn run() {
+         })
+         .invoke_handler(tauri::generate_handler![
+             send_command,
++            overlay_menu,
++            overlay_hover,
+             place_bar,
+             begin_bar_drag,
+             drag_bar,
+diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
+new file mode 100644
+index 0000000..f0504ce
+--- /dev/null
++++ b/src-tauri/src/floating.rs
+@@ -0,0 +1,356 @@
++//! Windows foreground policy and motion for the single overlay window.
++use super::*;
++use std::{collections::BTreeSet, fs, time::Duration};
++use windows_sys::Win32::{
++    Foundation::{CloseHandle, HWND, RECT},
++    Graphics::{
++        Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
++        Gdi::*,
++    },
++    System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
++    UI::WindowsAndMessaging::*,
++};
++
++#[derive(Default)]
++struct Policy {
++    app: String,
++    once: Option<String>,
++    saved: BTreeSet<String>,
++    fullscreen: bool,
++    desktop: bool,
++}
++
++impl Policy {
++    fn hidden(&self) -> bool {
++        self.fullscreen || self.once.as_ref() == Some(&self.app) || self.saved.contains(&self.app)
++    }
++
++    fn foreground(&mut self, app: String) {
++        if self.app != app {
++            self.once = None;
++            self.app = app;
++        }
++    }
++}
++
++#[derive(Default)]
++struct Motion {
++    bounds: Option<(Area, f64, f64)>,
++    hover: bool,
++    reduced: bool,
++}
++
++pub(super) struct Floating {
++    policy: Mutex<Policy>,
++    motion: Mutex<Motion>,
++    file: PathBuf,
++    hidden: AtomicBool,
++}
++
++pub(super) fn hidden(app: &AppHandle) -> bool {
++    app.state::<Floating>().hidden.load(Ordering::Relaxed)
++}
++
++fn executable(pid: u32) -> Option<String> {
++    let mut path = [0u16; 1024];
++    let mut len = path.len() as u32;
++    unsafe {
++        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
++        if process.is_null() {
++            return None;
++        }
++        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
++        CloseHandle(process);
++        if ok == 0 {
++            return None;
++        }
++    }
++    let path = String::from_utf16_lossy(&path[..len as usize]);
++    Some(PathBuf::from(path).file_stem()?.to_string_lossy().to_lowercase())
++}
++
++fn class(hwnd: HWND) -> String {
++    let mut buf = [0u16; 96];
++    let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
++    String::from_utf16_lossy(&buf[..n as usize])
++}
++
++fn shell(name: &str) -> bool {
++    matches!(name, "WorkerW" | "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
++}
++
++#[derive(Default)]
++struct Survey {
++    visible: bool,
++    fullscreen: bool,
++}
++
++unsafe extern "system" fn visible_app(hwnd: HWND, found: isize) -> i32 {
++    if IsWindowVisible(hwnd) == 0
++        || IsIconic(hwnd) != 0
++        || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
++    {
++        return 1;
++    }
++    let mut pid = 0;
++    GetWindowThreadProcessId(hwnd, &mut pid);
++    if pid == std::process::id() || shell(&class(hwnd)) || GetWindowTextLengthW(hwnd) == 0 {
++        return 1;
++    }
++    let mut cloaked = 0u32;
++    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&mut cloaked as *mut u32).cast(), 4);
++    if cloaked != 0 {
++        return 1;
++    }
++    let survey = &mut *(found as *mut Survey);
++    survey.visible = true;
++    let mut rect: RECT = std::mem::zeroed();
++    let mut info: MONITORINFO = std::mem::zeroed();
++    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
++    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
++    survey.fullscreen = GetMonitorInfoW(monitor, &mut info) != 0
++        && GetWindowRect(hwnd, &mut rect) != 0
++        && rect.left <= info.rcMonitor.left
++        && rect.top <= info.rcMonitor.top
++        && rect.right >= info.rcMonitor.right
++        && rect.bottom >= info.rcMonitor.bottom
++        && (GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION
++            || (rect.left == info.rcMonitor.left && rect.top == info.rcMonitor.top));
++    i32::from(!survey.fullscreen)
++}
++
++fn inspect(policy: &mut Policy, last_pid: &mut u32) {
++    unsafe {
++        let mut survey = Survey::default();
++        EnumWindows(Some(visible_app), (&mut survey as *mut Survey) as isize);
++        policy.fullscreen = survey.fullscreen;
++        let hwnd = GetForegroundWindow();
++        if hwnd.is_null() {
++            return;
++        }
++        let mut pid = 0;
++        GetWindowThreadProcessId(hwnd, &mut pid);
++        if pid == std::process::id() {
++            return;
++        }
++        let name = class(hwnd);
++        if matches!(name.as_str(), "#32768" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
++            return;
++        }
++        if shell(&name) {
++            policy.foreground(String::new());
++            *last_pid = 0;
++            policy.desktop = !survey.visible;
++            return;
++        }
++        policy.desktop = false;
++        if pid != *last_pid {
++            policy.foreground(executable(pid).unwrap_or_default());
++            *last_pid = pid;
++        }
++    }
++}
++
++pub(super) fn place(app: &AppHandle, bar: &WebviewWindow, area: Area, w: f64, h: f64) {
++    let state = app.state::<Floating>();
++    let mut motion = state.motion.lock().unwrap();
++    if motion.bounds == Some((area, w, h)) {
++        return;
++    }
++    motion.bounds = Some((area, w, h));
++    drop(motion);
++    let _ = bar.set_size(LogicalSize::new(w, h));
++}
++
++pub(super) fn hover(app: &AppHandle, hover: bool, reduced: bool) {
++    let state = app.state::<Floating>();
++    let mut motion = state.motion.lock().unwrap();
++    motion.hover = hover;
++    motion.reduced = reduced;
++}
++
++fn reveal(bar: &WebviewWindow) {
++    if let Ok(handle) = bar.hwnd() {
++        unsafe {
++            ShowWindow(handle.0, SW_SHOWNOACTIVATE);
++        }
++    }
++}
++
++fn run(app: AppHandle, bar: WebviewWindow) {
++    let state = app.state::<Floating>();
++    let mut position: Option<(f64, f64)> = None;
++    let mut last_pid = 0;
++    let mut next = Instant::now();
++    let mut flight = 0.0_f64;
++    let mut desktop = false;
++    loop {
++        if Instant::now() >= next {
++            let mut p = state.policy.lock().unwrap();
++            inspect(&mut p, &mut last_pid);
++            desktop = p.desktop;
++            let hide = p.hidden();
++            drop(p);
++            if state.hidden.swap(hide, Ordering::Relaxed) != hide {
++                let handle = app.clone();
++                let _ = app.run_on_main_thread(move || {
++                    let marks = *handle.state::<Core>().marks.lock().unwrap();
++                    let marks = if hide { Marks::default() } else { marks };
++                    apply_marks(
++                        &handle,
++                        ring::Change {
++                            ring: Some(marks.ring),
++                            ink: Some(marks.ink),
++                        },
++                    );
++                    if hide {
++                        hide_bar(handle);
++                    } else if let Some(win) = window(&handle, BAR) {
++                        reveal(&win);
++                    }
++                });
++            }
++            next = Instant::now() + Duration::from_millis(240);
++        }
++        let motion = state.motion.lock().unwrap();
++        let bounds = motion.bounds;
++        let hover = motion.hover;
++        let reduced = motion.reduced;
++        drop(motion);
++        let mut delay = 65;
++        if let Some((a, w, _)) = bounds.filter(|_| !hidden(&app)) {
++            let orb = w <= 60.0;
++            let flying = desktop && orb && !reduced;
++            if !flying {
++                flight = 0.0;
++            }
++            let target = if !orb {
++                bar_origin(a, w)
++            } else {
++                if flying && !hover {
++                    flight += 0.032;
++                }
++                (
++                    a.x + 16.0 + (a.w - w - 32.0) * (1.0 - (flight * 0.24).cos()) * 0.45,
++                    a.y + 16.0 + (a.h - w - 32.0) * (1.0 - (flight * 0.39).cos()) * 0.38,
++                )
++            };
++            let (x, y) = position.unwrap_or(target);
++            let dist = (target.0 - x).hypot(target.1 - y);
++            let point = if reduced || dist < 1.0 {
++                target
++            } else if flying && hover {
++                (x, y)
++            } else {
++                (x + (target.0 - x) * 0.23, y + (target.1 - y) * 0.23)
++            };
++            if position != Some(point) {
++                let _ = bar.set_position(LogicalPosition::new(point.0.round(), point.1.round()));
++                if position.is_none() {
++                    reveal(&bar);
++                }
++                position = Some(point);
++            }
++            if flying && !hover {
++                delay = 32;
++            } else if !flying && dist >= 1.0 {
++                delay = 16;
++            }
++        }
++        std::thread::sleep(Duration::from_millis(delay));
++    }
++}
++
++pub(super) fn forget(app: &AppHandle) {
++    let state = app.state::<Floating>();
++    let mut p = state.policy.lock().unwrap();
++    p.once = None;
++    p.saved.clear();
++    let _ = fs::remove_file(&state.file);
++}
++
++pub(super) fn menu(app: &AppHandle) -> tauri::Result<()> {
++    let state = app.state::<Floating>();
++    let name = state.policy.lock().unwrap().app.clone();
++    let mut menu = MenuBuilder::new(app);
++    if !name.is_empty() {
++        let label = name.trim_end_matches("64").replace('&', "&&");
++        menu = menu
++            .text(format!("once:{name}"), format!("Hide once for {label}"))
++            .text(format!("always:{name}"), format!("Always hide for {label}"))
++            .separator();
++    }
++    let menu = menu.text("forget-hidden", "Forget hidden apps").build()?;
++    if let Some(bar) = window(app, BAR) {
++        bar.popup_menu(&menu)?;
++    }
++    Ok(())
++}
++
++pub(super) fn register(app: &AppHandle, file: PathBuf) {
++    let saved = fs::read(&file)
++        .ok()
++        .and_then(|v| serde_json::from_slice(&v).ok())
++        .unwrap_or_default();
++    app.manage(Floating {
++        file,
++        policy: Mutex::new(Policy {
++            saved,
++            ..Policy::default()
++        }),
++        motion: Mutex::default(),
++        hidden: AtomicBool::new(false),
++    });
++}
++
++pub(super) fn start(app: &AppHandle) {
++    let Some(bar) = window(app, BAR) else { return };
++    bar.on_menu_event(|win, event| {
++        let app = win.app_handle();
++        let id = event.id.as_ref();
++        if id == "forget-hidden" {
++            forget(app);
++            return;
++        }
++        let Some((mode, name)) = id.split_once(':') else { return };
++        let state = app.state::<Floating>();
++        let mut p = state.policy.lock().unwrap();
++        match mode {
++            "once" => p.once = Some(name.into()),
++            "always" => {
++                p.saved.insert(name.into());
++                if let Err(e) = fs::write(&state.file, serde_json::to_vec(&p.saved).unwrap()) {
++                    eprintln!("Cannot save hidden apps: {e}");
++                }
++            }
++            _ => {}
++        }
++    });
++    let app = app.clone();
++    std::thread::spawn(move || run(app, bar));
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn temporary_and_saved_hides_follow_focus() {
++        let mut p = Policy::default();
++        p.foreground("editor".into());
++        p.once = Some("editor".into());
++        assert!(p.hidden());
++        p.foreground("browser".into());
++        assert!(!p.hidden());
++        p.foreground("editor".into());
++        assert!(!p.hidden());
++        p.saved.insert("editor".into());
++        assert!(p.hidden());
++        p.foreground("browser".into());
++        p.fullscreen = true;
++        assert!(p.hidden());
++        p.fullscreen = false;
++        assert!(!p.hidden());
++        p.foreground("editor".into());
++        assert!(p.hidden());
++    }
++}
 diff --git a/src/main.ts b/src/main.ts
-index c4cd900..e526c86 100644
+index c4cd900..8c01450 100644
 --- a/src/main.ts
 +++ b/src/main.ts
-@@ -110,6 +110,7 @@ async function startBar(): Promise<void> {
+@@ -19,6 +19,7 @@ import { attachBarDrag } from "./ui/barDrag";
+ import { createBarSizer } from "./ui/barSizer";
+ import { createShellSync } from "./ui/shellSync";
+ import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
++import { floatingView } from "./ui/floatingView";
+ import { createView } from "./ui/view";
+ import { speechSourceFor, VoiceLink } from "./ui/voice";
+ 
+@@ -37,15 +38,22 @@ async function startBar(): Promise<void> {
+   const tauri = inTauri();
+   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
+   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
++  const platform = tauri ? String(await tauriShell.invoke("platform")) : "";
++  const floating = platform === "windows";
+   let appearance = settings?.appearance ?? "pill";
+   // The popover hangs from the tray icon; the other styles can be dragged.
+-  const movable = (): boolean => appearance !== "popover";
++  const movable = (): boolean => !floating && appearance !== "popover";
+   const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
+   markMovable();
+   const keys = await PanelKeys.load(await shortcutSource());
+-  const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
++  // The Windows window stays mounted as a small launcher between tasks.
++  const sync = tauri ? createShellSync({
++    invoke: (command, args) => floating && (command === "hide_bar" || command === "show_bar")
++      ? Promise.resolve() : tauriShell.invoke(command, args),
++  }, () => ({ quiet: appearance === "mascot" })) : () => {};
+   let controller: Controller | null = null;
+-  const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
++  const updateFloating = floating ? floatingView(root, tauriShell, () => controller?.handle({ type: "open" })) : null;
++  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, navigator.language);
+   let voice: VoiceLink | null = null;
+   const show = createView(
+     root,
+@@ -76,6 +84,7 @@ async function startBar(): Promise<void> {
+     ended: redraw,
+   });
+   const render = (state: OverlayState): void => {
++    updateFloating?.(state);
+     show(state);
+     sync(state);
+     voice.update(state);
+@@ -105,11 +114,16 @@ async function startBar(): Promise<void> {
+       for (const intent of routeRemote(request, active.current)) active.handle(intent);
+     });
+     tauriShell.listen("shortcut", (action) => {
++      if (action === "toggle" && document.documentElement.dataset["orb"] === "true") {
++        document.querySelector<HTMLButtonElement>(".orb")?.click();
++        return;
++      }
+       const intent = routeShortcut(action, active.current);
+       if (intent !== null) active.handle(intent);
      });
      attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
      // A long answer may use most of the screen before the panel scrolls.
@@ -34,8 +582,28 @@ index c4cd900..e526c86 100644
      const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
      document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
      // One path sizes the window: the root's own box, at most once a frame, only when it changed.
+@@ -117,10 +131,16 @@ async function startBar(): Promise<void> {
+       (width, height) => void tauriShell.invoke("place_bar", { width, height }),
+       (run) => requestAnimationFrame(run),
+     );
+-    new ResizeObserver(() => {
+-      const { width, height } = root.getBoundingClientRect();
++    const orb = document.querySelector<HTMLElement>(".orb");
++    const observer = new ResizeObserver(() => {
++      const { width, height } = (orb && !orb.hidden ? orb : root).getBoundingClientRect();
+       measure(width, height);
+-    }).observe(root);
++    });
++    observer.observe(root);
++    if (orb) {
++      observer.observe(orb);
++      if (!orb.hidden) void tauriShell.invoke("place_bar", { width: 48, height: 48 });
++    }
+   } else {
+     window.addEventListener("keydown", (event) => {
+       if (event.altKey && event.code === "Space") {
 diff --git a/src/styles/glass.css b/src/styles/glass.css
-index f1bd79f..51f971e 100644
+index f1bd79f..f135874 100644
 --- a/src/styles/glass.css
 +++ b/src/styles/glass.css
 @@ -1,10 +1,10 @@
@@ -93,7 +661,7 @@ index f1bd79f..51f971e 100644
 -  height: 46px;
 -  padding: 0 8px 0 12px;
 +  min-height: 32px;
-+  padding: 8px 9px 8px 14px;
++  padding: 10px 12px 10px 16px;
  }
  
  /* Six dots that say the bar can be dragged; any empty part of it drags too. */
@@ -106,7 +674,7 @@ index f1bd79f..51f971e 100644
    cursor: grab;
  }
  [data-movable="false"] .grip { display: none; }
-@@ -89,9 +82,9 @@ body {
+@@ -89,22 +82,62 @@ body {
    border-radius: 50%;
    flex: none;
    background: var(--blue);
@@ -118,18 +686,21 @@ index f1bd79f..51f971e 100644
  .dot[data-tone="amber"] { background: var(--amber); color: var(--amber); }
  .dot[data-tone="green"] { background: var(--green); color: var(--green); }
  .dot[data-tone="red"] { background: var(--red); color: var(--red); }
-@@ -99,12 +92,24 @@ body {
+ 
++.copy { flex: 1; min-width: 0; }
++.headline { display: block; font-size: 14px; font-weight: 600; line-height: 20px; }
  .title {
-   flex: 1;
-   min-width: 0;
+-  flex: 1;
+-  min-width: 0;
 -  font-size: 15px;
-+  font-size: 14px;
-+  line-height: 20px;
-   font-weight: 500;
+-  font-weight: 500;
 -  white-space: nowrap;
--  overflow: hidden;
--  text-overflow: ellipsis;
--}
++  margin: 3px 0 0;
++  font-size: 13px;
++  color: #d4d4d4;
++  line-height: 19px;
++  white-space: pre-wrap;
++  font-weight: 400;
 +  overflow-wrap: anywhere;
 +  max-height: 100px;
 +  overflow-y: auto;
@@ -138,6 +709,32 @@ index f1bd79f..51f971e 100644
 +}
 +.pill .meta { max-width: 25%; overflow: hidden; text-overflow: ellipsis; }
 +.pill .actions { gap: 6px; }
++.pill .btn.icon { background: #303030; border-color: transparent; }
++.pill .btn.icon:hover { background: #444; }
++.pill .btn.icon .glyph { width: 14px; height: 14px; }
++.pill .tag { max-width: 22%; overflow-wrap: anywhere; }
++#root[data-quiet] :is(.title, .answer, .detail, .pill .meta) { display: none; }
++[data-view="bar"] #root[hidden] { display: none; }
++[data-view="bar"] .answer { font-size: 13px; color: #ddd; }
++.orb {
++  width: 48px;
++  height: 48px;
++  padding: 3px;
++  background: #212121;
++  border: 1px solid #515151;
++  border-radius: 50%;
+   overflow: hidden;
+-  text-overflow: ellipsis;
++  cursor: pointer;
++  animation: arrive 260ms ease-out;
+ }
++.orb img { width: 100%; height: 100%; transform: translateY(-5px) scale(1.07); transition: transform 180ms ease-out; }
++.orb:hover img { transform: translateY(-5px) scale(1.14) rotate(-7deg); }
++.orb:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
++@keyframes arrive { from { opacity: 0; transform: scale(.74); } }
++@media (prefers-reduced-motion: reduce) {
++  .orb, .orb img, #root .pill, #root .panel { animation: none; transition: none; }
++}
 +.pill .btn { background: transparent; border-color: #575757; }
 +.pill .btn:hover { background: #383838; }
 +.pill .btn.primary { color: #171717; background: #fafafa; border-color: transparent; }
@@ -147,4 +744,312 @@ index f1bd79f..51f971e 100644
 +.glass .btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
  .actions { display: inline-flex; gap: 8px; flex: none; }
  .actions:empty { display: none; }
+ 
+@@ -156,6 +189,12 @@ body {
+   border-radius: 5px;
+   color: var(--meta);
+ }
++.glass .key-hint[data-symbols] { font-size: 0; display: inline-flex; align-items: center; }
++.glass .key-hint[data-symbols]::after {
++  content: attr(data-symbols);
++  font: 12px/18px "Segoe UI Symbol", "Segoe UI", sans-serif;
++  white-space: nowrap;
++}
+ .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
+ .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
+ .segment .key-hint { font-size: 10px; margin-left: 5px; }
+diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
+new file mode 100644
+index 0000000..0404da7
+--- /dev/null
++++ b/src/ui/floatingView.ts
+@@ -0,0 +1,86 @@
++import { isRunning, type OverlayState } from "../core/overlayState";
++import { el } from "./dom";
++import type { Invoker } from "./shellSync";
++
++/** The view stays mounted so a collapsed prompt keeps its draft and the last answer. */
++export function floatingView(root: HTMLElement, shell: Invoker, open: () => void) {
++  const orb = el("button", { type: "button", class: "orb", title: "Open openSkydive", "aria-label": "Open openSkydive" }, [
++    el("img", { src: "/mascot/glide-sitting.svg", alt: "", draggable: "false" }),
++  ]);
++  root.after(orb);
++  const host = document.documentElement;
++  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
++  let phase: OverlayState["phase"] = "idle";
++  let last = "";
++  let hovered = false;
++  let outputTimer = 0;
++  let idleTimer = 0;
++  let showingOutput = false;
++  const compact = (value: boolean): void => {
++    host.dataset["orb"] = String(value);
++    orb.hidden = !value;
++    root.hidden = value;
++  };
++  const schedule = (): void => {
++    window.clearTimeout(idleTimer);
++    if (showingOutput || isRunning(phase) || hovered || !orb.hidden) return;
++    if (document.hasFocus() && root.contains(document.activeElement)) return;
++    idleTimer = window.setTimeout(() => compact(true), 5000);
++  };
++  const pointer = (inside: boolean): void => {
++    hovered = inside;
++    void shell.invoke("overlay_hover", { hover: inside, reduced: motion.matches });
++    schedule();
++  };
++  for (const target of [root, orb]) {
++    target.addEventListener("pointerenter", () => pointer(true));
++    target.addEventListener("pointerleave", () => pointer(false));
++    target.addEventListener("contextmenu", (event) => {
++      event.preventDefault();
++      void shell.invoke("overlay_menu");
++    });
++  }
++  motion.addEventListener("change", () => pointer(hovered));
++  window.addEventListener("blur", schedule);
++  window.addEventListener("focus", schedule);
++  root.addEventListener("focusin", schedule);
++  root.addEventListener("focusout", () => queueMicrotask(schedule));
++  root.addEventListener("keydown", schedule);
++  orb.onclick = () => {
++    compact(false);
++    delete root.dataset["quiet"];
++    last = "";
++    open();
++    void shell.invoke("take_focus");
++    root.querySelector<HTMLElement>("textarea, input")?.focus();
++  };
++  pointer(false);
++  return (state: OverlayState): void => {
++    const changed = phase !== state.phase;
++    phase = state.phase;
++    if (phase === "idle") {
++      window.clearTimeout(outputTimer);
++      window.clearTimeout(idleTimer);
++      showingOutput = false;
++      last = "";
++      compact(true);
++      return;
++    }
++    const key = JSON.stringify([phase, state.view, state.message, state.step?.title, state.handsNotice]);
++    if (key === last) return;
++    last = key;
++    compact(false);
++    window.clearTimeout(outputTimer);
++    delete root.dataset["quiet"];
++    showingOutput = ["done", "failed", "working", "undone"].includes(phase) && !state.hands && !state.handsNotice;
++    if (showingOutput) {
++      outputTimer = window.setTimeout(() => {
++        showingOutput = false;
++        root.dataset["quiet"] = "true";
++        schedule();
++      }, 5000);
++    }
++    if (changed) pointer(root.matches(":hover"));
++    schedule();
++  };
++}
+diff --git a/src/ui/icons.ts b/src/ui/icons.ts
+index 93cc1f3..4cd05bf 100644
+--- a/src/ui/icons.ts
++++ b/src/ui/icons.ts
+@@ -1,7 +1,12 @@
+ /** Button icons as SVG paths on a 12 px grid, so they sit centred where a font character would sit on its baseline. */
+-export type IconName = "expand" | "collapse" | "dismiss" | "mic";
++export type IconName = "expand" | "collapse" | "dismiss" | "mic" | "reply" | "pause" | "stop" | "retry" | "play";
+ 
+ const PATHS: Record<IconName, string> = {
++  reply: "M4.5 2 1.5 5l3 3M2 5h5a3 3 0 0 1 3 3v2",
++  pause: "M4 2.5v7M8 2.5v7",
++  stop: "M3 3h6v6H3Z",
++  retry: "M2 2v3h3M2 5a4 4 0 1 1 1 4",
++  play: "M3.5 2 10 6l-6.5 4Z",
+   expand: "M2.5 4.5 6 8l3.5-3.5",
+   collapse: "M2.5 7.5 6 4l3.5 3.5",
+   dismiss: "M3 3l6 6M9 3 3 9",
+diff --git a/src/ui/view.ts b/src/ui/view.ts
+index fe70078..d453287 100644
+--- a/src/ui/view.ts
++++ b/src/ui/view.ts
+@@ -104,12 +104,12 @@ const MODES: { mode: Mode; label: string; hint: string; key: keyof KeyLabels }[]
+ ];
+ 
+ const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
+-const PAUSE: ButtonSpec = { label: "Pause", intent: { type: "pause" }, key: "pause" };
+-const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop" };
+-const RESUME: ButtonSpec = { label: "Resume", intent: { type: "resume" }, primary: true, key: "pause" };
++const PAUSE: ButtonSpec = { label: "Pause", icon: "pause", intent: { type: "pause" }, key: "pause" };
++const STOP: ButtonSpec = { label: "Stop", icon: "stop", intent: { type: "stop" }, key: "stop" };
++const RESUME: ButtonSpec = { label: "Resume", icon: "play", intent: { type: "resume" }, primary: true, key: "pause" };
+ const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, icon: "dismiss" };
+-const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
+-const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
++const RETRY: ButtonSpec = { label: "Retry", icon: "retry", intent: { type: "retry" }, key: "rerun" };
++const FOLLOW_UP: ButtonSpec = { label: "Follow up", icon: "reply", intent: { type: "open" }, key: "toggle" };
+ 
+ const TONES: Record<Phase, Tone> = {
+   idle: "blue",
+@@ -165,6 +165,8 @@ function setHint(button: HTMLElement, hint: string): void {
+     button.append(cap);
+   }
+   setText(cap, hint);
++  const symbols: Record<string, string> = { Shift: "⇧", Space: "␣", Enter: "↵", Backspace: "⌫", Super: "⊞", Win: "⊞", Cmd: "⊞", Ctrl: "⌃", Alt: "⎇" };
++  cap.dataset["symbols"] = hint.split("+").map((key) => symbols[key] ?? key).join(" ");
+ }
+ 
+ const hintOf = (spec: ButtonSpec, labels: KeyLabels): string => (spec.key === undefined ? "" : labels[spec.key]);
+@@ -174,6 +176,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
+   if (spec.icon !== undefined) attrs["aria-label"] = spec.label;
+   const button = el("button", attrs, [spec.icon === undefined ? spec.label : icon(spec.icon)]);
+   if (spec.icon !== undefined) button.classList.add("icon");
++  if (spec.icon !== undefined) button.title = hint ? spec.label + " (" + hint + ")" : spec.label;
+   setHint(button, hint);
+   button.addEventListener("click", () => emit(spec.intent));
+   return button;
+@@ -423,7 +426,7 @@ class AskBlock {
+   }
+ }
+ 
+-const firstLine = (text: string): string => text.split("\n")[0] ?? "";
++
+ 
+ function guideMeta(state: OverlayState): string {
+   const guide = state.guide;
+@@ -506,17 +509,18 @@ function phaseLine(state: OverlayState): PillLine {
+     case "undone":
+       return { title: state.message, meta: "Undone", tag: "", buttons: [EXPAND, STOP] };
+     case "done":
+-      return { title: firstLine(state.message), meta: "", tag: "", buttons: [FOLLOW_UP, DISMISS] };
++      return { title: state.message, meta: "", tag: "", buttons: [FOLLOW_UP, DISMISS] };
+     case "failed":
+-      return { title: firstLine(state.message), meta: state.detail, tag: "", buttons: [RETRY, EXPAND, DISMISS] };
++      return { title: state.message, meta: state.detail, tag: "", buttons: [RETRY, EXPAND, DISMISS] };
+   }
+ }
+ 
+-/** One steady line at a fixed width: it is built once and only its words change. */
++/** The status and its current message share one stable set of controls. */
+ class Pill {
+   readonly node: HTMLElement;
+   private readonly row: HTMLElement;
+   private readonly dot: HTMLElement;
++  private readonly heading = el("strong", { class: "headline" });
+   private readonly title: HTMLElement;
+   private readonly tag: Optional;
+   private readonly meta: Optional;
+@@ -524,11 +528,12 @@ class Pill {
+ 
+   constructor(emit: Emit) {
+     this.dot = el("span", { class: "dot" });
+-    this.title = el("span", { class: "title", "data-part": "title" });
++    this.title = el("p", { class: "title", "data-part": "title" });
+     this.buttons = new ButtonRow(emit, "actions");
+     const grip = el("span", { class: "grip", "aria-hidden": "true" });
+-    this.row = el("div", { class: "pill-row" }, [grip, this.dot, this.title, this.buttons.node]);
+-    this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
++    const copy = el("div", { class: "copy" }, [this.heading, this.title]);
++    this.row = el("div", { class: "pill-row" }, [grip, this.dot, copy, this.buttons.node]);
++    this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => copy);
+     this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.buttons.node);
+     this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
+   }
+@@ -537,8 +542,10 @@ class Pill {
+   update(state: OverlayState, labels: KeyLabels): void {
+     const line = withSharing(pillLine(state), state);
+     setAttr(this.dot, "data-tone", TONES[state.phase]);
++    setText(this.heading, state.phase === "confirm" ? "Approval needed" : STATUS[state.phase]);
+     setText(this.title, line.title);
+     setAttr(this.title, "title", line.title);
++    setShown(this.title, this.title.textContent !== this.heading.textContent);
+     this.tag.update(line.tag);
+     this.meta.update(line.meta);
+     this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+@@ -722,7 +729,7 @@ class Panel {
+ 
+   update(state: OverlayState, labels: KeyLabels): void {
+     setAttr(this.dot, "data-tone", TONES[state.phase]);
+-    setText(this.status, STATUS[state.phase]);
++    setText(this.status, state.phase === "confirm" ? "Approval needed" : STATUS[state.phase]);
+     // A mic that cannot listen carries no key cap.
+     for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
+     this.last = state;
+diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
+new file mode 100644
+index 0000000..8ff69d4
+--- /dev/null
++++ b/tests/floatingView.test.ts
+@@ -0,0 +1,56 @@
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { initialState, type OverlayState } from "../src/core/overlayState";
++import { floatingView } from "../src/ui/floatingView";
++
++let render: (state: OverlayState) => void;
++let root: HTMLElement;
++let orb: HTMLButtonElement;
++
++beforeEach(() => {
++  vi.useFakeTimers();
++  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn() }));
++  root = document.createElement("div");
++  document.body.replaceChildren(root);
++  render = floatingView(root, { invoke: async () => {} }, () => {});
++  orb = document.querySelector(".orb")!;
++});
++
++afterEach(() => {
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
++});
++
++it("keeps the output for five seconds then allows five more seconds before docking", () => {
++  const done = { ...initialState(), phase: "done", message: "Saved" } as const;
++  render(done);
++  vi.advanceTimersByTime(4999);
++  expect(root.dataset["quiet"]).toBeUndefined();
++  render({ ...done, elapsedMs: 5000 });
++  vi.advanceTimersByTime(1);
++  expect(root.dataset["quiet"]).toBe("true");
++  vi.advanceTimersByTime(4999);
++  expect(orb.hidden).toBe(true);
++  vi.advanceTimersByTime(1);
++  expect(orb.hidden).toBe(false);
++  orb.click();
++  expect(root.hidden).toBe(false);
++});
++
++it("keeps requests for approval visible and cancels an earlier idle timer", () => {
++  render({ ...initialState(), phase: "done" });
++  vi.advanceTimersByTime(8000);
++  render({ ...initialState(), phase: "confirm" });
++  vi.advanceTimersByTime(20000);
++  expect(orb.hidden).toBe(true);
++  expect(root.dataset["quiet"]).toBeUndefined();
++});
++
++it("waits for the pointer to leave before starting the idle countdown", () => {
++  render({ ...initialState(), phase: "prompt" });
++  root.dispatchEvent(new Event("pointerenter"));
++  vi.advanceTimersByTime(6000);
++  expect(orb.hidden).toBe(true);
++  root.dispatchEvent(new Event("pointerleave"));
++  vi.advanceTimersByTime(5000);
++  expect(orb.hidden).toBe(false);
++});
+diff --git a/tests/view.test.ts b/tests/view.test.ts
+index e1da869..52d0f16 100644
+--- a/tests/view.test.ts
++++ b/tests/view.test.ts
+@@ -206,9 +206,10 @@ describe("a steady pill, so it does not flicker", () => {
+     }
+   });
+ 
+-  it("shows the first line of a long answer in the pill", () => {
++  it("shows the complete answer below a short heading", () => {
+     show(state([...started, { type: "done", task: "t1", summary: "Saved the report.\nIt is on the Desktop.", steps: 1 }]));
+-    expect(text("[data-part=title]")).toBe("Saved the report.");
++    expect(text(".headline")).toBe("Done");
++    expect(text("[data-part=title]")).toBe("Saved the report.\nIt is on the Desktop.");
+   });
+ });
  

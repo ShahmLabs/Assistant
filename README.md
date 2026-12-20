@@ -82,7 +82,9 @@ Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openc
 
 ## Windows overlay
 
-The installed app uses local UI patches on openSkydive 0.2.0 (7312caf) and its pinned computer-use driver (8f79c0b with the three upstream openSkydive patches applied). The changes remove Windows acrylic, wrap the prompt, and draw the control notice in English. The action button keeps the specific verb, such as Press. Esc in the driver banner stops the active call. No confirmation gates changed.
+The installed app uses local UI patches on openSkydive 0.2.0 (7312caf) and its pinned computer-use driver (8f79c0b with the three upstream openSkydive patches applied). The single English bar centers during use. The smaller response clears after five seconds, then the idle launcher docks at the upper left after five more seconds without hover or input focus. Click the mascot to reopen. It moves when the desktop is clear and stops on hover. Windows reduced motion disables flight. Active tasks and pending approvals keep their controls. The driver still listens for Esc during active calls. No confirmation gates changed.
+
+Right-click the bar or mascot for Hide once or Always hide. Rules follow the foreground executable, so switching apps ends a temporary hide. Persistent rules are in desktop\hidden-apps.json. Forget hidden apps is available from the overlay and tray. Fullscreen windows suppress overlay display. Hiding does not approve or cancel a task.
 
 Quit openSkydive before switching versions. Run .\overlay\install.ps1 -Restore for stock or .\overlay\install.ps1 for the local build, then .\desktop.ps1. The installer verifies the driver manifest and refuses unknown versions. Keep D:\AI\Assistant\backups\overlay-stock-0.2.0 and packages\overlay-ready. Review and rebuild the patches before upgrading.
 

@@ -77,3 +77,20 @@ index 66bc320..d1d1646 100644
          }
  
          static GraphicsPath Rounded(RectangleF rect, float radius)
+diff --git a/os_adapter/windows/Sources/Preview/McpActivityBanner.cs b/os_adapter/windows/Sources/Preview/McpActivityBanner.cs
+index 7068c72..4fa4450 100644
+--- a/os_adapter/windows/Sources/Preview/McpActivityBanner.cs
++++ b/os_adapter/windows/Sources/Preview/McpActivityBanner.cs
+@@ -123,6 +123,12 @@ namespace ComputerUse.Windows
+ 
+         void Paint()
+         {
++            // The openSkydive bar owns the visible indicator. Keep Esc armed for active calls.
++            if (Environment.GetEnvironmentVariable("COMPUTER_USE_OPENSKYDIVE_BAR") == "1")
++            {
++                acceptsStop = execution != 0 && hook != IntPtr.Zero;
++                return;
++            }
+             if (image != null && window.Present(image, position, 255, IntPtr.Zero))
+                 acceptsStop = hook != IntPtr.Zero;
+         }
