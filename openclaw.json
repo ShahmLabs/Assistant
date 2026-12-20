@@ -19,7 +19,26 @@
     "skipBootstrap": true
   }},
   "browser": {"enabled": true, "defaultProfile": "openclaw", "headless": true, "executablePath": "D:/AI/Assistant/packages/browser/chromium-1248/chrome-win64/chrome.exe"},
+  "tts": {
+    "auto": "inbound", "provider": "tts-local-cli", "modelOverrides": {"enabled": false},
+    "providers": {
+      "microsoft": {"enabled": false},
+      "tts-local-cli": {
+        "command": "C:/PROGRA~1/POWERS~1/7/pwsh.exe",
+        "args": ["-NoProfile", "-NonInteractive", "-File", "D:/Projects/Assistant/speech.ps1", "Speak", "{{OutputPath}}"],
+        "outputFormat": "wav", "timeoutMs": 30000
+      }
+    }
+  },
   "tools": {
+    "media": {
+      "audio": {"enabled": true},
+      "models": [{
+        "type": "cli", "capabilities": ["audio"], "timeoutSeconds": 60,
+        "command": "C:/PROGRA~1/POWERS~1/7/pwsh.exe",
+        "args": ["-NoProfile", "-NonInteractive", "-File", "D:/Projects/Assistant/speech.ps1", "Transcribe", "{{AttachmentPath}}"]
+      }]
+    },
     "allow": ["group:fs","exec","process","browser","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
     "fs": {"workspaceOnly": true}, "elevated": {"enabled": false},
     "exec": {"mode": "ask","timeoutSeconds": 90},

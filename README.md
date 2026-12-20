@@ -2,14 +2,14 @@
 
 ## Operation
 
-Run commands in PowerShell 7 from D:\Projects\Assistant. The two limited interactive tasks under \HomeLab\Applications\Assistant\ start at the owner's sign-in. StartGateway launches Node without a console in a Windows job. StartRouter runs the loopback adapter using the existing AWAC MCP Python environment. Scheduler retries a failed task up to five times at one-minute intervals. Neither is a pre-login service. A stopped gateway may take over a minute to complete database checks. Wait for gatewayReady, not just a listening port.
+Run commands in PowerShell 7 from D:\Projects\Assistant. The two limited interactive tasks under \HomeLab\Applications\Assistant\ start at the owner's sign-in. StartGateway launches Node without a console in a Windows job. StartRouter runs the loopback adapter using the existing AWAC MCP Python environment. The tasks request five scheduler retries at one-minute intervals. Windows can record a killed process as a successful action with code 4294967295, so a Task Scheduler history trigger restarts that task after ten seconds. Keep the Operational log enabled and disable tasks before planned maintenance. Neither is a pre-login service. A stopped gateway may take over a minute to complete database checks. Wait for gatewayReady, not just a listening port.
 
     .\health.ps1
     .\claw.ps1 dashboard --no-open
     .\claw.ps1 nodes status
     .\claw.ps1 cron list
 
-The dashboard command prints private access material. Keep its output local. Health returns a nonzero exit status if any component including the desktop listener is unavailable. Routine desktop approval remains interactive. Run the following from the owner's unlocked session to start the overlay with the intended profile. The generic Start menu shortcut does not select this profile.
+The dashboard command prints private access material. Keep its output local. Health returns a nonzero exit status if any component including the desktop listener is unavailable. Routine desktop approval remains interactive. Run the following from the owner's unlocked session to start the overlay with the intended profile. The generic Start menu shortcut does not select this profile. The gray strip is the compact openSkydive result view. Ctrl+Shift+Space toggles the full panel. Dismiss the result to hide the strip. Settings → Appearance also offers a tray popover.
 
     .\desktop.ps1
 
@@ -29,6 +29,14 @@ The two-hour idle check runs only with nonempty scratch. Results stay in Automat
 
     .\claw.ps1 cron scratch <id> --set 'Review the pending reminder'
     .\claw.ps1 cron scratch <id> --set ''
+
+## Local voice
+
+OpenClaw uses Windows System.Speech on demand. The local CLI converts inbound English audio attachments using FFmpeg and the installed en-US dictation engine. Voice replies use the default Windows voice. The online Microsoft TTS provider and model-selected voice overrides are disabled. No always-on microphone is enabled. Recordings are limited to two minutes. The launcher uses the verified Windows short path to PowerShell 7 because the bundled speech plugin splits the long path at spaces. Check that path and the WinGet FFmpeg link after moving this setup.
+
+    .\claw.ps1 infer tts status --json
+    .\claw.ps1 infer tts convert --gateway --provider tts-local-cli --text "Test message" --output D:\AI\Assistant\evidence\message.wav
+    .\claw.ps1 infer audio transcribe --file D:\AI\Assistant\evidence\message.wav --json
 
 ## Android
 
@@ -64,4 +72,4 @@ Restore into a fresh directory, check the report and preserve the current state 
 
 Confirm any remaining listener's process path and arguments before stopping it. Compare Serve status with backups\serve-before.json. Do not reset Serve. Run the native uninstaller only if retiring the desktop app. Preserve private data until separately approved for removal.
 
-Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openclaw/openclaw/releases) and [openSkydive releases](https://github.com/ThinkFlowLab/openSkydive/releases), security notices, checksums and compatibility. Stage new versions separately, verify the backup and repeat config validation, MCP discovery, auth rejection, browser, memory, scheduling and AWAC tests before switching versions. Revert runtime paths if checks fail. register.ps1 creates tasks on a fresh installation only.
+Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openclaw/openclaw/releases) and [openSkydive releases](https://github.com/ThinkFlowLab/openSkydive/releases), security notices, checksums and compatibility. Stage new versions separately, verify the backup and repeat config validation, MCP discovery, auth rejection, browser, memory, scheduling and AWAC tests before switching versions. Revert runtime paths if checks fail. register.ps1 creates tasks on a fresh installation. Use -UpdateTriggers to refresh the two existing task triggers.
