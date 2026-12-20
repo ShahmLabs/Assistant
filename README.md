@@ -85,3 +85,11 @@ Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openc
 The installed app uses local UI patches on openSkydive 0.2.0 (7312caf) and its pinned computer-use driver (8f79c0b with the three upstream openSkydive patches applied). The changes remove Windows acrylic, wrap the prompt, and draw the control notice in English. The action button keeps the specific verb, such as Press. Esc in the driver banner stops the active call. No confirmation gates changed.
 
 Quit openSkydive before switching versions. Run .\overlay\install.ps1 -Restore for stock or .\overlay\install.ps1 for the local build, then .\desktop.ps1. The installer verifies the driver manifest and refuses unknown versions. Keep D:\AI\Assistant\backups\overlay-stock-0.2.0 and packages\overlay-ready. Review and rebuild the patches before upgrading.
+
+## Phone access and notes
+
+Use .\pair.ps1 for a limited profile. Only on the trusted owner's phone, .\pair.ps1 -Admin issues full gateway access, including settings and upgrades. In Settings → Gateway scan the code and reconnect, leaving Proxy Login off. Check the operator scopes with openclaw devices list and check openclaw nodes pending separately after permission changes. Approve only the matching device and expected commands. A reconnect using an existing limited token does not upgrade access.
+
+Talk uses native Android recognition, AWAC chat, and Windows speech synthesis via talk.speak. Set Android's speech service to offline recognition for local processing. This is turn-based voice. There is no cloud realtime account. OpenClaw can call Galaxy node commands while the phone is connected. Use openclaw nodes status to check current capabilities. Arbitrary touchscreen control is unavailable on this node.
+
+Obsidian MCP runs on demand using the same Python environment as the router. It reads and searches Markdown in O:\Vault and creates new notes only under O:\Vault\Assistant without overwrites. Keep O: mounted. The connector does not sync files to Android. The assistant workspace stays on D:. For Android chat, the workspace requests ordinary Markdown and links. Previously stored web-only embeds may still appear as text.

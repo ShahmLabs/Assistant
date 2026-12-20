@@ -19,6 +19,7 @@
     "skipBootstrap": true
   }},
   "browser": {"enabled": true, "defaultProfile": "openclaw", "headless": true, "executablePath": "D:/AI/Assistant/packages/browser/chromium-1248/chrome-win64/chrome.exe"},
+  "talk": {"provider": "tts-local-cli", "providers": {"tts-local-cli": {"command":"C:/PROGRA~1/POWERS~1/7/pwsh.exe","args":["-NoProfile","-NonInteractive","-File","D:/Projects/Assistant/speech.ps1","Speak","{{OutputPath}}"],"outputFormat":"wav","timeoutMs":30000}}, "realtime": {"mode": "stt-tts"}},
   "tts": {
     "auto": "inbound", "provider": "tts-local-cli", "modelOverrides": {"enabled": false},
     "providers": {
@@ -39,12 +40,15 @@
         "args": ["-NoProfile", "-NonInteractive", "-File", "D:/Projects/Assistant/speech.ps1", "Transcribe", "{{AttachmentPath}}"]
       }]
     },
-    "allow": ["group:fs","exec","process","browser","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
+    "allow": ["group:fs","exec","process","browser","nodes","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
     "fs": {"workspaceOnly": true}, "elevated": {"enabled": false},
     "exec": {"mode": "ask","timeoutSeconds": 90},
     "loopDetection": {"enabled": true}
   },
-  "mcp": {"sessionIdleTtlMs": 120000, "servers": {"skydive": {
+  "mcp": {"sessionIdleTtlMs": 120000, "servers": {"obsidian": {
+    "command": "D:/Projects/AWAC/MCP/.venv/Scripts/python.exe",
+    "args": ["-B", "D:/Projects/Assistant/obsidian.py"]
+  }, "skydive": {
     "command": "D:/AI/Assistant/openSkydive/openskydive.exe", "args": ["--mcp"],
     "env": {"OPENSKYDIVE_MCP_FILE": "D:/AI/Assistant/desktop/mcp.json"},
     "requestTimeoutMs": 180000, "tools": {"exclude": ["set_mode"]}
