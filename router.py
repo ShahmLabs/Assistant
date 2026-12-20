@@ -1,0 +1,153 @@
+"""Local OpenAI chat adapter. Only AWAC owns inference and residency."""
+import asyncio
+from contextlib import suppress
+import hmac
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+import sys
+import time
+import uuid
+
+import httpx
+import uvicorn
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse, StreamingResponse
+from starlette.routing import Route
+
+sys.path.insert(0, r'D:\Projects\AWAC\MCP')
+from server import awac_status, MODELS, OLLAMA_LOOPBACK
+
+ROOT = Path(r'D:\AI\Assistant')
+keys = {owner: 'Bearer ' + (ROOT / 'state' / f'{owner}.key').read_text().strip()
+        for owner in ('assistant', 'desktop')}
+log = logging.getLogger('requests')
+log.setLevel(logging.INFO)
+log.addHandler(RotatingFileHandler(ROOT / 'logs/router.jsonl', maxBytes=1048576, backupCount=4))
+slot = asyncio.Lock()
+
+
+def choose(body):
+    status = awac_status(True)
+    controller, storage = status['controller'], status['storage']
+    gateway, resources = storage['gateway'], status['resources']
+    if (controller['mode'] != 'normal' or not controller['ready'] or controller['fault']
+            or storage['fenced'] or not gateway['admitting'] or gateway['active']
+            or any(g['active'] for g in storage['gates'].values())):
+        return None, 'AWAC busy or reserved'
+    residency = status['residency']
+    if (resources['host']['available_ram_bytes'] < max(3072, residency['rp_ram_reserve_mib']) * 1048576
+            or resources['nvidia']['free_bytes'] < 512 * 1048576 or residency.get('pressure_hold')):
+        return None, 'memory pressure'
+    need = {'completion'}
+    if body.get('tools'):
+        need.add('tools')
+    if any(isinstance(m.get('content'), list) and any(p.get('type') == 'image_url'
+           for p in m['content']) for m in body['messages']):
+        need.add('vision')
+    with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=4) as client:
+        def resident():
+            return {m['name']: m for m in client.get('/api/ps').raise_for_status().json()['models']}
+        models = resident()
+        for size in ('27b', '4b'):
+            name = MODELS[size]
+            row = models.get(name)
+            if not row or (size == '27b' and (residency['state'] != 'loaded'
+                    or not residency['desired'] or residency.get('pocketrisu'))):
+                continue
+            if row['context_length'] < 32768:
+                continue
+            info = client.post('/api/show', json={'model': name}).raise_for_status().json()
+            if need.issubset(info['capabilities']) and resident().get(name) == row:
+                return row, None
+    return None, 'no compatible resident model with 32K context'
+
+
+async def chat(request):
+    owner = next((k for k, v in keys.items()
+                  if hmac.compare_digest(request.headers.get('authorization', '').encode(), v.encode())), None)
+    if not owner:
+        return JSONResponse({'error': {'message': 'unauthorized'}}, 401)
+    start = time.monotonic()
+    event = dict(id=uuid.uuid4().hex, owner=owner, time=time.time())
+    def finish(result):
+        event.update(result=result, ms=round((time.monotonic()-start)*1000))
+        log.info(json.dumps(event))
+    def fail(msg, code=503):
+        finish(msg)
+        return JSONResponse({'error': {'message': msg, 'id': event['id']}}, code)
+    try:
+        body = await request.json()
+        if body.get('model') != 'assistant' or not isinstance(body.get('messages'), list):
+            return fail('invalid request', 400)
+    except (ValueError, AttributeError):
+        return fail('invalid JSON', 400)
+    if slot.locked():
+        return fail('assistant busy', 429)
+    await slot.acquire()
+    client = httpx.AsyncClient(trust_env=False, timeout=120)
+    async def release():
+        try:
+            await client.aclose()
+        finally:
+            slot.release()
+    streaming = False
+    try:
+        row, reason = await asyncio.to_thread(choose, body)
+        if not row:
+            return fail(reason)
+        body['model'] = row['name']
+        event.update(model=row['name'], epoch=row['residency_epoch'])
+        for field in ('store', 'metadata', 'user', 'service_tier'):
+            body.pop(field, None)
+        if await request.is_disconnected():
+            return fail('cancelled', 499)
+        upstream = client.build_request('POST', OLLAMA_LOOPBACK + '/v1/chat/completions',
+            json=body, headers={'X-Request-ID': event['id'], 'X-Owner': owner})
+        # Non-streaming clients may disconnect before AWAC sends the first byte.
+        pending = asyncio.create_task(client.send(upstream, stream=True))
+        try:
+            while not pending.done():
+                await asyncio.wait([pending], timeout=0.25)
+                if await request.is_disconnected():
+                    return fail('cancelled', 499)
+            response = pending.result()
+        finally:
+            if not pending.done():
+                pending.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pending
+        if response.status_code != 200:
+            return fail('AWAC rejected request', response.status_code)
+        async def relay():
+            result = 'cancelled'
+            try:
+                async with asyncio.timeout(180):
+                    async for chunk in response.aiter_bytes():
+                        event.setdefault('firstByteMs', round((time.monotonic()-start)*1000))
+                        yield chunk
+                result = 'ok'
+            finally:
+                finish(result)
+                try:
+                    await response.aclose()
+                finally:
+                    await release()
+        streaming = True
+        return StreamingResponse(relay(), media_type=response.headers['content-type'],
+                                 headers={'X-Request-ID': event['id']})
+    except Exception as exc:
+        return fail(type(exc).__name__)
+    finally:
+        if not streaming:
+            await release()
+
+
+async def health(request):
+    return JSONResponse({'status': 'busy' if slot.locked() else 'up'})
+
+
+if __name__ == '__main__':
+    app = Starlette(routes=[Route('/v1/chat/completions', chat, methods=['POST']), Route('/health', health)])
+    uvicorn.run(app, host='127.0.0.1', port=18791, access_log=False, proxy_headers=False, log_config=None)

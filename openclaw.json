@@ -1,0 +1,33 @@
+{
+  "gateway": {
+    "mode": "local", "bind": "loopback", "port": 18789,
+    "auth": {"mode": "token", "token": "${OPENCLAW_GATEWAY_TOKEN}", "allowTailscale": false},
+    "trustedProxies": ["127.0.0.1"],
+    "controlUi": {"allowedOrigins": ["https://pc.example.invalid:9446", "http://127.0.0.1:18789"]}
+  },
+  "discovery": {"mdns": {"mode": "off"}},
+  "update": {"checkOnStart": false, "auto": {"enabled": false}},
+  "logging": {"maxFileBytes": 5242880},
+  "models": {"providers": {"awac": {
+    "baseUrl": "http://127.0.0.1:18791/v1", "apiKey": "${AWAC_ASSISTANT_KEY}", "api": "openai-completions",
+    "models": [{"id": "assistant", "name": "AWAC resident", "reasoning": true, "contextWindow": 32768,
+      "maxTokens": 2048, "input": ["text","image"], "compat": {"supportsDeveloperRole": false, "supportsStore": false}}]
+  }}},
+  "agents": {"defaults": {
+    "workspace": "D:/AI/Assistant/workspace", "model": {"primary": "awac/assistant"},
+    "models": {"awac/assistant": {}}, "maxConcurrent": 1, "thinkingDefault": "off",
+    "skipBootstrap": true
+  }},
+  "browser": {"enabled": true, "defaultProfile": "openclaw", "headless": true, "executablePath": "D:/AI/Assistant/packages/browser/chromium-1248/chrome-win64/chrome.exe"},
+  "tools": {
+    "allow": ["group:fs","exec","process","browser","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
+    "fs": {"workspaceOnly": true}, "elevated": {"enabled": false},
+    "exec": {"mode": "ask","timeoutSeconds": 90},
+    "loopDetection": {"enabled": true}
+  },
+  "mcp": {"sessionIdleTtlMs": 120000, "servers": {"skydive": {
+    "command": "D:/AI/Assistant/openSkydive/openskydive.exe", "args": ["--mcp"],
+    "env": {"OPENSKYDIVE_MCP_FILE": "D:/AI/Assistant/desktop/mcp.json"},
+    "requestTimeoutMs": 180000, "tools": {"exclude": ["set_mode"]}
+  }}}
+}

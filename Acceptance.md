@@ -1,0 +1,33 @@
+# Acceptance report, 21 December 2026
+
+Partial deployment on Windows 11 Pro, RTX 3090 24 GiB. Host-local tests only. No PC reboot, forced model swap, failure injection into AWAC or interruption of Tailscale or other workloads.
+
+| Check | Observation |
+| --- | --- |
+| Default inference | OpenClaw responded through AWAC using qwen3.5:4b-q4_K_M. Runtime metadata identifies Q8_0 weights with 32K context. No additional model server. |
+| Memory | Initial conversation took 5.98 s. First post-restart recall was irrelevant. Two subsequent recall attempts across restarts returned the original phrase. Conversation persistence confirmed. Semantic recall reliability remains unproven. |
+| Proactive and scheduled | One-minute isolated automation returned SCHEDULE OK in 6.755 s. Removed test job. Real two-hour idle check with explicitly empty scratch finished in 32 ms without inference. No phone delivery. |
+| Browser | Managed Windows headless shell rejected. Full Chromium build 1248 opened example.com, returned an accessibility snapshot and stopped. A subsequent agent run opened the Example Domain tab in 14.595 s. The agent called the title a heading, which the snapshot did not establish. |
+| MCP | The repaired release passed OpenClaw MCP doctor with a live probe. Automatic approval review rejected launching the interactive application with a policy block and no further reason. Native inspection, control, screenshots, task handoff, desktop timeouts, cancellation, approval and concurrency need an unlocked interactive session. No desktop latency measurement. |
+| Vision | An actual 128 px icon sent via the desktop API credential returned HTTP 200 and a color answer in 21.12 s. This proves image request processing only. |
+| Availability | Both limited tasks running after migration and both listener processes have zero main window handles. Gateway ready after database startup inspection. Restarting the task was treated as unexpected termination. Logon after reboot and recovery from a real crash remain untested. |
+| Access | Existing five Serve TCP entries unchanged. HTTPS health passed at the MagicDNS address from the PC. An unauthenticated WebSocket connection returned NOT_PAIRED / DEVICE_IDENTITY_REQUIRED. Unauthorized local inference returned 401. |
+| Contention | Overlapping request got 429. Disconnect released the adapter slot and produced a cancellation log. GPU cancellation completion, model failure, priority conflicts, 27B residency and live contention with other workloads were not exercised. |
+| Security | OpenClaw audit reported 0 critical, 0 warning and 1 informational finding. npm audit still reported 3 high and 14 moderate after compatible remediation. High findings include bundled npm, tar and undici. No forced downgrade. This is not a comprehensive injection, privilege or dependency assessment. |
+| Recovery | Local backup verified. Browser cache databases were archived as opaque files without individual SQLite integrity checks. Private data and keys excluded from handoff. Restore and reboot not exercised. |
+
+## Measurements
+
+Point samples include unrelated activity. Working sets sum matching process RSS and can double-count shared pages. Browser closed for idle and text inference samples. The existing 4B runner stayed at residency epoch 682 in all observations, with no observed reload. AWAC already kept this model resident before installation.
+
+| Sample | Host RAM used MiB | Assistant working sets MiB | VRAM used MiB | CPU | GPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before | 21672 | 0 | 9648 | 8% | 21% |
+| Idle | 25947 | 1186 | 9829 | 11% | 4% |
+| Generating | 26247 | 1305 | 9857 | 36% | 89% |
+
+Streaming first model token including reasoning took 0.780 s. The 512-token cap was reached in 4.961 s without a visible text delta, about 122 generated tokens/s after the first token. The later 900-token nonstreaming request took 8.061 s. No mobile latency results.
+
+## Remaining dependencies
+
+No phone was connected to ADB or the gateway. Android messaging, push, voice, wake word, permissions, pairing, cancellation and reconnection need physical testing. No separate voice engine was installed. Kuma was in manual maintenance and no authorized monitor creation interface was available. No new monitor or failure notification was enabled. WUD monitors containers and these processes are native. Use health.ps1 for local checks. Review the model handoff limitation and desktop startup procedure in README.md before relying on unattended work.

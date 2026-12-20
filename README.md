@@ -1,0 +1,67 @@
+# Windows assistant
+
+## Operation
+
+Run commands in PowerShell 7 from D:\Projects\Assistant. The two limited interactive tasks under \HomeLab\Applications\Assistant\ start at the owner's sign-in. StartGateway launches Node without a console in a Windows job. StartRouter runs the loopback adapter using the existing AWAC MCP Python environment. Scheduler retries a failed task up to five times at one-minute intervals. Neither is a pre-login service. A stopped gateway may take over a minute to complete database checks. Wait for gatewayReady, not just a listening port.
+
+    .\health.ps1
+    .\claw.ps1 dashboard --no-open
+    .\claw.ps1 nodes status
+    .\claw.ps1 cron list
+
+The dashboard command prints private access material. Keep its output local. Health returns a nonzero exit status if any component including the desktop listener is unavailable. Routine desktop approval remains interactive. Run the following from the owner's unlocked session to start the overlay with the intended profile. The generic Start menu shortcut does not select this profile.
+
+    .\desktop.ps1
+
+Use the visible Allow or Skip controls. Press Esc twice to stop. Verify the model is custom/assistant, microphone off, history off, MCP enabled and confirmation required for every action. Stop if the app asks for cloud credentials. The desktop route uses its own local key and API base. Desktop settings and bridge endpoint live under D:\AI\Assistant\desktop. The setup EXE matched release SHA256SUMS. Its publisher does not sign the Windows installer. Release hash verification alone cannot establish publisher identity.
+
+## Architecture and trust
+
+Windows 11 runs OpenClaw 2026.12.16 on Node 26.15.1 and native openSkydive 0.2.0. A native gateway can spawn the bundled Windows MCP client over stdio. Existing Docker Desktop on WSL2 stays separate. No new container or model runner. Existing WUD container updates do not cover native binaries.
+
+Android connects through tailnet HTTPS 9446 to loopback 18789. This reuses the PC's MagicDNS name and certificate. No Funnel or new inbound firewall rule. Gateway authentication requires a token and device enrollment. Only loopback is a trusted proxy. The authenticated inference adapter on loopback 18791 talks to AWAC on 11434. AWAC remains in control of leases, placement, priorities and runner lifetime. Existing local access to AWAC is unchanged. Treat other processes running as the user as trusted. Existing Tailscale routes are unchanged.
+
+The adapter checks controller readiness, admission, producer activity, RAM, VRAM, model capabilities and residency twice. It prefers an already loaded desired 27B over 4B. It excludes RP and declines contexts below 32K. It defers contention with HTTP 429 or 503 without replay. It cannot reserve a specific residency epoch atomically across the HTTP handoff. AWAC may start 27B on demand if eviction wins that race. Do not rely on strict no-reload behavior until AWAC provides an atomic resident-only operation. A busy global gate conservatively defers all assistant calls. No independent durable inference queue. Logs contain correlation IDs, caller, model epoch and timings in logs\router.jsonl. OpenClaw keeps rotating logs under state\tmp\openclaw.
+
+The assistant prefers APIs, isolated Chromium, then native desktop controls and finally visual actions. These preferences are prompt guidance. Enforced controls include workspace-only file tools, no elevated tools, exec approval on allowlist misses and desktop confirmation settings. Terminal approval can grant access beyond the workspace. Do not approve instructions originating in pages, files or screenshots. MCP tool discovery alone does not verify application actions or cancellation. The client timeout is 180 seconds. On an uncertain result inspect task_status and stop before retrying. The desktop client cannot change mode through set_mode.
+
+The two-hour idle check runs only with nonempty scratch. Results stay in Automations until a delivery channel is configured. To add an owner reminder use the job ID shown by cron list.
+
+    .\claw.ps1 cron scratch <id> --set 'Review the pending reminder'
+    .\claw.ps1 cron scratch <id> --set ''
+
+## Android
+
+1. On each phone sign into the existing Tailscale network. Enable Tailscale DNS. Open https://pc.example.invalid:9446/healthz and confirm a live response without a certificate warning.
+2. Install [OpenClaw on Google Play](https://play.google.com/store/apps/details?id=ai.openclaw.app) linked from the [official Android guide](https://docs.openclaw.ai/platforms/android). Check package ai.openclaw.app. The inspected gateway release had no APK. Avoid third-party APKs.
+3. On the PC run the following in a private terminal. Generate a fresh code per phone and do not send it in chat.
+
+       .\claw.ps1 qr --limited --public-url wss://pc.example.invalid:9446
+
+4. In onboarding or Settings → Gateway → Add Gateway, scan the QR or paste the setup code. Verify the hostname. Grant camera access only for scanning. Run these commands and approve only the matching device and requested roles. Check again for a separate node or operator request.
+
+       .\claw.ps1 devices list
+       .\claw.ps1 devices approve <requestId>
+       .\claw.ps1 nodes status
+
+5. Allow notifications for task updates. Grant microphone only if using voice. Select on-device speech where available. Enable Settings → Voice → Listen for wake words only if wanted. Android assistant entrypoints depend on device support. Keep unrelated permissions and notification forwarding off.
+6. Test a chat and cancel a long reply. Reopen the same conversation on PC. Turn off Wi-Fi and repeat over mobile data with Tailscale connected. Disconnect and reconnect Tailscale, then confirm the existing pairing reconnects. Check a scheduled notification with the screen locked. None of these phone tests has been claimed as passed.
+
+## Backups and rollback
+
+D:\AI\Assistant contains packages, runtime, openSkydive, desktop, state, workspace, backups, evidence and logs. The state keys, session history and full backup must remain private. Preserve the state keys separately before replacing state. The distribution ZIP includes only sanitized configuration and evidence.
+
+    .\claw.ps1 backup create --output D:\AI\Assistant\backups --verify
+    .\claw.ps1 backup verify <archive>
+    .\claw.ps1 backup restore <archive> --target D:\AI\Assistant\backups\restore-stage
+
+Restore into a fresh directory, check the report and preserve the current state first. Stop only the assistant tasks before restoring state and workspace. Restore matching keys and desktop settings from the protected local copy. Do not overwrite the existing AWAC or home lab installations. For a full rollback quit the overlay, remove just the new Serve route and disable the two tasks.
+
+    tailscale serve --https=9446 off
+    Get-ScheduledTask -TaskPath '\HomeLab\Applications\Assistant\' | Disable-ScheduledTask
+    Get-ScheduledTask -TaskPath '\HomeLab\Applications\Assistant\' | Stop-ScheduledTask
+    Get-NetTCPConnection -State Listen -LocalPort 18789,18791 -ErrorAction SilentlyContinue
+
+Confirm any remaining listener's process path and arguments before stopping it. Compare Serve status with backups\serve-before.json. Do not reset Serve. Run the native uninstaller only if retiring the desktop app. Preserve private data until separately approved for removal.
+
+Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openclaw/openclaw/releases) and [openSkydive releases](https://github.com/ThinkFlowLab/openSkydive/releases), security notices, checksums and compatibility. Stage new versions separately, verify the backup and repeat config validation, MCP discovery, auth rejection, browser, memory, scheduling and AWAC tests before switching versions. Revert runtime paths if checks fail. register.ps1 creates tasks on a fresh installation only.
