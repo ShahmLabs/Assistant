@@ -1,0 +1,62 @@
+"""Policy checks using recorded AWAC response shapes without loading weights."""
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+import router
+
+
+class RoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.status = {
+            'controller': {'mode': 'normal', 'ready': True, 'fault': False},
+            'storage': {'fenced': False, 'gateway': {'admitting': True, 'active': 0},
+                        'gates': {'hevc': {'active': 0}}},
+            'resources': {'host': {'available_ram_bytes': 8 << 30},
+                          'nvidia': {'free_bytes': 2 << 30}},
+            'residency': {'state': 'loaded', 'desired': True, 'rp_ram_reserve_mib': 3222},
+        }
+        self.small = {'name': router.MODELS['4b'], 'context_length': 16384}
+        self.large = {'name': router.MODELS['27b'], 'context_length': 65536,
+                      'expires_at': '9999-12-31T23:59:59Z'}
+        self.rows = [self.small, self.large]
+        self.body = {'messages': [{'role': 'user', 'content': 'Test'}], 'max_tokens': 512}
+        self.capabilities = ['completion', 'tools', 'vision']
+
+    def choose(self):
+        def handle(req):
+            if req.url.path == '/api/ps':
+                return httpx.Response(200, json={'models': self.rows})
+            self.assertEqual(req.url.path, '/api/show')
+            caps = self.capabilities if self.large['name'].encode() in req.content else ['completion', 'tools']
+            return httpx.Response(200, json={'capabilities': caps})
+        client = httpx.Client(base_url=router.OLLAMA_LOOPBACK, transport=httpx.MockTransport(handle))
+        with patch.object(router, 'awac_status', return_value=self.status), patch.object(
+                router.httpx, 'Client', return_value=client):
+            return router.choose(self.body)[0]
+
+    def test_prefer_resident_then_fall_back_on_lease_expiry(self):
+        self.assertEqual(self.choose(), self.large)
+        self.large['expires_at'] = '2000-01-01T00:00:00Z'
+        self.assertEqual(self.choose(), self.small)
+
+    def test_split_profile_context(self):
+        self.rows.remove(self.large)
+        self.assertEqual(self.choose(), self.small)
+        self.body['messages'][0]['content'] = 'x' * 16384
+        self.assertIsNone(self.choose())
+
+    def test_capabilities(self):
+        self.body['tools'] = [{'type': 'function'}]
+        self.capabilities = ['completion']
+        self.assertEqual(self.choose(), self.small)
+        self.body['messages'][0]['content'] = [{'type': 'image_url'}]
+        self.assertIsNone(self.choose())
+
+    def test_contention(self):
+        self.status['storage']['gateway']['active'] = 1
+        self.assertIsNone(self.choose())
+        self.status['storage']['gateway']['active'] = 0
+        self.status['storage']['gates']['hevc']['active'] = 1
+        self.assertIsNone(self.choose())

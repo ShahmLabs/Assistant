@@ -1,6 +1,7 @@
 """Local OpenAI chat adapter. Only AWAC owns inference and residency."""
 import asyncio
 from contextlib import suppress
+from datetime import datetime, timezone
 import hmac
 import json
 import logging
@@ -26,6 +27,19 @@ log = logging.getLogger('requests')
 log.setLevel(logging.INFO)
 log.addHandler(RotatingFileHandler(ROOT / 'logs/router.jsonl', maxBytes=1048576, backupCount=4))
 slot = asyncio.Lock()
+REQUEST_SECONDS = 180
+
+
+def fits_context(body, context, vision):
+    # OpenClaw budgets for 32K. In split profiles AWAC may offer only 16K
+    # or 4K. Admit short text conservatively without loading a tokenizer.
+    if context >= 32768:
+        return True
+    output = body.get('max_completion_tokens') or body.get('max_tokens')
+    if vision or not isinstance(output, int) or output <= 0:
+        return False
+    size = len(json.dumps(body, ensure_ascii=False).encode())
+    return size + output + 512 + 32 * len(body['messages']) <= context
 
 
 def choose(body):
@@ -56,12 +70,16 @@ def choose(body):
             if not row or (size == '27b' and (residency['state'] != 'loaded'
                     or not residency['desired'] or residency.get('pocketrisu'))):
                 continue
-            if row['context_length'] < 32768:
+            if size == '27b':
+                expiry = datetime.fromisoformat(row['expires_at'])
+                if (expiry - datetime.now(timezone.utc)).total_seconds() < REQUEST_SECONDS:
+                    continue
+            if not fits_context(body, row['context_length'], 'vision' in need):
                 continue
             info = client.post('/api/show', json={'model': name}).raise_for_status().json()
             if need.issubset(info['capabilities']) and resident().get(name) == row:
                 return row, None
-    return None, 'no compatible resident model with 32K context'
+    return None, 'no compatible resident model with sufficient context and lease time'
 
 
 async def chat(request):
@@ -123,7 +141,7 @@ async def chat(request):
         async def relay():
             result = 'cancelled'
             try:
-                async with asyncio.timeout(180):
+                async with asyncio.timeout(REQUEST_SECONDS - (time.monotonic() - start)):
                     async for chunk in response.aiter_bytes():
                         event.setdefault('firstByteMs', round((time.monotonic()-start)*1000))
                         yield chunk
