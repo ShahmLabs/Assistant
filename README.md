@@ -2,7 +2,7 @@
 
 ## Operation
 
-Run commands in PowerShell 7 from D:\Projects\Assistant. Two limited interactive tasks under \HomeLab\Applications\Assistant\ start at the owner's sign-in. StartGateway launches Node without a console in a Windows job. StartRouter runs the loopback adapter using the existing AWAC MCP Python environment. The tasks request five scheduler retries at one-minute intervals. Windows recorded forced termination as action code 4294967295 for the router and 0 for the gateway. The event triggers restart a task after ten seconds for code 4294967295 and also on a clean gateway exit. Keep the Operational log enabled and disable tasks before planned maintenance. Neither is a pre-login service. A stopped gateway may take over a minute to complete database checks. Wait for gatewayReady, not just a listening port.
+Run commands in PowerShell 7 from D:\Projects\Assistant. The user command openclaw forwards to claw.ps1 from the existing .local\bin directory. It uses the same private gateway state and restores the caller environment on exit. Two limited interactive tasks under \HomeLab\Applications\Assistant\ start at the owner's sign-in. StartGateway launches Node without a console in a Windows job. StartRouter runs the loopback adapter using the existing AWAC MCP Python environment. The tasks request five scheduler retries at one-minute intervals. Windows recorded forced termination as action code 4294967295 for the router and 0 for the gateway. The event triggers restart a task after ten seconds for code 4294967295 and also on a clean gateway exit. Keep the Operational log enabled and disable tasks before planned maintenance. Neither is a pre-login service. A stopped gateway may take over a minute to complete database checks. Wait for gatewayReady, not just a listening port.
 
     .\health.ps1
     .\claw.ps1 dashboard --no-open
@@ -44,16 +44,22 @@ OpenClaw uses Windows System.Speech on demand. The local CLI converts inbound En
 2. Install [OpenClaw on Google Play](https://play.google.com/store/apps/details?id=ai.openclaw.app) linked from the [official Android guide](https://docs.openclaw.ai/platforms/android). Check package ai.openclaw.app. The inspected gateway release had no APK. Avoid third-party APKs.
 3. On the PC run the following in a private terminal. Generate a fresh code per phone and do not send it in chat.
 
-       .\claw.ps1 qr --limited --public-url wss://pc.example.invalid:9446
+       .\pair.ps1
+
+   The QR window closes after three minutes. The gateway controls token expiry. To use the terminal instead, run the following.
+
+       openclaw qr --limited --public-url wss://pc.example.invalid:9446
 
 4. In onboarding or Settings → Gateway → Add Gateway, scan the QR or paste the setup code. Verify the hostname. Grant camera access only for scanning. Run these commands and approve only the matching device and requested roles. Check again for a separate node or operator request.
 
        .\claw.ps1 devices list
        .\claw.ps1 devices approve <requestId>
-       .\claw.ps1 nodes status
+       openclaw nodes pending
+       openclaw nodes approve <matchingNodeRequestId>
+       openclaw nodes status
 
 5. Allow notifications for task updates. Grant microphone only if using voice. Select on-device speech where available. Enable Settings → Voice → Listen for wake words only if wanted. Android assistant entrypoints depend on device support. Keep unrelated permissions and notification forwarding off.
-6. Test a chat and cancel a long reply. Reopen the same conversation on PC. Turn off Wi-Fi and repeat over mobile data with Tailscale connected. Disconnect and reconnect Tailscale, then confirm the existing pairing reconnects. Check a scheduled notification with the screen locked. None of these phone tests has been claimed as passed.
+6. Test a chat and cancel a long reply. Reopen the same conversation on PC. Turn off Wi-Fi and repeat over mobile data with Tailscale connected. Disconnect and reconnect Tailscale, then confirm the existing pairing reconnects. Check a scheduled notification with the screen locked. Device pairing, reconnect with device tokens and a notification acknowledgement have been observed. Verify chat and mobile-data behavior on the phone.
 
 ## Backups and rollback
 
