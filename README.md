@@ -2,14 +2,14 @@
 
 ## Operation
 
-Run commands in PowerShell 7 from D:\Projects\Assistant. The two limited interactive tasks under \HomeLab\Applications\Assistant\ start at the owner's sign-in. StartGateway launches Node without a console in a Windows job. StartRouter runs the loopback adapter using the existing AWAC MCP Python environment. The tasks request five scheduler retries at one-minute intervals. Windows can record a killed process as a successful action with code 4294967295, so a Task Scheduler history trigger restarts that task after ten seconds. Keep the Operational log enabled and disable tasks before planned maintenance. Neither is a pre-login service. A stopped gateway may take over a minute to complete database checks. Wait for gatewayReady, not just a listening port.
+Run commands in PowerShell 7 from D:\Projects\Assistant. Two limited interactive tasks under \HomeLab\Applications\Assistant\ start at the owner's sign-in. StartGateway launches Node without a console in a Windows job. StartRouter runs the loopback adapter using the existing AWAC MCP Python environment. The tasks request five scheduler retries at one-minute intervals. Windows recorded forced termination as action code 4294967295 for the router and 0 for the gateway. The event triggers restart a task after ten seconds for code 4294967295 and also on a clean gateway exit. Keep the Operational log enabled and disable tasks before planned maintenance. Neither is a pre-login service. A stopped gateway may take over a minute to complete database checks. Wait for gatewayReady, not just a listening port.
 
     .\health.ps1
     .\claw.ps1 dashboard --no-open
     .\claw.ps1 nodes status
     .\claw.ps1 cron list
 
-The dashboard command prints private access material. Keep its output local. Health returns a nonzero exit status if any component including the desktop listener is unavailable. Routine desktop approval remains interactive. Run the following from the owner's unlocked session to start the overlay with the intended profile. The generic Start menu shortcut does not select this profile. The gray strip is the compact openSkydive result view. Ctrl+Shift+Space toggles the full panel. Dismiss the result to hide the strip. Settings → Appearance also offers a tray popover.
+The dashboard command prints private access material. Keep its output local. Health returns a nonzero exit status if any component including the desktop listener is unavailable. CheckHealth runs a windowless probe every five minutes and writes the latest snapshot to D:\AI\Assistant\logs\health.json. Changes to the failure list trigger a local Windows notification. The monitor treats the overlay as optional while closed, checks its listener when running, and allows AWAC to have no resident model. Routine desktop approval remains interactive. Run the following from the owner's unlocked session to start the overlay with the intended profile. The generic Start menu shortcut does not select this profile. The gray strip is the compact openSkydive result view. Ctrl+Shift+Space toggles the full panel. Dismiss the result to hide the strip. Settings → Appearance also offers a tray popover.
 
     .\desktop.ps1
 
@@ -63,7 +63,7 @@ D:\AI\Assistant contains packages, runtime, openSkydive, desktop, state, workspa
     .\claw.ps1 backup verify <archive>
     .\claw.ps1 backup restore <archive> --target D:\AI\Assistant\backups\restore-stage
 
-Restore into a fresh directory, check the report and preserve the current state first. Stop only the assistant tasks before restoring state and workspace. Restore matching keys and desktop settings from the protected local copy. Do not overwrite the existing AWAC or home lab installations. For a full rollback quit the overlay, remove just the new Serve route and disable the two tasks.
+Restore into a fresh directory, check the report and preserve the current state first. Stop only the assistant tasks before restoring state and workspace. Restore matching keys and desktop settings from the protected local copy. Do not overwrite the existing AWAC or home lab installations. For a full rollback quit the overlay, remove just the new Serve route and disable all three assistant tasks.
 
     tailscale serve --https=9446 off
     Get-ScheduledTask -TaskPath '\HomeLab\Applications\Assistant\' | Disable-ScheduledTask
@@ -72,4 +72,4 @@ Restore into a fresh directory, check the report and preserve the current state 
 
 Confirm any remaining listener's process path and arguments before stopping it. Compare Serve status with backups\serve-before.json. Do not reset Serve. Run the native uninstaller only if retiring the desktop app. Preserve private data until separately approved for removal.
 
-Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openclaw/openclaw/releases) and [openSkydive releases](https://github.com/ThinkFlowLab/openSkydive/releases), security notices, checksums and compatibility. Stage new versions separately, verify the backup and repeat config validation, MCP discovery, auth rejection, browser, memory, scheduling and AWAC tests before switching versions. Revert runtime paths if checks fail. register.ps1 creates tasks on a fresh installation. Use -UpdateTriggers to refresh the two existing task triggers.
+Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openclaw/openclaw/releases) and [openSkydive releases](https://github.com/ThinkFlowLab/openSkydive/releases), security notices, checksums and compatibility. Stage new versions separately, verify the backup and repeat config validation, MCP discovery, auth rejection, browser, memory, scheduling and AWAC tests before switching versions. Revert runtime paths if checks fail. register.ps1 creates tasks on a fresh installation. Use -UpdateTriggers to refresh the service triggers and register CheckHealth if absent.

@@ -14,8 +14,11 @@ $tasks = [ordered]@{
 }
 foreach ($role in $tasks.Keys) {
     $name = "Start$role"
-    # The scheduler records forced termination as a successful action with exit code -1.
-    $query = "<QueryList><Query Path='$log'><Select Path='$log'>*[System[EventID=201] and EventData[Data[@Name='TaskName']='$folder$name' and Data[@Name='ResultCode']='4294967295']]</Select></Query></QueryList>"
+    # The Python job owner can exit with 0 when its Node child is killed.
+    # Explicit scheduler stops have a separate status and should stay stopped.
+    $exitFilter = "Data[@Name='ResultCode']='4294967295'"
+    if ($role -eq 'Gateway') { $exitFilter += " or Data[@Name='ResultCode']='0'" }
+    $query = "<QueryList><Query Path='$log'><Select Path='$log'>*[System[EventID=201] and EventData[Data[@Name='TaskName']='$folder$name' and ($exitFilter)]]</Select></Query></QueryList>"
     $recovery = New-CimInstance -CimClass (Get-CimClass -Namespace Root/Microsoft/Windows/TaskScheduler -ClassName MSFT_TaskEventTrigger) -ClientOnly -Property @{
         Enabled = $true
         Delay = 'PT10S'
@@ -27,4 +30,10 @@ foreach ($role in $tasks.Keys) {
     }
     Register-ScheduledTask -TaskPath $folder -TaskName $name -Action $tasks[$role] -Settings $settings -Trigger @($trigger, $recovery) -Principal $principal
     Start-ScheduledTask -TaskPath $folder -TaskName $name
+}
+if (!(Get-ScheduledTask -TaskPath $folder -TaskName CheckHealth -ErrorAction SilentlyContinue)) {
+    $action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\wscript.exe" -Argument "//B //NoLogo $PSScriptRoot\monitor.vbs" -WorkingDirectory $root
+    $interval = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)
+    $limits = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskPath $folder -TaskName CheckHealth -Action $action -Settings $limits -Trigger $interval -Principal $principal
 }
