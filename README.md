@@ -79,3 +79,9 @@ Restore into a fresh directory, check the report and preserve the current state 
 Confirm any remaining listener's process path and arguments before stopping it. Compare Serve status with backups\serve-before.json. Do not reset Serve. Run the native uninstaller only if retiring the desktop app. Preserve private data until separately approved for removal.
 
 Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openclaw/openclaw/releases) and [openSkydive releases](https://github.com/ThinkFlowLab/openSkydive/releases), security notices, checksums and compatibility. Stage new versions separately, verify the backup and repeat config validation, MCP discovery, auth rejection, browser, memory, scheduling and AWAC tests before switching versions. Revert runtime paths if checks fail. register.ps1 creates tasks on a fresh installation. Use -UpdateTriggers to refresh the service triggers and register CheckHealth if absent.
+
+## Windows overlay
+
+The installed app uses local UI patches on openSkydive 0.2.0 (7312caf) and its pinned computer-use driver (8f79c0b with the three upstream openSkydive patches applied). The changes remove Windows acrylic, wrap the prompt, and draw the control notice in English. The action button keeps the specific verb, such as Press. Esc in the driver banner stops the active call. No confirmation gates changed.
+
+Quit openSkydive before switching versions. Run .\overlay\install.ps1 -Restore for stock or .\overlay\install.ps1 for the local build, then .\desktop.ps1. The installer verifies the driver manifest and refuses unknown versions. Keep D:\AI\Assistant\backups\overlay-stock-0.2.0 and packages\overlay-ready. Review and rebuild the patches before upgrading.

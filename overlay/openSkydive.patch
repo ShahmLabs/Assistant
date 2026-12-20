@@ -1,0 +1,150 @@
+diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
+index 9fbc456..de10732 100644
+--- a/src-tauri/src/app.rs
++++ b/src-tauri/src/app.rs
+@@ -798,6 +798,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+ 
+ /// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
+ /// The glass is square here; `round_corners` clips the whole window, anti-aliased.
++#[cfg(not(target_os = "windows"))]
+ fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
+     use tauri::window::{Effect, EffectState, EffectsBuilder};
+     let effect = if cfg!(target_os = "macos") {
+@@ -822,8 +823,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+         // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
+         .content_protected(hidden_from_capture())
+         .accept_first_mouse(true)
+-        .inner_size(600.0, 92.0)
+-        .effects(glass_effect());
++        .inner_size(600.0, 92.0);
++    #[cfg(not(target_os = "windows"))]
++    let bar = bar.effects(glass_effect());
+     // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
+     // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
+     // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
+diff --git a/src/main.ts b/src/main.ts
+index c4cd900..e526c86 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -110,6 +110,7 @@ async function startBar(): Promise<void> {
+     });
+     attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
+     // A long answer may use most of the screen before the panel scrolls.
++    document.documentElement.style.setProperty("--bar-max", `${screen.availWidth - 24}px`);
+     const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
+     document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
+     // One path sizes the window: the root's own box, at most once a frame, only when it changed.
+diff --git a/src/styles/glass.css b/src/styles/glass.css
+index f1bd79f..51f971e 100644
+--- a/src/styles/glass.css
++++ b/src/styles/glass.css
+@@ -1,10 +1,10 @@
+-/* openSkydive design language: one glass material, four colours, two shapes. */
++/* Desktop overlay */
+ :root {
+-  --blue: #9bd8ff;
++  --blue: #77dcb6;
+   --amber: #ffc566;
+   --green: #8be6a8;
+   --red: #ff8f86;
+-  --radius: 24px;
++  --radius: 18px;
+   --text: #fff;
+   --meta: rgba(255, 255, 255, 0.72);
+   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+@@ -21,19 +21,12 @@ body {
+   -webkit-user-select: none;
+ }
+ 
+-/* The material. In the app the window behind it is native vibrancy; the tint keeps text legible on white. */
+ .glass {
+-  background:
+-    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.04) 46%, rgba(255, 255, 255, 0.09)),
+-    rgba(18, 20, 30, 0.4);
+-  -webkit-backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
+-  backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
+-  /* One even hairline all round; the gradient above lights the top. */
+-  border: 1px solid rgba(255, 255, 255, 0.3);
++  background: #212121;
++  border: 1px solid #464646;
+   color: var(--text);
+   box-sizing: border-box;
+ }
+-
+ [data-shell="browser"] .glass {
+   box-shadow: 0 22px 60px rgba(8, 10, 30, 0.38);
+ }
+@@ -58,9 +51,9 @@ body {
+ /* Fixed widths: the window only ever changes height, so it never jumps sideways. */
+ .pill {
+   box-sizing: border-box;
+-  width: 640px;
++  width: min(536px, var(--bar-max, 96vw));
+   border-radius: var(--radius);
+-  min-height: 48px;
++  min-height: 50px;
+   animation: drop 220ms ease-out;
+ }
+ 
+@@ -68,8 +61,8 @@ body {
+   display: flex;
+   align-items: center;
+   gap: 10px;
+-  height: 46px;
+-  padding: 0 8px 0 12px;
++  min-height: 32px;
++  padding: 8px 9px 8px 14px;
+ }
+ 
+ /* Six dots that say the bar can be dragged; any empty part of it drags too. */
+@@ -78,7 +71,7 @@ body {
+   width: 8px;
+   height: 14px;
+   margin-right: -2px;
+-  background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
++  background: radial-gradient(circle, rgba(255, 255, 255, 0.32) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
+   cursor: grab;
+ }
+ [data-movable="false"] .grip { display: none; }
+@@ -89,9 +82,9 @@ body {
+   border-radius: 50%;
+   flex: none;
+   background: var(--blue);
+-  box-shadow: 0 0 10px currentColor;
++
+ }
+-.dot[data-tone="blue"] { background: var(--blue); color: var(--blue); animation: breathe 1.6s ease-in-out infinite; }
++.dot[data-tone="blue"] { background: var(--blue); color: var(--blue); }
+ .dot[data-tone="amber"] { background: var(--amber); color: var(--amber); }
+ .dot[data-tone="green"] { background: var(--green); color: var(--green); }
+ .dot[data-tone="red"] { background: var(--red); color: var(--red); }
+@@ -99,12 +92,24 @@ body {
+ .title {
+   flex: 1;
+   min-width: 0;
+-  font-size: 15px;
++  font-size: 14px;
++  line-height: 20px;
+   font-weight: 500;
+-  white-space: nowrap;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
+-}
++  overflow-wrap: anywhere;
++  max-height: 100px;
++  overflow-y: auto;
++  scrollbar-width: thin;
++  scrollbar-color: #777 transparent;
++}
++.pill .meta { max-width: 25%; overflow: hidden; text-overflow: ellipsis; }
++.pill .actions { gap: 6px; }
++.pill .btn { background: transparent; border-color: #575757; }
++.pill .btn:hover { background: #383838; }
++.pill .btn.primary { color: #171717; background: #fafafa; border-color: transparent; }
++.pill .btn.primary:hover { background: #e3e3e3; }
++.glass .btn { cursor: pointer; }
++.glass .btn:disabled { cursor: default; }
++.glass .btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+ .actions { display: inline-flex; gap: 8px; flex: none; }
+ .actions:empty { display: none; }
+ 
