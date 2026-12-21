@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-
+import { setTimeout as wait } from 'node:timers/promises';
 
 const speech = 'D:/Projects/Assistant/speech.ps1';
 const pwsh = 'C:/Program Files/PowerShell/7/pwsh.exe';
@@ -44,6 +44,14 @@ async function convert(mode, input, signal) {
 export function createBridge(req) {
   let connected = false;
   let turn;
+  let speaking = false;
+  function interrupt() {
+    if (!speaking) return;
+    speaking = false;
+    turn.abort();
+    turn = undefined;
+    req.onClearAudio('barge-in');
+  }
   let frames = [], voiced = 0, silence = 0, total = 0;
   function reset() {
     frames = [];
@@ -65,15 +73,24 @@ export function createBridge(req) {
         req.onTranscript?.('assistant', text, true);
         const audio = await convert('Speak', text.slice(0, 1600), signal);
         signal.throwIfAborted();
-        for (let i = 0; i < audio.length; i += 4800) {
-          req.onAudio(audio.subarray(i, i + 4800), { itemId: responseId });
+        speaking = true;
+        for (let i = 0; i < audio.length; i += 2400) {
+          const chunk = audio.subarray(i, i + 2400);
+          req.onAudio(chunk, { itemId: responseId });
+          await wait(chunk.length / 48, undefined, { signal });
         }
+        speaking = false;
       }
       req.onResponseDone?.({ status: 'completed', responseId });
     } catch {
+      if (signal.aborted && connected) req.onResponseDone?.({ status: 'cancelled', responseId, reason: 'barge-in' });
       if (!signal.aborted) req.onResponseDone?.({ status: 'failed', responseId, message: 'Local voice turn failed. Please try again.' });
     } finally {
-      if (turn === current) turn = undefined;
+      if (turn === current) {
+        speaking = false;
+        turn = undefined;
+        reset();
+      }
     }
   }
   return {
@@ -84,9 +101,11 @@ export function createBridge(req) {
       req.onReady?.();
     },
     isConnected: () => connected,
+    handlesInputAudioBargeIn: true,
+    handleBargeIn: interrupt,
     sendUserMessage: text => void respond(text),
     sendAudio(audio) {
-      if (!connected || turn || audio.length < 2) return;
+      if (!connected || (turn && !speaking) || audio.length < 2) return;
       let energy = 0;
       for (let i = 0; i + 1 < audio.length; i += 2) energy += audio.readInt16LE(i) ** 2;
       const loud = energy * 2 > audio.length * 380 ** 2;
@@ -95,8 +114,10 @@ export function createBridge(req) {
       if (loud) {
         voiced += audio.length;
         silence = 0;
+        if (speaking && voiced >= 8640) interrupt();
       } else {
         silence += audio.length;
+        if (speaking && silence >= 4800) voiced = 0;
       }
       // 48 bytes per ms. Keep a short lead-in and allow one bounded utterance.
       if (!voiced) {
@@ -108,6 +129,7 @@ export function createBridge(req) {
     },
     close() {
       connected = false;
+      speaking = false;
       turn?.abort();
       reset();
       req.onClose?.('completed');
@@ -124,7 +146,8 @@ export default {
   register(api) {
     api.registerRealtimeVoiceProvider({
       id: 'awac-voice', label: 'AWAC Local Talk', defaultModel: 'assistant', models: ['assistant'],
-      capabilities: { transports: ['gateway-relay'], inputAudioFormats: [format], outputAudioFormats: [format] },
+      capabilities: { transports: ['gateway-relay'], inputAudioFormats: [format], outputAudioFormats: [format],
+        supportsBargeIn: true, handlesInputAudioBargeIn: true },
       resolveConfigAsync: async () => ({}), isConfigured: ready, isConfiguredAsync: async () => ready(),
       createBridge,
     });

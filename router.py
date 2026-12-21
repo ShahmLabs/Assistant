@@ -9,13 +9,15 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
 import time
 import uuid
 
 import httpx
 import uvicorn
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 sys.path.insert(0, r'D:\Projects\AWAC\MCP')
@@ -237,6 +239,73 @@ async def chat(request):
             await release()
 
 
+async def speech(request):
+    if not hmac.compare_digest(request.headers.get('authorization', '').encode(), keys['assistant'].encode()):
+        return Response(status_code=401)
+    mode = request.path_params['mode']
+    if mode not in ('speak', 'transcribe'):
+        return Response(status_code=404)
+    speak = mode == 'speak'
+    limit = 16000 if speak else 3841024
+    data = bytearray()
+    async for part in request.stream():
+        if len(data) + len(part) > limit:
+            return Response(status_code=413)
+        data.extend(part)
+    if not data or (not speak and not data.startswith(b'RIFF')):
+        return Response(status_code=400)
+    try:
+        ticket = await admit(request)
+    except (TimeoutError, ConnectionAbortedError):
+        return Response(status_code=429)
+    if ticket is None:
+        return Response(status_code=429)
+    start = time.monotonic()
+    event = dict(owner='speech', operation=mode, id=uuid.uuid4().hex, time=time.time(), result='failed')
+    try:
+        reason = admission_blocker(await asyncio.to_thread(awac_status, True))
+        if reason:
+            event['result'] = reason
+            return Response(status_code=503)
+        assets = ROOT / 'packages/speech'
+        with tempfile.TemporaryDirectory(dir=ROOT / 'state/tmp') as folder:
+            if speak:
+                command = [assets / 'venv/Scripts/python.exe', '-B', Path(__file__).parent / 'voice/synthesize.py']
+            else:
+                wav = Path(folder) / 'input.wav'
+                wav.write_bytes(data)
+                command = [r'D:\AI\Whisper\CLI\Release\whisper-cli.exe', '-ng', '-nt', '-t', '4',
+                           '-m', assets / 'ggml-small.en-q5_1.bin', '--prompt',
+                           'OpenCode, OpenClaw, Skydive, Obsidian, AWAC.', '-f', wav]
+            child = await asyncio.create_subprocess_exec(
+                *command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+            work = asyncio.create_task(child.communicate(bytes(data) if speak else b''))
+            try:
+                async with asyncio.timeout(50):
+                    while not work.done():
+                        await asyncio.wait([work], timeout=0.25)
+                        if await request.is_disconnected():
+                            event['result'] = 'cancelled'
+                            return Response(status_code=499)
+                    output, _ = work.result()
+            finally:
+                if child.returncode is None:
+                    with suppress(ProcessLookupError):
+                        child.kill()
+                await asyncio.gather(work, return_exceptions=True)
+        if child.returncode or not output.strip() or (speak and not output.startswith(b'RIFF')):
+            return Response(status_code=502)
+        event['result'] = 'ok'
+        return Response(output, media_type='audio/wav' if speak else 'text/plain')
+    except (OSError, TimeoutError):
+        return Response(status_code=503)
+    finally:
+        leave(ticket)
+        event.update(ms=round((time.monotonic()-start)*1000))
+        log.info(json.dumps(event))
+
+
 async def health(request):
     return JSONResponse({'status': 'busy' if line else 'up', 'waiting': max(0, len(line)-1)})
 
@@ -245,5 +314,6 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--status']:
         print(json.dumps(capacity()))
         sys.exit(0)
-    app = Starlette(routes=[Route('/v1/chat/completions', chat, methods=['POST']), Route('/health', health)])
+    app = Starlette(routes=[Route('/v1/chat/completions', chat, methods=['POST']),
+                            Route('/v1/speech/{mode}', speech, methods=['POST']), Route('/health', health)])
     uvicorn.run(app, host='127.0.0.1', port=18791, access_log=False, proxy_headers=False, log_config=None)
