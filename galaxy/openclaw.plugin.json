@@ -1,0 +1,8 @@
+{
+  "id": "galaxy-termux",
+  "name": "Galaxy Termux",
+  "activation": {"onStartup":true},
+  "contracts": {"tools":["galaxy_control"]},
+  "toolMetadata": {"galaxy_control":{"optional":true}},
+  "configSchema": {"type":"object","properties":{},"additionalProperties":false}
+}

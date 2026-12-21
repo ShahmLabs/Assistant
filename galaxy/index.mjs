@@ -1,0 +1,105 @@
+import {randomUUID,timingSafeEqual} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {validate,parameters} from './actions.mjs';
+
+export function bridge(api, binding, isConnected) {
+  if (!/^[a-f0-9]{64}$/.test(binding.key) || !binding.nodeId)
+    throw Error('Invalid Galaxy binding.');
+  let listener, pending, busy=false;
+  const expected=Buffer.from('Bearer '+binding.key);
+  api.registerHttpRoute({path:'/plugins/galaxy-termux/session',auth:'plugin',async handler(req,res) {
+    const auth=Buffer.from(req.headers.authorization || '');
+    function reply(status,body) {
+      res.writeHead(status,{'Cache-Control':'no-store','Content-Type':'application/json'});
+      res.end(body && JSON.stringify(body));
+      return true;
+    }
+    if (req.method!=='POST' || auth.length!==expected.length || !timingSafeEqual(auth,expected)) return reply(403);
+    let data='';
+    for await (const part of req) {
+      data+=part;
+      if (data.length>1024) return reply(413);
+    }
+    let msg;
+    try { msg=JSON.parse(data); } catch { return reply(400); }
+    if (msg?.op==='poll') {
+      if (listener || pending) return reply(409);
+      return await new Promise(resolve=>{
+        function finish(job) {
+          clearTimeout(timer);
+          listener=undefined;
+          res.off('close',closed);
+          if (!res.destroyed) reply(job?200:204,job);
+          resolve(true);
+        }
+        const closed=()=>finish();
+        const timer=setTimeout(closed,45000);
+        res.once('close',closed);
+        listener=finish;
+      });
+    }
+    if (!pending || msg?.id!==pending.id) return reply(410);
+    const r=msg.result;
+    if (!r || !['dispatched','ready','locked','wrong_app','failed','unavailable','out_of_bounds'].includes(r.state))
+      return reply(400);
+    const result={state:r.state};
+    if (typeof r.foreground==='string' && /^[\w.]{1,160}$/.test(r.foreground)) result.foreground=r.foreground;
+    if (typeof r.size==='string' && /^\d{2,5}x\d{2,5}$/.test(r.size)) result.size=r.size;
+    pending.finish(result);
+    return reply(204);
+  }});
+  api.registerTool(ctx=>({
+    name:'galaxy_control',
+    description:'Open apps by package or navigate the paired Galaxy through Termux. Use status before UI actions. Only plain non-sensitive text.',
+    parameters,
+    async execute(_id,params,signal) {
+      const direct=ctx.conversationReadOrigin==='direct-operator' || ctx.messageChannel==='webchat';
+      if (!direct || ctx.backgroundRun || ctx.conversationReadOrigin==='delegated' || ctx.memoryFlush)
+        throw Error('Use a signed-in OpenClaw chat.');
+      if (!validate(params)) throw Error('Invalid Android parameters.');
+      if (busy) throw Error('Another Android action is in progress.');
+      if (!listener) throw Error('No live Termux session. Ask the owner to start galaxy.');
+      const active=listener;
+      busy=true;
+      try {
+        if (!await isConnected()) throw Error('Paired Galaxy disconnected.');
+        signal?.throwIfAborted();
+        if (listener!==active) throw Error('Termux connection changed. No action sent.');
+        const details=await new Promise((resolve,reject)=>{
+          const id=randomUUID();
+          function finish(result) {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort',abort);
+            pending=undefined;
+            if (result) resolve(result);
+            else reject(Error('Android result unknown. Do not repeat the action.'));
+          }
+          const abort=()=>finish();
+          const timer=setTimeout(abort,15000);
+          signal?.addEventListener('abort',abort,{once:true});
+          pending={id,finish};
+          listener({id,params,expires:Date.now()+10000});
+        });
+        return {content:[{type:'text',text:JSON.stringify(details)}],details};
+      } finally {busy=false;}
+    },
+  }),{name:'galaxy_control',optional:true});
+}
+
+export default {
+  id:'galaxy-termux',
+  name:'Galaxy Termux',
+  register(api) {
+    const dir=process.env.OPENCLAW_STATE_DIR;
+    if (!dir) return;
+    const binding=JSON.parse(readFileSync(join(dir,'galaxy-termux.json'),'utf8'));
+    bridge(api,binding,async ()=>{
+      const {callGatewayFromCli}=await import('file:///D:/AI/Assistant/runtime/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js');
+      const {nodes}=await callGatewayFromCli('node.list',{
+        url:'ws://127.0.0.1:18789',token:process.env.OPENCLAW_GATEWAY_TOKEN,timeout:'5000',json:true,
+      },{},{progress:false,scopes:['operator.read']});
+      return nodes.some(n=>n.nodeId===binding.nodeId && n.connected && n.paired && n.platform==='android');
+    });
+  },
+};

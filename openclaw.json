@@ -53,7 +53,7 @@
     "skipBootstrap": true
   }},
   "browser": {"enabled": true, "defaultProfile": "openclaw", "headless": true, "profiles": {"inbox": {"cdpPort": 18801, "headless": true}}, "extraArgs": ["--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"], "executablePath": "D:/AI/Assistant/packages/browser/chromium-1248/chrome-win64/chrome.exe"},
-  "plugins": {"load":{"paths":["D:/Projects/Assistant/voice","D:/Projects/Assistant/inbox"]},"entries":{"awac-voice":{"enabled":true,"hooks":{"allowModelRequest":true,"allowConversationAccess":true}},"inbox-review":{"enabled":true}}},
+  "plugins": {"load":{"paths":["D:/Projects/Assistant/voice","D:/Projects/Assistant/inbox","D:/Projects/Assistant/galaxy"]},"entries":{"awac-voice":{"enabled":true,"hooks":{"allowModelRequest":true,"allowConversationAccess":true}},"inbox-review":{"enabled":true},"galaxy-termux":{"enabled":true}}},
   "talk": {"interruptOnSpeech": true, "provider": "tts-local-cli", "providers": {"tts-local-cli": {"command":"C:/PROGRA~1/POWERS~1/7/pwsh.exe","args":["-NoProfile","-NonInteractive","-File","D:/Projects/Assistant/speech.ps1","Speak","{{OutputPath}}"],"outputFormat":"wav","timeoutMs":30000}}, "realtime": {"mode":"realtime","transport":"gateway-relay","brain":"agent-consult","provider":"awac-voice","model":"assistant","providers":{"awac-voice":{}}}},
   "tts": {
     "auto": "inbound", "provider": "tts-local-cli", "modelOverrides": {"enabled": false},
@@ -76,7 +76,7 @@
       }]
     },
     "toolSearch": {"mode":"tools","exclude":[{"source":"openclaw","name":"get_goal"},{"source":"openclaw","name":"update_goal"},{"source":"openclaw","name":"memory_search"},{"source":"openclaw","name":"memory_get"},{"source":"openclaw","name":"session_status"}]},
-    "allow": ["group:fs","skills_search","skills_read","memory_search","memory_get","exec","process","browser","nodes","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
+    "allow": ["group:fs","skills_search","skills_read","memory_search","memory_get","exec","process","browser","nodes","galaxy_control","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
     "fs": {"workspaceOnly": true}, "elevated": {"enabled": false},
     "exec": {"mode": "ask","timeoutSeconds": 90},
     "loopDetection": {"enabled": true}
