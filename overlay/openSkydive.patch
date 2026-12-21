@@ -266,10 +266,10 @@ index f025565..c9dddff 100644
  
 diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
 new file mode 100644
-index 0000000..5bd6164
+index 0000000..56a32bf
 --- /dev/null
 +++ b/src-tauri/src/floating.rs
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,393 @@
 +//! Windows foreground policy and motion for the single overlay window.
 +use super::*;
 +use std::{collections::BTreeSet, fs, time::Duration};
@@ -503,8 +503,10 @@ index 0000000..5bd6164
 +        let reduced = motion.reduced;
 +        drop(motion);
 +        let mut delay = 65;
-+        if let Some((a, w, _)) = bounds.filter(|_| !hidden(&app)) {
-+            let target = if w <= 90.0 {
++        if let Some((a, w, h)) = bounds.filter(|_| !hidden(&app)) {
++            let target = if h <= 5.0 {
++                (bar_origin(a, w).0, a.y)
++            } else if w <= 90.0 {
 +                (a.x + 10.0, a.y + 10.0)
 +            } else {
 +                bar_origin(a, w)
@@ -852,8 +854,25 @@ index c4cd900..1d827a1 100644
    } else {
      window.addEventListener("keydown", (event) => {
        if (event.altKey && event.code === "Space") {
+diff --git a/src/settings/settingsView.ts b/src/settings/settingsView.ts
+index 024db9c..566a5bb 100644
+--- a/src/settings/settingsView.ts
++++ b/src/settings/settingsView.ts
+@@ -315,6 +315,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
+         input.addEventListener("change", () => input.checked && void save({ ...settings, appearance: value }, into));
+         into.append(field(label, input, hint));
+       }
++      if (api.platform() === "windows") {
++        const edge = el("input", { type: "checkbox" });
++        edge.checked = localStorage.getItem("idleEdge") === "true";
++        edge.onchange = () => localStorage.setItem("idleEdge", String(edge.checked));
++        into.append(field("Top edge bar when idle", edge, "Hover to open for five seconds. Turn off to use the corner circle."));
++      }
+       into.append(el("h3", {}, ["Open tasks as"]));
+       for (const [value, label, hint] of VIEWS) {
+         const input = el("input", { type: "radio", name: "defaultView", value });
 diff --git a/src/styles/glass.css b/src/styles/glass.css
-index f1bd79f..94d7708 100644
+index f1bd79f..d3f2ae6 100644
 --- a/src/styles/glass.css
 +++ b/src/styles/glass.css
 @@ -1,10 +1,10 @@
@@ -925,7 +944,7 @@ index f1bd79f..94d7708 100644
    cursor: grab;
  }
  [data-movable="false"] .grip { display: none; }
-@@ -89,22 +83,80 @@ body {
+@@ -89,22 +83,90 @@ body {
    border-radius: 50%;
    flex: none;
    background: var(--blue);
@@ -997,6 +1016,16 @@ index f1bd79f..94d7708 100644
 +  cursor: pointer;
 +  animation: arrive 220ms ease-out;
  }
++.orb.edge {
++  width: 224px;
++  height: 5px;
++  border: 0;
++  padding: 0;
++  border-radius: 0 0 5px 5px;
++  background: #272727;
++  box-shadow: inset 0 -1px 0 #8888;
++}
++.orb.edge img { display: none; }
 +.orb[hidden] { display: none; }
 +.orb img { display: block; width: 100%; height: 100%; transform: translateY(-7px); clip-path: circle(49% at 50% 60%); }
 +.orb:hover { background-color: #303030; }
@@ -1015,7 +1044,7 @@ index f1bd79f..94d7708 100644
  .actions { display: inline-flex; gap: 8px; flex: none; }
  .actions:empty { display: none; }
  
-@@ -156,6 +208,12 @@ body {
+@@ -156,6 +218,12 @@ body {
    border-radius: 5px;
    color: var(--meta);
  }
@@ -1028,7 +1057,7 @@ index f1bd79f..94d7708 100644
  .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
  .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
  .segment .key-hint { font-size: 10px; margin-left: 5px; }
-@@ -163,27 +221,25 @@ body {
+@@ -163,27 +231,25 @@ body {
  /* the panel: input on top, then the conversation, the steps and the answer */
  .panel {
    box-sizing: border-box;
@@ -1062,7 +1091,7 @@ index f1bd79f..94d7708 100644
  
  .turns { list-style: none; margin: 0; padding: 8px 0 0 10px; }
  .turns li { display: flex; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
-@@ -304,17 +360,22 @@ body {
+@@ -304,17 +370,22 @@ body {
  .mic[aria-pressed="true"] { color: var(--red); border-color: rgba(255, 143, 134, 0.6); }
  .mic[aria-pressed="false"] { color: var(--meta); }
  
@@ -1087,7 +1116,7 @@ index f1bd79f..94d7708 100644
    font: inherit;
    font-size: 12px;
    font-weight: 500;
-@@ -403,44 +464,45 @@ body {
+@@ -403,44 +474,45 @@ body {
  }
  
  /* ---- the settings window -------------------------------------------------- */
@@ -1151,7 +1180,7 @@ index f1bd79f..94d7708 100644
  
  @keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
  @keyframes breathe { 50% { opacity: 0.45; } }
-@@ -456,23 +518,23 @@ body {
+@@ -456,23 +528,23 @@ body {
  }
  
  /* ---- the welcome window --------------------------------------------------- */
@@ -1229,10 +1258,10 @@ index 980d471..622d46d 100644
    private stop(): void {
 diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
 new file mode 100644
-index 0000000..a4528ba
+index 0000000..69c94e7
 --- /dev/null
 +++ b/src/ui/floatingView.ts
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,134 @@
 +import { isRunning, type OverlayState } from "../core/overlayState";
 +import { icon } from "./icons";
 +import { el } from "./dom";
@@ -1243,6 +1272,11 @@ index 0000000..a4528ba
 +  const orb = el("button", { type: "button", class: "orb", title: "Open openSkydive", "aria-label": "Open openSkydive" }, [
 +    el("img", { src: "/mascot/glide-sitting.svg", alt: "", draggable: "false" }),
 +  ]);
++  const setEdge = (enabled: boolean) => orb.classList.toggle("edge", enabled);
++  setEdge(localStorage.getItem("idleEdge") === "true");
++  window.addEventListener("storage", (event) => {
++    if (event.key === "idleEdge") setEdge(event.newValue === "true");
++  });
 +  root.after(orb);
 +  const host = document.documentElement;
 +  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -1289,8 +1323,24 @@ index 0000000..a4528ba
 +    hovered = inside;
 +    schedule();
 +  };
++  // A stationary pointer must not reopen the bar when it docks beneath it.
++  let lastHover: string | undefined;
++  const revealEdge = (event: PointerEvent) => {
++    if (orb.hidden || !orb.classList.contains("edge")) return;
++    const point = `${event.screenX},${event.screenY}`;
++    if (lastHover === point) return;
++    lastHover = point;
++    compact(false);
++    last = "";
++    open();
++    pointer(root.matches(":hover"));
++  };
++  orb.addEventListener("pointerenter", revealEdge);
++  orb.addEventListener("pointermove", revealEdge);
++  orb.addEventListener("pointerleave", () => { if (!orb.hidden) lastHover = undefined; });
++  root.addEventListener("pointermove", () => { lastHover = undefined; });
 +  for (const target of [root, orb]) {
-+    target.addEventListener("pointerenter", () => pointer(true));
++    target.addEventListener("pointerenter", () => { if (!target.hidden) pointer(true); });
 +    target.addEventListener("pointerleave", () => pointer(false));
 +    target.addEventListener("contextmenu", (event) => {
 +      event.preventDefault();
@@ -1665,10 +1715,10 @@ index f052600..6695aeb 100644
      controller.handle({ type: "setMode", mode: "dry" });
 diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
 new file mode 100644
-index 0000000..60affdc
+index 0000000..e517036
 --- /dev/null
 +++ b/tests/floatingView.test.ts
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,108 @@
 +import { afterEach, beforeEach, expect, it, vi } from "vitest";
 +import { initialState, type OverlayState } from "../src/core/overlayState";
 +import { floatingView } from "../src/ui/floatingView";
@@ -1689,6 +1739,28 @@ index 0000000..60affdc
 +afterEach(() => {
 +  vi.useRealTimers();
 +  vi.unstubAllGlobals();
++});
++
++it("opens the edge on hover without taking focus and docks once after five seconds", () => {
++  render(initialState());
++  const hover = () => orb.dispatchEvent(new MouseEvent("pointerenter", { screenX: 450 }));
++  hover();
++  expect(root.hidden).toBe(true);
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "true" }));
++  expect(orb.classList.contains("edge")).toBe(true);
++  hover();
++  expect(root.hidden).toBe(false);
++  vi.advanceTimersByTime(4999);
++  expect(root.hidden).toBe(false);
++  vi.advanceTimersByTime(1);
++  expect(root.hidden).toBe(true);
++  hover();
++  expect(root.hidden).toBe(true);
++  orb.dispatchEvent(new Event("pointerleave"));
++  hover();
++  expect(root.hidden).toBe(false);
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "false" }));
++  expect(orb.classList.contains("edge")).toBe(false);
 +});
 +
 +it("keeps the output for five seconds then allows five more seconds before docking", () => {
