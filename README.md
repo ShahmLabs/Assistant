@@ -85,18 +85,15 @@ Check skills.status after recovery. Eligibility checks prerequisites. Eight Slee
 
 ## Inbox access
 
-Use the isolated inbox browser profile on port 18801. Outlook.com, Gmail and WhatsApp Web are browser sessions and will not appear as native OpenClaw channels. Start the visible managed browser from PowerShell 7. Use the same profile for sign-in and searches.
+Use the isolated inbox browser profile on port 18801. Outlook.com, Gmail and WhatsApp Web are browser sessions and will not appear as native OpenClaw channels. OpenClaw starts the managed browser headless. No terminal or browser window is needed. Both managed profiles use Chromium 156's Windows user agent because WhatsApp Web showed an update screen with the headless version string. Recheck browser.extraArgs when upgrading Chromium.
 
 ```powershell
-openclaw browser --browser-profile inbox start
-openclaw browser --browser-profile inbox open https://outlook.live.com/mail/
-openclaw browser --browser-profile inbox open https://mail.google.com/
-openclaw browser --browser-profile inbox open https://web.whatsapp.com/
+openclaw browser --browser-profile inbox status
 ```
 
-1. Sign into personal Outlook.com in the first tab and Gmail in the second. If Google offers to add Gmail, switch to an account with an existing inbox.
-2. On the Galaxy use WhatsApp → Linked devices → Link a device and scan the third tab's QR code.
-3. Leave the managed window open for verification. Keep the profile private. The profile persisted all three sessions across a full browser and gateway restart. If a provider expires or revokes a session, sign in again in this same profile. WhatsApp may require relinking. Signing out of the websites or unlinking the device revokes access.
+1. Only if reauthentication is required, stop the inbox browser, explicitly set browser.profiles.inbox.headless to false for manual sign-in, then start the inbox profile. Open only the affected site and complete sign-in yourself. If Google offers to add Gmail, switch to an account with an existing inbox.
+2. If WhatsApp requires relinking, use Linked devices → Link a device on the Galaxy and scan the WhatsApp Web QR code.
+3. Stop the profile, restore browser.profiles.inbox.headless to true and verify headless mode before requesting any background work. Keep the profile private. The profile persisted all three sessions across a full browser and gateway restart. If a provider expires or revokes a session, sign in again in this same profile. WhatsApp may require relinking. Signing out of the websites or unlinking the device revokes access.
 4. Ask for a search and a draft in chat. Check recipients and content yourself before approving a send.
 
 The agent opens the standard Gmail homepage through inbox-review. The plugin adds the account selector from D:/AI/Assistant/state/gmail-account.txt. Restore this private file with one email address, set the same Gmail preference in D:/AI/Assistant/workspace/USER.md and run `openclaw plugins reload inbox-review`. The browser CLI used for manual setup bypasses agent hooks and may show a different Google account. Check the account control after sign-in. Neither private file belongs in the handoff.
