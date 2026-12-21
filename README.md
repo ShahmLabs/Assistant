@@ -82,6 +82,8 @@ Keep updates manual. Check upstream [OpenClaw releases](https://github.com/openc
 
 ## Windows overlay
 
+Launch desktop.ps1 with PowerShell 7.4 or later. The launcher supplies the key and loopback URL only to the child process. OPENSKYDIVE_LOCATE=off prevents the optional visual locator from loading separate weights. Accessibility, screenshots and AWAC vision requests remain available when supported.
+
 The installed app uses local UI patches on openSkydive 0.2.0 (7312caf) and its pinned computer-use driver (8f79c0b with the three upstream openSkydive patches applied). The single English bar centers during use. The smaller response clears after five seconds, then the idle launcher docks at the upper left after five more seconds without hover or input focus. Click the mascot to type, then press Enter. The pin keeps the bar visible between tasks and persists across restarts. Unpin to resume the five-second idle timer. Expand and Collapse preserve the draft. The book opens History and the gear opens Settings. Both use a dark theme. The 72-pixel circular mascot stays at the upper left, including on an empty desktop. An inset keeps its edges inside the native window. Active tasks and pending approvals keep their controls. The driver still listens for Esc during active calls. No confirmation gates changed.
 
 Right-click the bar or mascot for Hide once or Always hide. Rules follow the foreground executable, so switching apps ends a temporary hide. Persistent rules are in desktop\hidden-apps.json. Forget hidden apps is available from the overlay and tray. Fullscreen windows suppress overlay display. Hiding does not approve or cancel a task.
