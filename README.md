@@ -79,6 +79,8 @@ The existing CheckHealth task can send a local push every five minutes. Use a de
 
 The optional controller update targets the pinned Windows sources in code-direct-27b-v1. From this project, run `D:/Projects/AWAC/MCP/.venv/Scripts/python.exe -B awac_update.py` to check source pins and exercise the native gateway and relay tests in a temporary directory. No production changes occur during staging. Retain the matching AWAC maintenance repository.
 
+The staged candidate sets standalone RTX 4B to 131072 tokens. The compact RTX, Intel and roleplay profiles stay at 4096, 16384 and 16384. Live 4B and OpenClaw remain at 32768. Before increasing client budgets, verify the new server context, long prompts, peak VRAM, model handoff and return to standalone under maintenance. The legacy activation check also expects 32768 and needs review.
+
 The patch is staged only. The legacy installer targets root scheduled tasks. This machine runs StartController and RecoverController under HomeLab/Applications/AWAC. WUD V19 also checks the current launcher fingerprint. A coordinated release must account for both tasks, the protected relay manifest and WUD readiness and update policies. Never stop the controller through the legacy installer. Verify stale rejection, successful guarded inference and an unchanged model epoch after deployment.
 
 ## Windows skills

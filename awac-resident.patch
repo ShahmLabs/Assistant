@@ -120,3 +120,12 @@
              self.assertEqual(requests.status()['state'], 'loaded')
              body['model'] = MODEL_4B
              self.assertEqual(chat()[0], 200)
+--- a/runner_profile.py
++++ b/runner_profile.py
+@@ -10,4 +10,4 @@
+            'rtx-rp': MODEL_RP, 'rtx-27b': MODEL_27B}
+-CONTEXT_4B = {'rtx-4b': 32768, 'rtx-4b-small': 4096, 'intel-4b': 16384}
+-CONTEXT_4B['rtx-4b-rp'] = CONTEXT_4B['rtx-4b'] // 2
++CONTEXT_4B = {'rtx-4b': 131072, 'rtx-4b-small': 4096, 'intel-4b': 16384}
++CONTEXT_4B['rtx-4b-rp'] = 16384
+ KV_4B = {'rtx-4b': 'f16', 'rtx-4b-small': 'q4_0', 'intel-4b': 'q8_0', 'rtx-4b-rp': 'q8_0'}
