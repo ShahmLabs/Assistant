@@ -7,7 +7,36 @@
   },
   "discovery": {"mdns": {"mode": "off"}},
   "update": {"checkOnStart": false, "auto": {"enabled": false}},
-  "skills": {"entries": {"coding-agent": {"enabled": true}}},
+  "skills": {"entries": {
+    "1password": {"enabled": false},
+    "apple-notes": {"enabled": false},
+    "apple-reminders": {"enabled": false},
+    "bear-notes": {"enabled": false},
+    "blogwatcher": {"enabled": false},
+    "blucli": {"enabled": false},
+    "camsnap": {"enabled": false},
+    "coding-agent": {"enabled": true},
+    "gemini": {"enabled": false},
+    "goplaces": {"enabled": false},
+    "himalaya": {"enabled": false},
+    "nano-pdf": {"enabled": true},
+    "openai-whisper": {"enabled": false},
+    "openai-whisper-api": {"enabled": false},
+    "openhue": {"enabled": false},
+    "oracle": {"enabled": false},
+    "ordercli": {"enabled": false},
+    "peekaboo": {"enabled": false},
+    "sag": {"enabled": false},
+    "sherpa-onnx-tts": {"enabled": false},
+    "songsee": {"enabled": false},
+    "sonoscli": {"enabled": false},
+    "spotify-player": {"enabled": false},
+    "summarize": {"enabled": true},
+    "things-mac": {"enabled": true},
+    "tmux": {"enabled": false},
+    "trello": {"enabled": false},
+    "xurl": {"enabled": false}
+  }},
   "logging": {"maxFileBytes": 5242880},
   "models": {"providers": {"awac": {
     "baseUrl": "http://127.0.0.1:18791", "apiKey": "${AWAC_ASSISTANT_KEY}", "api": "ollama", "authHeader": true,
@@ -15,7 +44,8 @@
       "maxTokens": 2048, "params": {"think": false}, "input": ["text","image"], "compat": {"supportsDeveloperRole": false, "supportsStore": false}}]
   }}},
   "memory": {"search": {"provider": "none"}},
-  "agents": {"defaults": {
+  "agents": {"entries": {"main": {}}, "defaults": {
+    "modelPolicy": {"allow": ["awac/assistant"]},
     "workspace": "D:/AI/Assistant/workspace", "model": {"primary": "awac/assistant"},
     "models": {"awac/assistant": {}}, "maxConcurrent": 1, "thinkingDefault": "off",
     "skipBootstrap": true
