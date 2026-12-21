@@ -1,13 +1,20 @@
 # Display the bootstrap code only in a local window.
-param([switch]$Admin)
+param([switch]$Admin, [switch]$Speaker, [switch]$UpdateSpeaker)
+if ($UpdateSpeaker) { $Speaker = $true }
 $ErrorActionPreference = 'Stop'
-$url = 'wss://pc.example.invalid:9446'
-$access = if ($Admin) { 'full' } else { 'limited' }
-[string[]]$flags = @()
-if (!$Admin) { $flags += '--limited' }
-$pair = & "$PSScriptRoot\claw.ps1" qr @flags --public-url $url --json | ConvertFrom-Json
-if (!$pair.setupCode -or $pair.gatewayUrl -ne $url -or $pair.access -ne $access) {
-    throw 'Unexpected pairing access or gateway.'
+if ($Speaker) {
+    $pair = @{setupCode = 'https://pc.example.invalid:9446/plugins/awac-voice/app.apk'}
+    $key = (Get-Content D:/AI/Assistant/state/wake-speaker.json -Raw | ConvertFrom-Json).key
+    if ($key -cnotmatch '^[a-f0-9]{20}$') { throw 'Missing speaker key' }
+} else {
+    $url = 'wss://pc.example.invalid:9446'
+    $access = if ($Admin) { 'full' } else { 'limited' }
+    [string[]]$flags = @()
+    if (!$Admin) { $flags += '--limited' }
+    $pair = & "$PSScriptRoot\claw.ps1" qr @flags --public-url $url --json | ConvertFrom-Json
+    if (!$pair.setupCode -or $pair.gatewayUrl -ne $url -or $pair.access -ne $access) {
+        throw 'Unexpected pairing access or gateway.'
+    }
 }
 $matrix = $pair.setupCode | & 'C:\Program Files\nodejs\node.exe' -e '
 const QR = require("D:/AI/Assistant/runtime/node_modules/npm/node_modules/qrcode-terminal/vendor/QRCode");
@@ -44,9 +51,16 @@ $label.Height = 72
 $label.Font = [Drawing.Font]::new('Segoe UI', 11)
 $label.TextAlign = 'MiddleCenter'
 $label.Text = "OpenClaw  /  Add Gateway" + [Environment]::NewLine + "$access access  ·  pc.example.invalid:9446"
+if ($Speaker) {
+    $form.Text = 'Wake Speaker  |  Galaxy'
+    $form.Add_Shown({ $form.WindowState = 'Normal'; $form.Show(); $form.Activate() })
+    $label.Font = [Drawing.Font]::new('Consolas', 12)
+    $label.Text = if ($UpdateSpeaker) { "Scan to update Wake Speaker" + [Environment]::NewLine + "Your key stays on the phone" }
+                  else { "Scan to download the APK" + [Environment]::NewLine + ($key -replace '(.{4})(?=.)','$1 ') }
+}
 $form.Controls.Add($label)
 $timer = [Windows.Forms.Timer]::new()
-$timer.Interval = 180000
+$timer.Interval = if ($Speaker) { 600000 } else { 180000 }
 $timer.Add_Tick({ $form.Close() })
 $timer.Start()
 try { [void]$form.ShowDialog() }

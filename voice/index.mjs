@@ -1,3 +1,4 @@
+import { registerSpeaker } from './speaker.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -23,6 +24,12 @@ function phrases(text) {
 
 function splitPhrase(text) {
   const parts = [];
+  // Start synthesis on a short natural boundary while the next phrase queues.
+  const lead = text.match(/^(.{10,36}?[.!?,;:])\s+(?=.{10})/s);
+  if (lead) {
+    parts.push(lead[1]);
+    text = text.slice(lead[0].length);
+  }
   while (text.length > 68) {
     const limit = parts.length ? 78 : 62;
     if (text.length <= limit) break;
@@ -43,6 +50,27 @@ export function createBridge(req) {
   let speaking = false;
   let noise = 100, started = 0;
   const lifetime = new AbortController();
+  let checkingStop = false, pendingClip;
+  const stopCommand = /^(?:please\s+)?(?:stop|cancel|quiet|pause|stop talking|be quiet)[.!?\s]*$/i;
+  async function checkStop(clip) {
+    if (checkingStop) { pendingClip = clip; return; }
+    const current = turn;
+    checkingStop = true;
+    try {
+      const words = await speech('listen', clip, current.signal);
+      if (turn === current && speaking && stopCommand.test(words)) {
+        reset();
+        interrupt();
+      }
+    } catch {
+      // Keep playing if the short clip could not be recognized.
+    } finally {
+      checkingStop = false;
+      const next = pendingClip;
+      pendingClip = undefined;
+      if (next && speaking && turn === current) void checkStop(next);
+    }
+  }
   function interrupt() {
     if (!speaking) return;
     speaking = false;
@@ -50,12 +78,14 @@ export function createBridge(req) {
     turn = undefined;
     req.onClearAudio('barge-in');
   }
+  let barged = false;
   let frames = [], voiced = 0, silence = 0, total = 0;
   function reset() {
     frames = [];
+    barged = false;
     voiced = silence = total = 0;
   }
-  async function respond(input) {
+  async function respond(input, interrupted = false) {
     if (turn || !connected) return;
     const current = turn = new AbortController();
     const signal = current.signal;
@@ -63,6 +93,7 @@ export function createBridge(req) {
     try {
       const prompt = typeof input === 'string' ? input : await speech('listen', input, signal);
       if (!prompt || signal.aborted) return;
+      if (interrupted && stopCommand.test(prompt)) return;
       req.onTranscript?.('user', prompt, true);
       req.onEvent?.({ direction: 'server', type: 'response.created', responseId });
       const { text } = await req.runAgentConsult({ prompt, signal });
@@ -136,22 +167,28 @@ export function createBridge(req) {
         const rms = Math.sqrt(energy * 2 / frame.length);
         if (!speaking && !voiced && rms < 900) noise += (rms < noise ? 0.35 : 0.05) * (rms - noise);
         const loud = speaking
-          ? performance.now() - started >= 320 && rms > Math.max(1100, noise * 4)
+          ? performance.now() - started >= 220 && rms > Math.max(480, noise * 3.5)
           : rms > Math.max(55, noise * 2.5);
         frames.push(Buffer.from(frame));
         total += frame.length;
         if (loud) {
           voiced += frame.length;
           silence = 0;
-          if (speaking && voiced >= 480 * 48) interrupt();
+          if (speaking && voiced >= 480 * 48) {
+            barged = true;
+            interrupt();
+          }
         } else {
           silence += frame.length;
-          if (speaking && silence >= 100 * 48) voiced = 0;
+          if (speaking && silence >= 160 * 48 && voiced) {
+            if (voiced >= 100 * 48) void checkStop(Buffer.concat(frames));
+            reset();
+          }
         }
         if (!voiced) {
           while (total > 19200 && frames.length > 1) total -= frames.shift().length;
         } else if (silence >= 640 * 48 || total >= 1440000) {
-          if (!speaking && voiced >= 7680) void respond(Buffer.concat(frames));
+          if (!speaking && voiced >= 7680) void respond(Buffer.concat(frames), barged);
           reset();
           if (turn && !speaking) return;
         }
@@ -175,6 +212,15 @@ export default {
   id: 'awac-voice',
   name: 'AWAC Local Talk',
   register(api) {
+    registerSpeaker(api, speech, phrases);
+    // Android wake ingress explicitly asks for low thinking even when the agent defaults to off.
+    api.on('before_model_request', ({ provider, messages, payload }) => {
+      if (provider !== 'awac' || payload?.think !== true) return;
+      const origin = messages.findLast(m => m?.role === 'user')?.provenance;
+      if (origin?.sourceTool === 'gateway.voice.transcript' || origin?.kind === 'realtime_voice') {
+        return { payload: { ...payload, think: false } };
+      }
+    });
     api.registerRealtimeVoiceProvider({
       id: 'awac-voice', label: 'AWAC Local Talk', defaultModel: 'assistant', models: ['assistant'],
       capabilities: { transports: ['gateway-relay'], inputAudioFormats: [format], outputAudioFormats: [format],

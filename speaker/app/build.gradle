@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' version '8.9.2' }
+android {
+    namespace 'local.assistant.speaker'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'local.assistant.speaker'
+        minSdk 31
+        targetSdk 35
+        versionCode 3
+        versionName '1.2'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

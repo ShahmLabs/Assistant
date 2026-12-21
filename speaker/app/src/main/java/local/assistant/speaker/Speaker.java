@@ -1,0 +1,225 @@
+package local.assistant.speaker;
+
+import android.app.*;
+import android.content.Intent;
+import android.media.*;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.os.*;
+import java.io.*;
+import java.net.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public class Speaker extends Service {
+    private static final String ENDPOINT = "https://pc.example.invalid:9446/plugins/awac-voice/reply";
+    static volatile String status = "Disabled";
+    static volatile boolean running;
+    static volatile String lastMic = "";
+    static volatile int sensitivity = 1;
+    private volatile boolean closed;
+    private volatile HttpURLConnection request;
+    private volatile AudioTrack player;
+    private final AtomicBoolean silent = new AtomicBoolean();
+    private Thread worker;
+    private NotificationManager manager;
+
+    private PendingIntent action(String name) {
+        return PendingIntent.getService(this,0,new Intent(this,Speaker.class).setAction(name),PendingIntent.FLAG_IMMUTABLE);
+    }
+    private Notification notification(boolean playing) {
+        Notification.Builder b = new Notification.Builder(this,"speaker")
+            .setSmallIcon(R.drawable.ic_audio)
+            .setContentTitle("Wake Speaker").setContentText(status).setOnlyAlertOnce(true).setOngoing(true)
+            .setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE));
+        if (playing) b.addAction(new Notification.Action.Builder(null,"Silence",action("silence")).build());
+        return b.addAction(new Notification.Action.Builder(null,"Disable",action("disable")).build()).build();
+    }
+    private synchronized void update(String text, boolean playing) {
+        if (closed || status.equals(text)) return;
+        status=text;
+        manager.notify(1,notification(playing));
+    }
+    @Override public IBinder onBind(Intent intent) { return null; }
+    @Override public int onStartCommand(Intent intent,int flags,int id) {
+        if ("disable".equals(intent.getAction())) { stopSelf(); return START_NOT_STICKY; }
+        if ("silence".equals(intent.getAction())) { silence(); return START_NOT_STICKY; }
+        if (worker==null) {
+            manager=getSystemService(NotificationManager.class);
+            manager.createNotificationChannel(new NotificationChannel("speaker","Wake replies",NotificationManager.IMPORTANCE_LOW));
+            status="Connecting…";
+            startForeground(1,notification(false));
+            running=true;
+            worker=new Thread(this::listen,"Wake replies");
+            worker.start();
+        }
+        return START_NOT_STICKY;
+    }
+    private void listen() {
+        String key=getSharedPreferences("private",0).getString("key","");
+        while (!closed) {
+            try {
+                HttpURLConnection c=(HttpURLConnection)new URL(ENDPOINT).openConnection();
+                request=c;
+                c.setConnectTimeout(9000);
+                c.setReadTimeout(60000);
+                c.setInstanceFollowRedirects(false);
+                c.setRequestMethod("POST");
+                c.setRequestProperty("Authorization","Bearer "+key);
+                c.connect();
+                update("Waiting for wake replies",false);
+                int code=c.getResponseCode();
+                if (code==403) {
+                    update("Playback key rejected",false);
+                    stopSelf();
+                    return;
+                }
+                if (code==204) continue;
+                if (code!=200) throw new IOException();
+                try (InputStream in=c.getInputStream()) { if (!closed) play(in); }
+            } catch (Exception e) {
+                if (!closed && !silent.get()) {
+                    update("Reconnecting · check Tailscale",false);
+                    try { Thread.sleep(5000); } catch (InterruptedException ignored) { return; }
+                }
+            } finally {
+                if (request!=null) request.disconnect();
+                request=null;
+                silent.set(false);
+            }
+        }
+    }
+    private void silence() {
+        silent.set(true);
+        AudioTrack track=player;
+        if (track!=null) {
+            try { track.pause(); track.flush(); } catch (IllegalStateException ignored) {}
+        }
+        HttpURLConnection c=request;
+        if (c!=null) new Thread(c::disconnect).start();
+    }
+    private void play(InputStream in) throws Exception {
+        byte[] data=new byte[4800];
+        int n=in.read(data);
+        if (n<=0 || closed) return;
+        AudioManager audio=getSystemService(AudioManager.class);
+        AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+        AudioFocusRequest focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attrs).setOnAudioFocusChangeListener(change->{ if (change<0) silence(); }).build();
+        if (audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
+        PowerManager.WakeLock lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"assistant:reply");
+        lock.acquire(180000);
+        Thread mic=null;
+        try {
+            AudioTrack track=new AudioTrack.Builder().setAudioAttributes(attrs)
+                .setAudioFormat(new AudioFormat.Builder().setSampleRate(24000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(Math.max(12000,AudioTrack.getMinBufferSize(24000,4,2))).build();
+            player=track;
+            lastMic = "Opening microphone…";
+            update("Speaking · say stop to interrupt",true);
+            mic=new Thread(()->monitor(track),"Local speech detection");
+            mic.start();
+            track.play();
+            long bytes=0;
+            while (!silent.get() && !closed && n>0) {
+                if ((n&1)!=0) {
+                    int extra=in.read();
+                    if (extra<0) break;
+                    data[n++]=(byte)extra;
+                }
+                int wrote=track.write(data,0,n);
+                if (wrote!=n) break;
+                bytes+=wrote;
+                n=in.read(data);
+            }
+            while (!silent.get() && !closed && track.getPlaybackHeadPosition()<bytes/2) Thread.sleep(20);
+        } finally {
+            AudioTrack track=player;
+            player=null;
+            if (track!=null) track.release();
+            audio.abandonAudioFocusRequest(focus);
+            if (lock.isHeld()) lock.release();
+            if (mic!=null) mic.join(500);
+        }
+    }
+    private void monitor(AudioTrack track) {
+        AudioRecord rec=null;
+        AcousticEchoCanceler echo=null;
+        try {
+            int size=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+            AudioManager audio=getSystemService(AudioManager.class);
+            if (audio.getMode()==AudioManager.MODE_IN_CALL || audio.getMode()==AudioManager.MODE_IN_COMMUNICATION) {
+                lastMic = "Microphone reserved by a call";
+                update("Call in progress · tap Silence",true);
+                return;
+            }
+            rec=new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                .setPrivacySensitive(true)
+                .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(Math.max(size,3200)).build();
+            if (AcousticEchoCanceler.isAvailable()) echo=AcousticEchoCanceler.create(rec.getAudioSessionId());
+            if (echo!=null) echo.setEnabled(true);
+            rec.startRecording();
+            short[] samples=new short[320];
+            double floor=90;
+            int frames=0, window=0, peak=0, busyFrames=0, maxVoice=0;
+            lastMic = "Listening";
+            while (!closed && player==track && !silent.get()) {
+                int n=rec.read(samples,0,samples.length);
+                if (n<=0) {
+                    lastMic = "Microphone unavailable";
+                    update("Microphone unavailable · tap Silence",true);
+                    break;
+                }
+                if ((frames % 8)==0) {
+                    AudioRecordingConfiguration config=rec.getActiveRecordingConfiguration();
+                    if (config!=null && config.isClientSilenced()) {
+                        lastMic = "Android muted the microphone";
+                        update("Microphone busy · tap Silence",true);
+                        if (++busyFrames>=6) break;
+                        window=0;
+                        continue;
+                    }
+                    if (busyFrames>0) update("Speaking · say stop to interrupt",true);
+                    busyFrames=0;
+                }
+                if (busyFrames>0) { frames++; continue; }
+                double sum=0;
+                for (int i=0;i<n;i++) sum+=(double)samples[i]*samples[i];
+                double rms=Math.sqrt(sum/n);
+                peak=Math.max(peak,(int)rms);
+                if (++frames<=10 || rms<floor*1.8) floor=0.86*floor+0.14*rms;
+                if (frames<=10) continue;
+                // The consonants in “stop” can split the vowel into short bursts.
+                int level=sensitivity;
+                double threshold=level==0 ? Math.max(420,floor*3)
+                        : level==1 ? Math.max(185,floor*2.6) : Math.max(85,floor*2);
+                window=((window<<1) | (rms>threshold ? 1 : 0)) & 0x3fff;
+                int voice=Integer.bitCount(window);
+                maxVoice=Math.max(maxVoice,voice);
+                if (voice>=(level==0 ? 9 : level==1 ? 5 : 4) && player==track) {
+                    lastMic="Interrupted by speech";
+                    silence();
+                    return;
+                }
+                if (frames%10==0) lastMic=peak==0 ? "No microphone signal"
+                    : "Mic peak "+peak+" · longest burst "+(maxVoice*20)+" ms";
+            }
+        } catch (RuntimeException denied) {
+            lastMic = "Microphone access failed";
+            update("Tap Silence to interrupt",true);
+        } finally {
+            if (echo!=null) echo.release();
+            if (rec!=null) rec.release();
+        }
+    }
+    @Override public synchronized void onDestroy() {
+        closed=true;
+        running=false;
+        if (!status.equals("Playback key rejected")) status="Disabled";
+        silence();
+        if (worker!=null) worker.interrupt();
+        super.onDestroy();
+    }
+}
