@@ -1,5 +1,6 @@
 """Local OpenAI chat adapter. Only AWAC owns inference and residency."""
 import asyncio
+from collections import deque
 from contextlib import suppress
 from datetime import datetime, timezone
 import hmac
@@ -26,8 +27,37 @@ keys = {owner: 'Bearer ' + (ROOT / 'state' / f'{owner}.key').read_text().strip()
 log = logging.getLogger('requests')
 log.setLevel(logging.INFO)
 log.addHandler(RotatingFileHandler(ROOT / 'logs/router.jsonl', maxBytes=1048576, backupCount=4))
-slot = asyncio.Lock()
+line = deque()
+MAX_WAITERS = 2
+WAIT_SECONDS = 12
 REQUEST_SECONDS = 180
+
+
+def leave(ticket):
+    line.remove(ticket)
+    if line:
+        line[0].set()
+
+
+async def admit(request):
+    # One event loop owns this FIFO. Only its head may query or submit to AWAC.
+    if len(line) >= 1 + MAX_WAITERS:
+        return None
+    ticket = asyncio.Event()
+    line.append(ticket)
+    try:
+        async with asyncio.timeout(WAIT_SECONDS):
+            while line[0] is not ticket:
+                if await request.is_disconnected():
+                    raise ConnectionAbortedError
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(ticket.wait(), 0.25)
+            if await request.is_disconnected():
+                raise ConnectionAbortedError
+            return ticket
+    except BaseException:
+        leave(ticket)
+        raise
 
 
 def fits_context(body, context, vision):
@@ -101,15 +131,21 @@ async def chat(request):
             return fail('invalid request', 400)
     except (ValueError, AttributeError):
         return fail('invalid JSON', 400)
-    if slot.locked():
+    try:
+        ticket = await admit(request)
+    except TimeoutError:
+        return fail('assistant queue timeout', 429)
+    except ConnectionAbortedError:
+        return fail('cancelled in queue', 499)
+    if ticket is None:
         return fail('assistant busy', 429)
-    await slot.acquire()
+    event.update(queueMs=round((time.monotonic()-start)*1000))
     client = httpx.AsyncClient(trust_env=False, timeout=120)
     async def release():
         try:
             await client.aclose()
         finally:
-            slot.release()
+            leave(ticket)
     streaming = False
     try:
         row, reason = await asyncio.to_thread(choose, body)
@@ -139,22 +175,30 @@ async def chat(request):
         if response.status_code != 200:
             return fail('AWAC rejected request', response.status_code)
         async def relay():
-            result = 'cancelled'
-            try:
-                async with asyncio.timeout(REQUEST_SECONDS - (time.monotonic() - start)):
-                    async for chunk in response.aiter_bytes():
-                        event.setdefault('firstByteMs', round((time.monotonic()-start)*1000))
-                        yield chunk
-                result = 'ok'
-            finally:
-                finish(result)
+            async with asyncio.timeout(REQUEST_SECONDS - (time.monotonic() - start)):
+                async for chunk in response.aiter_bytes():
+                    event.setdefault('firstByteMs', round((time.monotonic()-start)*1000))
+                    yield chunk
+
+        class Relay(StreamingResponse):
+            # Also release when downstream disconnects before the first body chunk.
+            async def __call__(self, scope, receive, send):
+                result = 'cancelled'
                 try:
-                    await response.aclose()
+                    await super().__call__(scope, receive, send)
+                    if response.is_closed:
+                        result = 'ok'
                 finally:
-                    await release()
+                    finish(result)
+                    try:
+                        await response.aclose()
+                    finally:
+                        await release()
+
+        outgoing = Relay(relay(), media_type=response.headers['content-type'],
+                         headers={'X-Request-ID': event['id']})
         streaming = True
-        return StreamingResponse(relay(), media_type=response.headers['content-type'],
-                                 headers={'X-Request-ID': event['id']})
+        return outgoing
     except Exception as exc:
         return fail(type(exc).__name__)
     finally:
@@ -163,7 +207,7 @@ async def chat(request):
 
 
 async def health(request):
-    return JSONResponse({'status': 'busy' if slot.locked() else 'up'})
+    return JSONResponse({'status': 'busy' if line else 'up', 'waiting': max(0, len(line)-1)})
 
 
 if __name__ == '__main__':

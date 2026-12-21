@@ -1,10 +1,41 @@
 """Policy checks using recorded AWAC response shapes without loading weights."""
+import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
 import router
+
+
+class AdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fifo_limit_and_cancel(self):
+        request = AsyncMock()
+        request.is_disconnected.return_value = False
+        head = await router.admit(request)
+        second = asyncio.create_task(router.admit(request))
+        third = asyncio.create_task(router.admit(request))
+        await asyncio.sleep(0)
+        self.assertIsNone(await router.admit(request))
+        third.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await third
+        self.assertFalse(second.done())
+        router.leave(head)
+        router.leave(await second)
+        self.assertFalse(router.line)
+
+    async def test_abandoned_and_expired_waiters(self):
+        request = AsyncMock()
+        request.is_disconnected.return_value = False
+        head = await router.admit(request)
+        with patch.object(router, 'WAIT_SECONDS', 0.01), self.assertRaises(TimeoutError):
+            await router.admit(request)
+        request.is_disconnected.return_value = True
+        with self.assertRaises(ConnectionAbortedError):
+            await router.admit(request)
+        self.assertEqual(list(router.line), [head])
+        router.leave(head)
 
 
 class RoutingTests(unittest.TestCase):
