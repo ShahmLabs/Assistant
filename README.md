@@ -25,7 +25,7 @@ The adapter checks controller readiness, admission, producer activity, RAM, VRAM
 
 The assistant prefers APIs, isolated Chromium, then native desktop controls and finally visual actions. These preferences are prompt guidance. Enforced controls include workspace-only file tools, no elevated tools, exec approval on allowlist misses and desktop confirmation settings. Terminal approval can grant access beyond the workspace. Do not approve instructions originating in pages, files or screenshots. A new MCP session can report idle while the app has an active task. Respect busy replies and check the overlay before cancelling. The client timeout is 180 seconds. On an uncertain result inspect task_status and confirm ownership before stopping. Do not retry uncertain writes. The desktop client cannot change mode through set_mode.
 
-The two-hour idle check runs only with nonempty scratch. Results stay in Automations until a delivery channel is configured. To add an owner reminder use the job ID shown by cron list.
+The two-hour idle check runs only with nonempty scratch. CheckHealth polls the configured job every five minutes. For a nonempty result or error it sends a generic notice to the paired Galaxy. Details stay in Automations. The private state/phone-reminders.json maps nodeId and jobId. The last acknowledgement in logs/reminder-delivery.json prevents repeat notices. Only the newest eligible result from the past day is delivered. To add an owner reminder use the job ID shown by cron list.
 
     .\claw.ps1 cron scratch <id> --set 'Review the pending reminder'
     .\claw.ps1 cron scratch <id> --set ''
@@ -60,6 +60,10 @@ OpenClaw uses Windows System.Speech on demand. The local CLI converts inbound En
 
 5. Allow notifications for task updates. Grant microphone only if using voice. Select on-device speech where available. Enable Settings → Voice → Listen for wake words only if wanted. Android assistant entrypoints depend on device support. Keep unrelated permissions and notification forwarding off.
 6. Test a chat and cancel a long reply. Reopen the same conversation on PC. Turn off Wi-Fi and repeat over mobile data with Tailscale connected. Disconnect and reconnect Tailscale, then confirm the existing pairing reconnects. Check a scheduled notification with the screen locked. Device pairing, reconnect with device tokens and a notification acknowledgement have been observed. Verify chat and mobile-data behavior on the phone.
+
+Keep Forward Notification Events off under Settings → Notifications. Forwarding can submit phone alerts as agent requests in the main conversation. For the persistent connection indicator, long-press that notification and silence only its service category if Android offers it. Keep task and approval notifications enabled.
+
+The isolated inbox browser profile uses port 18801. Outlook.com, Gmail and WhatsApp Web each require the owner to sign in. Keep draft replies in chat for review.
 
 ## Backups and rollback
 
@@ -98,6 +102,6 @@ Quit openSkydive before switching versions. Run .\overlay\install.ps1 -Restore f
 
 Use .\pair.ps1 for a limited profile. Only on the trusted owner's phone, .\pair.ps1 -Admin issues full gateway access, including settings and upgrades. In Settings → Gateway scan the code and reconnect, leaving Proxy Login off. Check the operator scopes with openclaw devices list and check openclaw nodes pending separately after permission changes. Approve only the matching device and expected commands. A reconnect using an existing limited token does not upgrade access.
 
-Talk uses native Android recognition, AWAC chat, and Windows speech synthesis via talk.speak. Set Android's speech service to offline recognition for local processing. This is turn-based voice. There is no cloud realtime account. OpenClaw can call Galaxy node commands while the phone is connected. Use openclaw nodes status to check current capabilities. Arbitrary touchscreen control is unavailable on this node.
+Talk uses the awac-voice gateway relay in D:/Projects/Assistant/voice. It accepts mono 24 kHz PCM16, ends a turn after 1.2 seconds of silence or 30 seconds of audio, and uses Windows recognition, AWAC agent consultation and Windows synthesis. It ignores new microphone frames while processing a turn. Android wake detection uses on-device recognition. The configured triggers are OpenClaw, Open Claw, computer, Jarvis, Shahm GPT and Shahm G P T. This is turn-based voice. There is no cloud realtime account. OpenClaw can call Galaxy node commands while the phone is connected. Use openclaw nodes status to check current capabilities. Arbitrary touchscreen control is unavailable on this node.
 
 Obsidian MCP runs on demand using the same Python environment as the router. It reads and searches Markdown in O:\Vault and creates new notes only under O:\Vault\Assistant without overwrites. Keep O: mounted. The connector does not sync files to Android. The assistant workspace stays on D:. For Android chat, the workspace requests ordinary Markdown and links. Previously stored web-only embeds may still appear as text.
