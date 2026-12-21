@@ -32,6 +32,10 @@ The two-hour idle check runs only with nonempty scratch. CheckHealth polls the c
     .\claw.ps1 cron scratch <id> --set 'Review the pending reminder'
     .\claw.ps1 cron scratch <id> --set ''
 
+## Session goals
+
+Use `/goal start <objective>` for a concrete task. Check `/goal status` before relying on a completion claim. If the session has stopped making progress, `/goal resume <note>` preserves the objective and history. Give the remaining verification step in the note. Use `/goal pause` to suspend automatic pursuit. An already running action may need a separate stop. For a verified result still listed as active, use `/goal complete`. The local model can report success without updating the stored status.
+
 ## Saved memory
 
 The built-in memory_search and memory_get tools use workspace Markdown. Search uses local full-text indexing with the provider set to none. This avoids loading an embedding model. Save durable preferences under workspace/memory. Clearing threads leaves those files intact. Standard thread deletion can retain archived transcripts and backups.
