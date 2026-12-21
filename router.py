@@ -164,6 +164,18 @@ def choose(body):
     return None, 'no compatible resident model with sufficient context and lease time'
 
 
+def omit_inactive_voice_tools(body):
+    # turns.mjs blocks every action for this two-message voice prompt.
+    messages = body['messages']
+    if (isinstance(body.get('tools'), list) and len(messages) == 2
+            and messages[0].get('role') == 'system'
+            and messages[1].get('role') == 'user'
+            and isinstance(messages[0].get('content'), str)
+            and messages[0]['content'].startswith('Answer directly without using tools or taking actions. ')):
+        return len(body.pop('tools'))
+    return 0
+
+
 async def chat(request):
     owner = next((k for k, v in keys.items()
                   if hmac.compare_digest(request.headers.get('authorization', '').encode(), v.encode())), None)
@@ -192,6 +204,8 @@ async def chat(request):
             if not isinstance(body.get('options', {}), dict):
                 return fail('invalid options', 400)
             event['native'] = True
+            if omitted := omit_inactive_voice_tools(body):
+                event['inactiveVoiceTools'] = omitted
         if owner == 'desktop':
             event['shortenedResults'] = bound_desktop_results(body['messages'])
     except (ValueError, AttributeError):

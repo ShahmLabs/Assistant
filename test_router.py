@@ -17,6 +17,19 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         }
         self.addCleanup(setattr, router, 'speech_floor_mib', router.speech_floor_mib)
 
+    def test_only_direct_voice_omits_tools(self):
+        system = {'role': 'system', 'content': 'Answer directly without using tools or taking actions. Answer directly for speech.'}
+        user = {'role': 'user', 'content': 'Count to ten'}
+        tools = [{'type': 'function'}]
+        for messages in ([user], [system, user, user], [dict(system, content='Agent'), user],
+                         [dict(system, content=[system['content']]), user], [system, dict(user, role='tool')]):
+            body = dict(messages=messages, tools=tools)
+            self.assertEqual(router.omit_inactive_voice_tools(body), 0)
+            self.assertIs(body['tools'], tools)
+        body = dict(messages=[system, user], tools=tools)
+        self.assertEqual(router.omit_inactive_voice_tools(body), 1)
+        self.assertNotIn('tools', body)
+
     async def test_idle_speech_cache_adapts_to_pressure(self):
         worker = Mock(returncode=None)
         with patch.object(router, 'speech_worker', worker), patch.object(router, 'speech_expiry', None), \
