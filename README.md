@@ -134,7 +134,7 @@ D:\AI\Assistant contains packages, runtime, openSkydive, desktop, state, workspa
     .\claw.ps1 backup verify <archive>
     .\claw.ps1 backup restore <archive> --target D:\AI\Assistant\backups\restore-stage
 
-The verified settings snapshot is under `D:\AI\Assistant\backups\settings-20261221-064723`. Its archive restores only OpenClaw configuration. Its private `companion` directory mirrors the three desktop preferences, three workspace files, inbox account selector, phone reminder route and three service keys under their relative paths. Restore only needed files after comparing them with the current state. Keep current keys if credentials have since rotated. Do not restore an old MCP listener file. The app generates one when it starts. This settings snapshot excludes chat history, browser profiles and device enrollment.
+The verified settings snapshot is under `D:\AI\Assistant\backups\settings-20261221-163956`. Its archive restores only OpenClaw configuration. Its private `companion` directory mirrors the desktop preferences and Auto credential, workspace files, inbox account selector, phone reminder route, service keys, monitor URL, Wake Speaker binding and signing credentials under their relative paths. The separate voicewake.json stores the trigger list for voicewake.set. Restore only needed files after comparing them with the current state. Keep current keys if credentials have since rotated. Do not restore an old MCP listener file. The app generates one when it starts. This settings snapshot excludes chat history, browser profiles and device enrollment.
 
 For a runtime rebuild use the handoff's configuration/package.json and package-lock.json together in a fresh runtime directory. Run `npm ci --ignore-scripts --no-audit` there. Verify the pinned version and CLI before switching. The offline dry run verified lockfile consistency only.
 
@@ -165,7 +165,7 @@ Right-click the bar or mascot for Hide once or Always hide. Hide once ends when 
 
 To reconstruct the source in clean checkouts, apply overlay/openSkydive.patch to openSkydive revision 7312caf. In computer-use revision 8f79c0b apply the three numbered files in the openSkydive scripts/computer-use-patches directory in order, then overlay/driver.patch. Compare the resulting Git trees to evidence/patch-restore.json before building. The installer switches local build artifacts and requires the local stock and custom folders.
 
-Quit openSkydive before switching versions. Run .\overlay\install.ps1 -Restore for stock or .\overlay\install.ps1 for the local build, then .\desktop.ps1. The installer verifies the driver manifest and refuses unknown versions. Keep D:\AI\Assistant\backups\overlay-stock-0.2.0 and packages\overlay-ready. Review and rebuild the patches before upgrading.
+Run .\overlay\install.ps1 -CheckOnly to verify the installed files against the staged and stock copies, including remote_control.py. Quit openSkydive before switching versions. Run .\overlay\install.ps1 -Restore for stock or .\overlay\install.ps1 for the local build, then .\desktop.ps1. The installer verifies the driver manifest and refuses unknown versions. Keep D:\AI\Assistant\backups\overlay-stock-0.2.0 and packages\overlay-ready. Review and rebuild the patches before upgrading.
 
 ## Phone access and notes
 

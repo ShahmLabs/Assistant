@@ -1,4 +1,4 @@
-param([switch]$Restore)
+param([switch]$Restore, [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 $root = 'D:\AI\Assistant'
 $app = "$root\openSkydive"
@@ -10,12 +10,13 @@ $driver = "$assets\os_adapter\windows\.build\computer-use-driver.exe"
 $files = @(
     "$app\openskydive.exe"
     "$app\bridge\openskydive_bridge\session.py"
+    "$app\bridge\openskydive_bridge\remote_control.py"
     "$app\bridge\openskydive_bridge\gate.py"
     "$app\bridge\openskydive_bridge\driver.py"
     $driver
     "$assets\backend.json"
 )
-if (Get-Process openskydive,computer-use-driver -ErrorAction Ignore | Where-Object { $_.Path -like "$app\*" }) {
+if (-not $CheckOnly -and (Get-Process openskydive,computer-use-driver -ErrorAction Ignore | Where-Object { $_.Path -like "$app\*" })) {
     throw 'Quit openSkydive from its tray icon before switching overlays.'
 }
 foreach ($path in $files) {
@@ -23,6 +24,7 @@ foreach ($path in $files) {
     $known = (Get-FileHash "$stock\$name","$custom\$name").Hash
     if ((Get-FileHash $path).Hash -notin $known) { throw "Unexpected version of $name. Leaving installation unchanged." }
 }
+if ($CheckOnly) { return }
 function Copy-OverlayFiles($source) {
     foreach ($path in $files) {
         Copy-Item -LiteralPath (Join-Path $source (Split-Path $path -Leaf)) -Destination $path -Force
