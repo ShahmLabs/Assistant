@@ -25,6 +25,10 @@ Partial deployment on Windows 11 Pro, RTX 3090 24 GiB. Local tests and a paired 
 
 The earlier openSkydive build (SHA-256 B49B9A05A2C3B2F1784CCE80F606CE9DF5EA61E422BF85FBAE7B54E3D7C3EB09) triggered Defender Trojan:Win32/Bearfoos.A!ml. The installed file matched the staged and compiled copies. The detection remains unresolved. The installed da1aeed build has SHA-256 E447A7154DF733DBD37A7A78489464ABB278AC6B1ED224A521BA4A562F438CF4. The owner requested no further Defender changes. An Allow rule for this threat ID was present at deployment, so the absence of alerts does not clear either build.
 
+## Inbox access
+
+The runtime inspection reported inbox-review loaded with the before_tool_call hook at priority 50. Direct policy checks passed for read access, guarded clicks, typing, Enter, blocking script execution, unrelated navigation and normal handling of the separate default profile. Verification of account sign-ins and live approval delivery remains separate. No messages sent.
+
 ## Desktop request sizing
 
 A desktop request failed with HTTP 400 after eight messages, three tools and 132155 bytes. A synthetic accessibility tree of similar size (132317 bytes upstream) reproduced HTTP 400. Smaller trees passed. The adapter now shortens large desktop tool outputs, preserving instructions, call IDs and the beginning and end of each result. The same synthetic request returned HTTP 200 with 12287 prompt tokens on the same model epoch. Discovery read timeout increased from four seconds to twelve. The original Outlook request was not retained or replayed.

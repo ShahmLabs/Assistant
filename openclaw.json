@@ -20,7 +20,7 @@
     "skipBootstrap": true
   }},
   "browser": {"enabled": true, "defaultProfile": "openclaw", "headless": true, "profiles": {"inbox": {"cdpPort": 18801}}, "executablePath": "D:/AI/Assistant/packages/browser/chromium-1248/chrome-win64/chrome.exe"},
-  "plugins": {"load":{"paths":["D:/Projects/Assistant/voice"]},"entries":{"awac-voice":{"enabled":true}}},
+  "plugins": {"load":{"paths":["D:/Projects/Assistant/voice","D:/Projects/Assistant/inbox"]},"entries":{"awac-voice":{"enabled":true},"inbox-review":{"enabled":true}}},
   "talk": {"interruptOnSpeech": true, "provider": "tts-local-cli", "providers": {"tts-local-cli": {"command":"C:/PROGRA~1/POWERS~1/7/pwsh.exe","args":["-NoProfile","-NonInteractive","-File","D:/Projects/Assistant/speech.ps1","Speak","{{OutputPath}}"],"outputFormat":"wav","timeoutMs":30000}}, "realtime": {"mode":"realtime","transport":"gateway-relay","brain":"agent-consult","provider":"awac-voice","model":"assistant","providers":{"awac-voice":{}}}},
   "tts": {
     "auto": "inbound", "provider": "tts-local-cli", "modelOverrides": {"enabled": false},
