@@ -52,17 +52,20 @@ $report = [ordered]@{
     resident = @($awac.models | Select-Object name,context_length,residency_epoch)
     desktopListener = $connected
 }
-function Stop-IdleInbox([datetime]$IdleBefore) {
-    $marker = "$root\state\inbox.activity"
+function Stop-IdleBrowser([ValidateSet('inbox','openclaw')]$ProfileName, [datetime]$IdleBefore) {
+    $port = if ($ProfileName -eq 'inbox') { 18801 } else { 18800 }
+    $marker = "$root\state\$ProfileName.activity"
     $last = (Get-Item -LiteralPath $marker -ErrorAction SilentlyContinue).LastWriteTimeUtc
     if (!$last -or $last -gt $IdleBefore) { return }
-    if (!(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 18801 -State Listen -ErrorAction SilentlyContinue)) { return }
-    $browser = & "$PSScriptRoot\claw.ps1" browser --browser-profile inbox status --json 2>$null | ConvertFrom-Json
-    if (!$browser.running -or !$browser.headless -or $browser.profile -ne 'inbox' -or !$browser.pid) { return }
+    if (!(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) { return }
+    $browser = & "$PSScriptRoot\claw.ps1" browser --browser-profile $ProfileName status --json 2>$null | ConvertFrom-Json
+    if (!$browser.running -or !$browser.headless -or $browser.profile -ne $ProfileName -or $browser.cdpPort -ne $port -or !$browser.pid) { return }
     $process = Get-Process -Id $browser.pid -ErrorAction SilentlyContinue
-    if (!$process -or $process.StartTime.ToUniversalTime() -gt $last -or
+    # Direct gateway calls may record only the pre-launch tool hook.
+    if (!$process -or $process.StartTime.ToUniversalTime() -gt $IdleBefore -or
+        $process.StartTime.ToUniversalTime() -gt $last.AddSeconds(30) -or
         (Get-Item -LiteralPath $marker).LastWriteTimeUtc -ne $last) { return }
-    $result = & "$PSScriptRoot\claw.ps1" browser --browser-profile inbox stop --json 2>$null | ConvertFrom-Json
+    $result = & "$PSScriptRoot\claw.ps1" browser --browser-profile $ProfileName stop --json 2>$null | ConvertFrom-Json
     if ($result.running -eq $false) { return 'closed' }
     return 'stop failed'
 }
@@ -85,7 +88,9 @@ function Send-AssistantHeartbeat([string]$Endpoint, [string]$Failed) {
 
 if ($Monitor) {
     if ($gateway.ready) {
-        $report.inboxCleanup = try { Stop-IdleInbox ([datetime]::UtcNow.AddMinutes(-15)) } catch { 'unavailable' }
+        $cutoff = [datetime]::UtcNow.AddMinutes(-2)
+        $report.inboxCleanup = try { Stop-IdleBrowser inbox $cutoff } catch { 'unavailable' }
+        $report.browserCleanup = try { Stop-IdleBrowser openclaw $cutoff } catch { 'unavailable' }
     }
     $route = "$root\state\phone-reminders.json"
     if ($android.connected -and (Test-Path $route)) {

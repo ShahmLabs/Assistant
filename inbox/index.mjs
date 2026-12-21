@@ -59,8 +59,9 @@ export default {
       if (error.code !== 'ENOENT') throw error;
     }
     const touch = ({ params }) => {
-      if (state && params.profile === 'inbox' && !['status', 'stop'].includes(params.action)) {
-        writeFileSync(join(state, 'inbox.activity'), '');
+      const profile = String(params.profile ?? 'openclaw').trim().toLowerCase();
+      if (state && ['inbox', 'openclaw'].includes(profile) && !['status', 'stop'].includes(params.action)) {
+        writeFileSync(join(state, profile + '.activity'), '');
       }
     };
     api.on('before_tool_call', event => {
