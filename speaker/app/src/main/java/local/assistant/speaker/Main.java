@@ -81,7 +81,7 @@ public class Main extends Activity {
         });
         add(levels,6);
         diagnostic=label("",14,0xff8be3c4,8);
-        label("During playback, say “stop” or tap Silence in the notification. The microphone checks volume on this phone only. Your audio is never saved or sent by Wake Speaker.",14,0xffaab1ba,24);
+        label("During playback, say “stop” or tap Silence in the notification. During replies, short voice clips go to your PC over Tailscale to check for stop commands. Audio is not saved.",14,0xffaab1ba,24);
     }
     private void begin() {
         String code = key.getText().toString().trim().replace(" ","").toLowerCase(java.util.Locale.ROOT);

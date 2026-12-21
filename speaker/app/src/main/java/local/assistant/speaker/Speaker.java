@@ -19,6 +19,7 @@ public class Speaker extends Service {
     private volatile HttpURLConnection request;
     private volatile AudioTrack player;
     private final AtomicBoolean silent = new AtomicBoolean();
+    private final AtomicBoolean checking = new AtomicBoolean();
     private Thread worker;
     private NotificationManager manager;
 
@@ -135,12 +136,46 @@ public class Speaker extends Service {
             while (!silent.get() && !closed && track.getPlaybackHeadPosition()<bytes/2) Thread.sleep(20);
         } finally {
             AudioTrack track=player;
-            player=null;
+            synchronized (this) { player=null; }
             if (track!=null) track.release();
             audio.abandonAudioFocusRequest(focus);
             if (lock.isHeld()) lock.release();
             if (mic!=null) mic.join(500);
         }
+    }
+    private void checkCommand(AudioTrack track, byte[] pcm) {
+        if (!checking.compareAndSet(false,true)) return;
+        new Thread(()->{
+            HttpURLConnection c=null;
+            try {
+                if (closed || player!=track || silent.get()) return;
+                c=(HttpURLConnection)new URL(ENDPOINT.replace("/reply","/interrupt")).openConnection();
+                c.setConnectTimeout(2000);
+                c.setReadTimeout(4500);
+                c.setInstanceFollowRedirects(false);
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(pcm.length);
+                c.setRequestProperty("Content-Type","application/octet-stream");
+                c.setRequestProperty("Authorization","Bearer "+getSharedPreferences("private",0).getString("key",""));
+                try (OutputStream out=c.getOutputStream()) { out.write(pcm); }
+                int result=c.getResponseCode();
+                synchronized (this) {
+                    if (closed || player!=track || silent.get()) return;
+                    if (result==200) {
+                        lastMic="Stop confirmed by PC";
+                        silence();
+                    } else if (result!=204) {
+                        update("Stop check unavailable · tap Silence",true);
+                    }
+                }
+            } catch (IOException failure) {
+                if (player==track && !silent.get()) update("Stop check unavailable · tap Silence",true);
+            } finally {
+                if (c!=null) c.disconnect();
+                checking.set(false);
+            }
+        },"Playback command").start();
     }
     private void monitor(AudioTrack track) {
         AudioRecord rec=null;
@@ -165,6 +200,10 @@ public class Speaker extends Service {
             double floor=90;
             int frames=0, window=0, peak=0, maxVoice=0, reads=0;
             boolean muted=false;
+            // 360 ms of pre-roll catches initial consonants. Never send over 1.6 s.
+            byte[] clip=new byte[51200];
+            int used=0, quiet=0;
+            boolean candidate=false;
             lastMic = "Listening";
             while (!closed && player==track && !silent.get()) {
                 int n=rec.read(samples,0,samples.length);
@@ -188,7 +227,8 @@ public class Speaker extends Service {
                         update("Microphone busy · tap Silence",true);
                     } else if (muted && config!=null) {
                         muted=false;
-                        frames=window=peak=maxVoice=0;
+                        frames=window=peak=maxVoice=used=quiet=0;
+                        candidate=false;
                         floor=90;
                         lastMic="Listening";
                         update("Speaking · say stop to interrupt",true);
@@ -208,10 +248,20 @@ public class Speaker extends Service {
                 window=((window<<1) | (rms>threshold ? 1 : 0)) & 0x3fff;
                 int voice=Integer.bitCount(window);
                 maxVoice=Math.max(maxVoice,voice);
-                if (voice>=(level==0 ? 9 : level==1 ? 5 : 4) && player==track) {
-                    lastMic="Interrupted by speech";
-                    silence();
-                    return;
+                if (!candidate && used>11520) {
+                    System.arraycopy(clip,used-11520,clip,0,11520);
+                    used=11520;
+                }
+                for (int i=0;i<n && used+1<clip.length;i++) {
+                    clip[used++]=(byte)samples[i];
+                    clip[used++]=(byte)(samples[i]>>8);
+                }
+                if (voice>=(level==0 ? 9 : level==1 ? 5 : 4)) candidate=true;
+                quiet=rms>threshold ? 0 : quiet+1;
+                if (candidate && (quiet>=8 || used==clip.length)) {
+                    if (!checking.get()) checkCommand(track,java.util.Arrays.copyOf(clip,used));
+                    candidate=false;
+                    used=window=quiet=0;
                 }
                 if (frames%10==0) lastMic=peak==0 ? "No microphone signal"
                     : "Mic peak "+peak+" · longest burst "+(maxVoice*20)+" ms";
