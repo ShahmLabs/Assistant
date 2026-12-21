@@ -6,11 +6,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <permission android:name="local.assistant.speaker.LISTEN" android:protectionLevel="signature"/>
     <application android:label="Wake Speaker" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar" android:icon="@mipmap/ic_launcher">
         <activity android:name=".Main" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
+        <activity android:name=".Listen" android:exported="true" android:excludeFromRecents="true"
+            android:permission="local.assistant.speaker.LISTEN" android:taskAffinity="local.assistant.speaker.button"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <service android:name=".Speaker" android:exported="false" android:foregroundServiceType="mediaPlayback|microphone"/>
     </application>
 </manifest>

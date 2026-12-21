@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
-import { latest } from './speaker.mjs';
+import { appCommand, latest } from './speaker.mjs';
 
 test('speak stable text before completion and never replay its prefix', () => {
   const chunks = [];
@@ -102,4 +102,11 @@ test('typed chat and Talk never qualify for background playback', () => {
   assert.equal(latest(db,'phone').text,long);
   rows = [compressed,user()];
   assert.equal(latest(db,'phone'),undefined);
+});
+
+test('normalize explicit Galaxy app commands without turning greetings into actions', () => {
+  for (const text of ['Hey, open WhatsApp!', 'open what’s up', 'Launch Whats App on my phone.'])
+    assert.equal(appCommand(text),'Open WhatsApp on my Galaxy.');
+  for (const text of ["Oh what's up?", 'WhatsApp', 'Open WhatsApp on PC', 'Open WhatsApp and send a message'])
+    assert.equal(appCommand(text),undefined);
 });

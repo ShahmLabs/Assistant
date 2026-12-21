@@ -1,9 +1,21 @@
 import { reader, wakeRun, stopCommand } from './turns.mjs';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
+
+export function appCommand(text) {
+  const match=/^(?:hey[,.!]?\s+)?(?:please\s+)?(open|launch|start)\s+(what(?:['’]s|s| is) (?:up|app)|whatsapp|outlook|calculator|gmail)(?:\s+on (?:my |the )?(?:phone|galaxy))?[.?!]*$/i.exec(text);
+  if (!match) return;
+  const app=/^what/i.test(match[2]) ? 'WhatsApp' : match[2];
+  return 'Open '+app+' on my Galaxy.';
+}
+
+let button;
+export function buttonRun(ctx) {
+  return button && ctx?.runId===button.id && ctx.sessionKey===button.session && Date.now()<button.until;
+}
 
 export function latest(db, session, onWake) {
   const rows = db.prepare(`SELECT t.session_id AS id, t.created_at AS ts, t.message_role AS role,
@@ -16,7 +28,17 @@ export function latest(db, session, onWake) {
     const event = row.event_json ?? zstdDecompressSync(row.event_zstd, {maxOutputLength:8*1024*1024});
     const {message} = JSON.parse(event);
     if (row.role === 'user') {
-      if (message?.provenance?.sourceTool !== 'gateway.voice.transcript') return;
+      if (message?.provenance?.sourceTool !== 'gateway.voice.transcript') {
+        if (!button || button.session!==session || row.ts<button.start || row.ts>button.until) return;
+        if (!button.ts) {
+          const text = typeof message.content==='string' ? message.content :
+            message.content?.find(c=>c.type==='text')?.text;
+          if (text?.trim()!==button.words) return;
+          button.ts=row.ts;
+          delete button.words;
+        }
+        if (button.ts!==row.ts) return;
+      }
       if (!reply) onWake?.(row.ts,row.id);
       else if (reply.id === row.id) return {...reply,question:row.ts};
       return;
@@ -53,6 +75,44 @@ export function registerSpeaker(api, speech, phrases) {
     const auth = Buffer.from('Bearer ' + key);
     if (req.method === 'POST' && input.length === auth.length && timingSafeEqual(input,auth)) return session;
   }
+  let listening=false;
+  api.registerHttpRoute({path:path+'/button',auth:'plugin',async handler(req,res) {
+    const session=authorize(req);
+    if (!session) { res.writeHead(403).end(); return true; }
+    if (listening) { res.writeHead(429).end(); return true; }
+    listening=true;
+    try {
+      const chunks=[];
+      let size=0;
+      for await (const chunk of req) {
+        size+=chunk.length;
+        if (size>1440000) { res.writeHead(413).end(); return true; }
+        chunks.push(chunk);
+      }
+      if (size<9600 || size%2) { res.writeHead(400).end(); return true; }
+      const audio=Buffer.concat(chunks);
+      const primary=await speech('listen',audio,AbortSignal.timeout(16000));
+      const words=appCommand(primary) ?? primary;
+      if (!words || res.destroyed) { res.writeHead(204).end(); return true; }
+      const {callGatewayFromCli}=await import('file:///D:/AI/Assistant/runtime/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js');
+      const options={url:'ws://127.0.0.1:18789',token:process.env.OPENCLAW_GATEWAY_TOKEN,timeout:'6000',json:true};
+      const binding=JSON.parse(readFileSync(join(dir,'galaxy-termux.json'),'utf8'));
+      const {nodes}=await callGatewayFromCli('node.list',options,{},{progress:false,scopes:['operator.read']});
+      if (!nodes.some(n=>n.nodeId===binding.nodeId && n.connected && n.paired) || res.destroyed) {
+        res.writeHead(409).end(); return true;
+      }
+      const id=randomUUID();
+      button={session,id,words,start:Date.now(),until:Date.now()+90000};
+      const expiry=setTimeout(()=>{if(button?.id===id) button=undefined;},90000);
+      expiry.unref();
+      await callGatewayFromCli('chat.send',options,{sessionKey:session,message:words,idempotencyKey:id},
+        {progress:false,scopes:['operator.write']});
+      res.writeHead(202).end();
+    } catch {
+      res.writeHead(503).end();
+    } finally { listening=false; }
+    return true;
+  }});
   let checking = false;
   api.registerHttpRoute({ path: path + '/interrupt', auth:'plugin', async handler(req,res) {
     if (!authorize(req)) { res.writeHead(403).end(); return true; }

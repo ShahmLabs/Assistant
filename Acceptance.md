@@ -220,3 +220,7 @@ Authenticated gateway tool calls using the main and Galaxy session keys returned
 ### Background mode and Side button
 
 Termux:Boot is installed with the matching F-Droid signer, launched and registered for BOOT_COMPLETED. The running controller and interactive shell were separate children of the Termux service. With Settings in front, status reached the controller. With the Galaxy locked, status returned locked. Android app operations showed no active OpenClaw microphone capture at idle. OpenClaw Talk and Wake Speaker 1.7 built offline, passed APK verification and installed. Cold boot, connection-port recovery and physical double-press listening still need device checks.
+
+### Side button follow-up
+
+Samsung reports local.assistant.talk/.Talk as the double-press target. The original ASSIST intent opened the composer without recording. Replaced it with the signature-protected one-shot listener in Wake Speaker. The phone owner confirmed background playback, but “Hey, open WhatsApp” was transcribed as a greeting. Version 1.9 preserves the start of the clip, waits for microphone frames before the Listening cue and uses Android voice communication processing. The gateway normalizes explicit app commands, leaving greetings alone. Nine voice tests passed. Missing authorization returned 403, malformed audio returned 400 and a synthetic time query returned 202 with a spoken response. The controller still answered after closing the shell.

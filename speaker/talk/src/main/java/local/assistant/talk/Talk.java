@@ -10,10 +10,10 @@ public class Talk extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         try {
-            startActivity(new Intent(Intent.ACTION_ASSIST).setPackage("ai.openclaw.app")
+            startActivity(new Intent().setClassName("local.assistant.speaker", "local.assistant.speaker.Listen")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "OpenClaw voice assistant unavailable", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Update Wake Speaker to enable push to talk", Toast.LENGTH_SHORT).show();
         }
         finish();
     }

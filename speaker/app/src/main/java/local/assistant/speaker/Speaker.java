@@ -52,7 +52,84 @@ public class Speaker extends Service {
             worker=new Thread(this::listen,"Wake replies");
             worker.start();
         }
+        if ("listen".equals(intent.getAction()) && capturing.compareAndSet(false,true)) {
+            if (player!=null) silence();
+            new Thread(this::capture,"Side button").start();
+        }
         return START_NOT_STICKY;
+    }
+
+    private final AtomicBoolean capturing = new AtomicBoolean();
+
+    private void hint(String text) {
+        new Handler(Looper.getMainLooper()).post(() ->
+            android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_SHORT).show());
+    }
+
+    private void capture() {
+        HttpURLConnection c=null;
+        try {
+            byte[] audio=recordRequest();
+            if (closed) return;
+            if (audio==null) { hint("No speech detected"); return; }
+            update("Transcribing…",false);
+            c=(HttpURLConnection)new URL(BASE+"button").openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(32000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Authorization","Bearer "+getSharedPreferences("private",0).getString("key",""));
+            c.setRequestProperty("Content-Type","application/octet-stream");
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(audio.length);
+            try (OutputStream out=c.getOutputStream()) { out.write(audio); }
+            int code=c.getResponseCode();
+            if (code!=202) hint(code==204?"No words recognized":code==409?"Reconnect OpenClaw":"Voice unavailable ("+code+")");
+        } catch (IOException | RuntimeException e) {
+            hint("Check microphone and Tailscale");
+        } finally {
+            if (c!=null) c.disconnect();
+            capturing.set(false);
+            if (player==null) update("Waiting for wake replies",false);
+        }
+    }
+
+    private byte[] recordRequest() throws IOException {
+        int channel=AudioFormat.CHANNEL_IN_MONO, format=AudioFormat.ENCODING_PCM_16BIT;
+        int size=AudioRecord.getMinBufferSize(24000,channel,format);
+        AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,24000,channel,format,Math.max(size,9600));
+        try {
+            mic.startRecording();
+            update("Listening…",false);
+            // Signal readiness only after Android has supplied actual microphone frames.
+            short[] frame=new short[480];
+            ByteArrayOutputStream pcm=new ByteArrayOutputStream();
+            int quiet=0, voiced=0;
+            boolean speaking=false;
+            for (int i=0;i<1450 && !closed;i++) {
+                int n=mic.read(frame,0,frame.length);
+                if (n<=0) throw new IOException();
+                if (i==8) hint("Listening…");
+                double power=0;
+                for (int j=0;j<n;j++) {
+                    power+=(double)frame[j]*frame[j];
+                    pcm.write(frame[j]);
+                    pcm.write(frame[j]>>8);
+                }
+                if (Math.sqrt(power/n)>175) {
+                    quiet=0;
+                    if (++voiced==4) speaking=true;
+                } else {
+                    if (!speaking) voiced=0;
+                    quiet++;
+                }
+                if (!speaking && i>=250) return null;
+                if (speaking && quiet>=46) break;
+            }
+            return speaking ? pcm.toByteArray() : null;
+        } finally {
+            mic.release();
+        }
     }
     private void listen() {
         String key=getSharedPreferences("private",0).getString("key","");

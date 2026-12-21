@@ -1,5 +1,5 @@
 import { consult, markWake, reader, selectContext, registerTurns, voiceRequest, stopCommand, speakDirectly } from './turns.mjs';
-import { registerSpeaker } from './speaker.mjs';
+import { buttonRun, registerSpeaker } from './speaker.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -227,7 +227,7 @@ export default {
       if (provider !== 'awac') return;
       const user = messages.findLast(m => m?.role === 'user');
       const origin = user?.provenance;
-      const wake = origin?.sourceTool === 'gateway.voice.transcript';
+      const wake = origin?.sourceTool === 'gateway.voice.transcript' || buttonRun(ctx);
       if (wake) markWake(ctx);
       const short = voiceRequest(ctx, user, payload);
       if (short) return { payload: short };
