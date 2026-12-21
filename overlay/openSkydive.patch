@@ -196,10 +196,10 @@ index f025565..c9dddff 100644
  
 diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
 new file mode 100644
-index 0000000..53df452
+index 0000000..03908ea
 --- /dev/null
 +++ b/src-tauri/src/floating.rs
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,365 @@
 +//! Windows foreground policy and motion for the single overlay window.
 +use super::*;
 +use std::{collections::BTreeSet, fs, time::Duration};
@@ -218,12 +218,18 @@ index 0000000..53df452
 +    app: String,
 +    once: Option<String>,
 +    saved: BTreeSet<String>,
-+    fullscreen: bool,
++    window_hidden: bool,
 +}
 +
 +impl Policy {
 +    fn hidden(&self) -> bool {
-+        self.fullscreen || self.once.as_ref() == Some(&self.app) || self.saved.contains(&self.app)
++        self.window_hidden || self.once.as_ref() == Some(&self.app)
++    }
++
++    fn update_windows(&mut self, survey: Survey, lookup: impl Fn(u32) -> Option<String>) {
++        self.window_hidden = survey.fullscreen
++            || (!self.saved.is_empty()
++                && survey.apps.into_iter().filter_map(lookup).any(|name| self.saved.contains(&name)));
 +    }
 +
 +    fn foreground(&mut self, app: String) {
@@ -282,18 +288,27 @@ index 0000000..53df452
 +#[derive(Default)]
 +struct Survey {
 +    fullscreen: bool,
++    apps: BTreeSet<u32>,
++}
++
++impl Survey {
++    fn record_window(&mut self, pid: u32, minimized: bool) -> bool {
++        // A minimized app still owns a window, but it cannot cover the screen.
++        self.apps.insert(pid);
++        !minimized
++    }
 +}
 +
 +unsafe extern "system" fn visible_app(hwnd: HWND, found: isize) -> i32 {
++    let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
 +    if IsWindowVisible(hwnd) == 0
-+        || IsIconic(hwnd) != 0
-+        || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
++        || style & WS_EX_TOOLWINDOW != 0
 +    {
 +        return 1;
 +    }
 +    let mut pid = 0;
 +    GetWindowThreadProcessId(hwnd, &mut pid);
-+    if pid == std::process::id() || shell(&class(hwnd)) || GetWindowTextLengthW(hwnd) == 0 {
++    if pid == std::process::id() || shell(&class(hwnd)) || (style & WS_EX_APPWINDOW == 0 && GetWindowTextLengthW(hwnd) == 0) {
 +        return 1;
 +    }
 +    let mut cloaked = 0u32;
@@ -302,6 +317,9 @@ index 0000000..53df452
 +        return 1;
 +    }
 +    let survey = &mut *(found as *mut Survey);
++    if !survey.record_window(pid, IsIconic(hwnd) != 0) {
++        return 1;
++    }
 +    let mut rect: RECT = std::mem::zeroed();
 +    let mut info: MONITORINFO = std::mem::zeroed();
 +    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
@@ -321,7 +339,7 @@ index 0000000..53df452
 +    unsafe {
 +        let mut survey = Survey::default();
 +        EnumWindows(Some(visible_app), (&mut survey as *mut Survey) as isize);
-+        policy.fullscreen = survey.fullscreen;
++        policy.update_windows(survey, executable);
 +        let hwnd = GetForegroundWindow();
 +        if hwnd.is_null() {
 +            return;
@@ -510,7 +528,7 @@ index 0000000..53df452
 +mod tests {
 +    use super::*;
 +    #[test]
-+    fn temporary_and_saved_hides_follow_focus() {
++    fn temporary_hide_follows_focus_and_fullscreen_is_independent() {
 +        let mut p = Policy::default();
 +        p.foreground("editor".into());
 +        p.once = Some("editor".into());
@@ -519,15 +537,32 @@ index 0000000..53df452
 +        assert!(!p.hidden());
 +        p.foreground("editor".into());
 +        assert!(!p.hidden());
-+        p.saved.insert("editor".into());
++        p.update_windows(Survey { fullscreen: true, ..Survey::default() }, |_| None);
 +        assert!(p.hidden());
-+        p.foreground("browser".into());
-+        p.fullscreen = true;
-+        assert!(p.hidden());
-+        p.fullscreen = false;
++        p.update_windows(Survey::default(), |_| None);
 +        assert!(!p.hidden());
-+        p.foreground("editor".into());
++    }
++
++    #[test]
++    fn saved_hide_tracks_windows_even_minimized_until_the_last_one_closes() {
++        let mut p = Policy::default();
++        p.saved.insert("editor".into());
++        p.foreground("browser".into());
++        let lookup = |pid| Some(if pid == 1 { "browser" } else { "editor" }.into());
++        let mut survey = Survey::default();
++        assert!(survey.record_window(1, false));
++        assert!(survey.record_window(2, false));
++        assert!(!survey.record_window(3, true));
++        p.update_windows(survey, lookup);
 +        assert!(p.hidden());
++        let mut minimized = Survey::default();
++        assert!(!minimized.record_window(3, true));
++        p.update_windows(minimized, lookup);
++        assert!(p.hidden());
++        let mut remaining = Survey::default();
++        remaining.record_window(1, false);
++        p.update_windows(remaining, lookup);
++        assert!(!p.hidden());
 +    }
 +}
 diff --git a/src/core/intent.ts b/src/core/intent.ts
