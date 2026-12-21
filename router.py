@@ -176,6 +176,22 @@ def omit_inactive_voice_tools(body):
     return 0
 
 
+def record_inference_metrics(event, tail):
+    # Native streams end in a JSON record with timings in nanoseconds.
+    try:
+        result = json.loads(tail.rstrip().rsplit(b'\n', 1)[-1])
+    except (ValueError, RecursionError):
+        return
+    if not isinstance(result, dict) or result.get('done') is not True:
+        return
+    for key, label in [('load_duration', 'loadMs'), ('prompt_eval_duration', 'promptMs'),
+                       ('eval_duration', 'generationMs'), ('prompt_eval_count', 'inputTokens'),
+                       ('eval_count', 'outputTokens')]:
+        value = result.get(key)
+        if type(value) is int and 0 <= value < 2**63:
+            event[label] = round(value / 1_000_000) if label.endswith('Ms') else value
+
+
 async def chat(request):
     owner = next((k for k, v in keys.items()
                   if hmac.compare_digest(request.headers.get('authorization', '').encode(), v.encode())), None)
@@ -281,9 +297,14 @@ async def chat(request):
             return fail('AWAC rejected request', response.status_code)
         async def relay():
             async with asyncio.timeout(REQUEST_SECONDS - (time.monotonic() - start)):
+                tail = first[-4096:] if native else b''
                 yield first
                 async for chunk in chunks:
+                    if native:
+                        tail = (tail + chunk[-4096:])[-4096:]
                     yield chunk
+                if native:
+                    record_inference_metrics(event, tail)
 
         class Relay(StreamingResponse):
             # Also release when downstream disconnects before the first body chunk.

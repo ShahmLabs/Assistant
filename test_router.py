@@ -17,6 +17,15 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         }
         self.addCleanup(setattr, router, 'speech_floor_mib', router.speech_floor_mib)
 
+    def test_only_numeric_inference_metrics_are_recorded(self):
+        event = {}
+        router.record_inference_metrics(event, b'partial\n{"done":true,"message":"private","load_duration":9000000,'
+                                               b'"prompt_eval_count":133,"eval_duration":"private"}\n')
+        self.assertEqual(event, {'loadMs': 9, 'inputTokens': 133})
+        for tail in (b'bad', b'\xff', b'{"done":false,"load_duration":0}', b'[]'):
+            router.record_inference_metrics(event, tail)
+        self.assertEqual(event, {'loadMs': 9, 'inputTokens': 133})
+
     def test_only_direct_voice_omits_tools(self):
         system = {'role': 'system', 'content': 'Answer directly without using tools or taking actions. Answer directly for speech.'}
         user = {'role': 'user', 'content': 'Count to ten'}
