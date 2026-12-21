@@ -1,0 +1,90 @@
+"""Regression checks for AWAC's standalone 4B gaming profile. Uses no GPU."""
+from contextlib import nullcontext
+from pathlib import Path
+import sys
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+root = Path(r'C:\Program Files\AWAC')
+sys.path[:0] = [r'D:\AI\Assistant\packages\awac-gaming',
+                str(root / 'state/native-residency/code-direct-27b-v1'), str(root)]
+import residency_runtime as runtime
+from residency_requests import ResidencyRequests
+from runner_profile import runner_arguments
+
+
+class GamingTests(unittest.TestCase):
+    def setUp(self):
+        self.profile = {'profile': 'normal', 'placements': {'rtx-4b': {'pid': 1}}}
+        r = self.r = runtime.NativeResidencyRuntime.__new__(runtime.NativeResidencyRuntime)
+        r.journal = Mock()
+        r.journal.active.return_value = self.profile
+        r.journal.commit.return_value = self.profile
+        r.journal.begin_replacement.return_value = 2
+        r.control = SimpleNamespace(gate=SimpleNamespace(active=0, cv=threading.Condition()))
+        r.endpoints = SimpleNamespace(control=r.control, endpoints={'rtx-4b': SimpleNamespace(context=262144)},
+                                      wait_drained=Mock(return_value=True))
+        self.runner = Mock()
+        self.runner.exited.return_value = False
+        self.runner.start.side_effect = lambda name, context: (SimpleNamespace(context=context), {}, None)
+        r.runners = {'rtx-4b': self.runner}
+        r.settings = {'rtx-4b': {'context': 262144}}
+        r.solo_context, r.game_until = 262144, 0
+        r.transition_scope = nullcontext
+        r.pressure_probe = lambda: (6000, 14000)
+        r.verify_release = lambda *args: True
+        r.free_vram = lambda: 8192
+        r._allowed = lambda: True
+        r.renewal = Mock(fault=False)
+        r.renewal.client.command.return_value = {'admitting': True}
+        r.requests = ResidencyRequests(r._handoff, r._allowed)
+        self.addCleanup(r.requests.executor.shutdown)
+
+    def test_round_trip(self):
+        r = self.r
+        with patch.object(runtime, 'game_running', return_value=True):
+            r.control.gate.active = 1
+            self.assertIsNone(r.poll())
+            r.control.gate.active = 0
+            r.poll().result(5)
+            self.assertEqual(r.endpoints.endpoints['rtx-4b'].context, 32768)
+            self.assertIsNone(r.poll())
+        with patch.object(runtime, 'game_running', return_value=False):
+            self.assertIsNone(r.poll())
+            r.game_until = 0
+            r.pressure_probe = lambda: (5500, 1200)
+            self.assertIsNone(r.poll())
+            r.pressure_probe = lambda: (6000, 14000)
+            r.poll().result(5)
+            self.assertEqual(r.endpoints.endpoints['rtx-4b'].context, 262144)
+            self.assertIsNone(r.poll())
+        self.assertEqual(self.runner.stop.call_count, 2)
+        self.assertEqual(r.journal.begin_replacement.call_count, 2)
+        self.assertEqual(r.renewal.client.commit_residency.call_count, 2)
+
+    def test_profiles_and_unknown_state(self):
+        with patch.object(runtime, 'game_running', return_value=None):
+            self.assertEqual(self.r._solo_target(), 262144)
+        with patch.object(runtime, 'game_running', return_value=True):
+            self.r.requests.desired = True
+            self.assertIsNone(self.r.poll())
+            self.runner.stop.assert_not_called()
+
+    def test_arguments(self):
+        def arguments(context):
+            return runner_arguments('rtx-4b', 'D:/test/server.exe', 'D:/test/weights', 'D:/test/projector',
+                                    12345, 'D:/test/key', context, 'q8_0', device='CUDA0',
+                                    microbatch=512, load_mode='dio', warmup=False)
+        for size, cache in [(32768, '256'), (262144, '2048')]:
+            args = arguments(size)
+            self.assertIn('--no-warmup', args)
+            self.assertEqual(args[args.index('--cache-ram') + 1], cache)
+            self.assertEqual(args[args.index('-c') + 1], str(size))
+        with self.assertRaises(ValueError):
+            arguments(65536)
+
+
+if __name__ == '__main__':
+    unittest.main()

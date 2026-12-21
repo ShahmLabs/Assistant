@@ -1,0 +1,156 @@
+--- a/runner_profile.py
++++ b/runner_profile.py
+@@ -57,7 +57,8 @@
+         raise ValueError('Invalid private runner port')
+     if (type(context) is not int or context <= 0 or context > 262144
+             or kv not in ('f16', 'q8_0', 'q4_0')
+-            or (backend in CONTEXT_4B and (context != CONTEXT_4B[backend] or kv != KV_4B[backend]))):
++            or (backend in CONTEXT_4B and ((context != CONTEXT_4B[backend] and not (backend == 'rtx-4b' and context == 32768))
++                                      or kv != KV_4B[backend]))):
+         raise ValueError('Context or KV does not match the approved native profile')
+     if (load_mode not in ('mmap', 'dio', 'none')
+             or (load_mode == 'none' and backend != 'rtx-27b')
+@@ -65,14 +66,15 @@
+         raise ValueError('Unapproved native load mode')
+     production_mtp = (mtp and backend == 'rtx-27b' and context == 131072 and kv == 'q4_0'
+                       and load_mode == 'dio' and microbatch == 64 and strict_weights and warmup)
+-    if not rp and (load_mode == 'none' or not warmup or mtp) and not production_mtp and (
++    fast_solo = backend == 'rtx-4b' and load_mode == 'dio' and not mtp and not strict_weights
++    if not rp and not fast_solo and (load_mode == 'none' or not warmup or mtp) and not production_mtp and (
+             backend != 'rtx-27b' or context != 8192 or strict_weights or load_mode == 'dio'):
+         raise ValueError('Requested runner flags do not match an approved screening or 128K MTP profile')
+     if type(microbatch) is not int or (not rp and microbatch != (64 if backend == 'rtx-4b-small' else 512) and (backend != 'rtx-27b' or microbatch not in (64, 128))):
+         raise ValueError('Unapproved native microbatch size')
+     if strict_weights and backend not in ('rtx-27b', 'rtx-rp'):
+         raise ValueError('Strict weight placement requires an approved CUDA profile')
+-    cache = '256' if rp or backend == 'rtx-4b-small' else '2048'
++    cache = '256' if rp or backend == 'rtx-4b-small' or (backend == 'rtx-4b' and context == 32768) else '2048'
+     if production_mtp:
+         # Keep a long conversation and an intervening short request in host RAM.
+         cache = '2560'
+--- a/residency_transition.py
++++ b/residency_transition.py
+@@ -39,6 +39,10 @@
+     """Replace exited or resized runners while retaining healthy routes and leases."""
+     current = journal.active()
+     failed = crashed_backends(current, endpoints, runners, desired)
++    solo = endpoints.endpoints.get('rtx-4b')
++    if (not desired and current and current['profile'] == 'normal' and solo is not None
++            and 'rtx-4b' not in failed and solo.context != settings['rtx-4b']['context']):
++        failed = (*failed, 'rtx-4b')
+     large = endpoints.endpoints.get('rtx-27b')
+     if (desired and current and current['profile'] == 'large' and large is not None
+             and 'rtx-27b' not in failed and large.context != settings['rtx-27b']['context']):
+--- a/residency_runtime.py
++++ b/residency_runtime.py
+@@ -131,6 +131,36 @@
+             self.thread.join(timeout=3)
+
+
++def game_running():
++    # The controller runs in session 0. A process snapshot also sees minimized games.
++    import ctypes as c
++    from ctypes import wintypes as w
++
++    class Entry(c.Structure):
++        _fields_ = [('size', w.DWORD), ('usage', w.DWORD), ('pid', w.DWORD), ('heap', c.c_size_t),
++                    ('module', w.DWORD), ('threads', w.DWORD), ('parent', w.DWORD),
++                    ('priority', w.LONG), ('flags', w.DWORD), ('exe', w.WCHAR * 260)]
++
++    kernel = c.WinDLL('kernel32', use_last_error=True)
++    kernel.CreateToolhelp32Snapshot.restype = w.HANDLE
++    handle = kernel.CreateToolhelp32Snapshot(2, 0)
++    if handle == w.HANDLE(-1).value:
++        return None
++    try:
++        item = Entry(size=c.sizeof(Entry))
++        if not kernel.Process32FirstW(w.HANDLE(handle), c.byref(item)):
++            return None
++        while True:
++            name = item.exe.casefold()
++            if name in ('client-win64-shipping.exe', 'heroes suck.exe', 'lobotomycorp.exe',
++                        'mycelarium.exe', 'pathogenic.exe', 'portal2.exe', 'revolution.exe'):
++                return True
++            if not kernel.Process32NextW(w.HANDLE(handle), c.byref(item)):
++                return False if c.get_last_error() == 18 else None
++    finally:
++        kernel.CloseHandle(w.HANDLE(handle))
++
++
+ class NativeResidencyRuntime:
+     def __init__(self, journal, runners, settings, metadata, owner_sid, *,
+                  data_key, listen_port, permitted, transition_scope, verify_idle,
+@@ -139,6 +169,8 @@
+             raise ValueError('The native data listener requires a 256-bit relay credential')
+         self.journal, self.runners, self.settings = journal, runners, settings
+         self.default_large_context = settings['rtx-27b']['context']
++        self.solo_context = settings['rtx-4b']['context']
++        self.game_until = 0
+         self.owner_sid = owner_sid
+         self.permitted, self.transition_scope = permitted, transition_scope
+         self.verify_idle, self.verify_release, self.free_vram = verify_idle, verify_release, free_vram
+@@ -170,12 +202,22 @@
+         self.frontend.start()
+         self.lifecycle = Incident('controller startup')
+
++    def _solo_target(self):
++        active = game_running()
++        now = time.monotonic()
++        if active is None:
++            return self.settings['rtx-4b']['context']
++        if active:
++            self.game_until = now + 6
++        return 32768 if now < self.game_until else self.solo_context
++
+     def resume(self):
+         """Restore RTX 4B after the bridge reconciles a permitted Normal mode."""
+         if not self.permitted():
+             return
+         if self.requests is not None:
+             raise RuntimeError('Native residency is already active')
++        self.settings['rtx-4b'].update(context=self._solo_target(), warmup=False)
+         with tracking(self.lifecycle):
+             try:
+                 switch_profile(self.journal, self.renewal, self.endpoints, self.runners, self.settings,
+@@ -334,6 +376,17 @@
+             if not self._allowed():
+                 raise RuntimeError('AWAC no longer permits native runner recovery')
+             current = self.journal.active()
++            if current['profile'] == 'normal' and not desired:
++                target = self._solo_target()
++                solo = self.endpoints.endpoints.get('rtx-4b')
++                if solo is not None and solo.context != target:
++                    if self.control.gate.active:
++                        return current
++                    if target == self.solo_context and self.pressure_probe is not None:
++                        ram, vram = self.pressure_probe()
++                        if ram < 3072 or vram < 6144:
++                            return current
++                self.settings['rtx-4b']['context'] = target
+             if current['profile'] in RP_PROFILES:
+                 # Re-verify both placements without touching the frontend.
+                 return self._rp_switch(current['profile'] if desired else 'normal', progress)
+@@ -358,8 +411,22 @@
+         if requests is not None:
+             def needs_recovery(desired):
+                 current = self.journal.active()
+-                if current is None or current['profile'] == 'normal':
++                if current is None:
+                     return False
++                if current['profile'] == 'normal':
++                    if desired or requests.pressure_held or self.control.gate.active:
++                        return False
++                    solo = self.endpoints.endpoints.get('rtx-4b')
++                    if solo is None:
++                        return True
++                    target = self._solo_target()
++                    if solo.context == target:
++                        return False
++                    if self.pressure_probe is not None:
++                        ram, vram = self.pressure_probe()
++                        if ram < 1536 or (target == self.solo_context and (ram < 3072 or vram < 6144)):
++                            return False
++                    return True
+                 return not desired or crashed_backends(current, self.endpoints, self.runners, desired)
+
+             recovering = requests.watch(needs_recovery, self._recover)

@@ -20,14 +20,38 @@ pins = {
 }
 
 
+gaming_pins = {
+    'runner_profile.py': '7A28538279B9FFA6A401F3A1EFE8F7C86749C8408654C8DCE066982E97A8458F',
+    'residency_transition.py': '2220CF8B8AC8BEF209CE1957440F8CC478CDE605534F1D3E3B2387DA9FD4F281',
+    'residency_runtime.py': 'FBDAFC1D0A90C876FCEB0A1A3609037159C00A59AE8A3BB39508692F7BA37CCB',
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--export', type=Path, help='Write verified modules to a new directory')
+    parser.add_argument('--gaming', action='store_true', help='Build the gaming overlay from the 256K release')
     options = parser.parse_args()
     code = STATE / 'code-direct-27b-v1'
     patch = Path(__file__).resolve().with_name('awac-resident.patch')
     with tempfile.TemporaryDirectory(dir='D:/AI/Assistant/packages') as directory:
         stage = Path(directory)
+        if options.gaming:
+            for name in gaming_pins:
+                (stage / name).write_bytes((code / name).read_bytes())
+            subprocess.run(['git', 'apply', '--whitespace=error', patch.with_name('awac-gaming.patch')],
+                           cwd=stage, check=True)
+            for name, pin in gaming_pins.items():
+                data = (stage / name).read_bytes().replace(b'\r\n', b'\n')
+                if hashlib.sha256(data).hexdigest().upper() != pin:
+                    raise RuntimeError(f'Gaming candidate drift in {name}')
+                (stage / name).write_bytes(data)
+            if options.export:
+                options.export.mkdir()
+                for name in gaming_pins:
+                    (options.export / name).write_bytes((stage / name).read_bytes())
+            print('Verified gaming profile sources')
+            return
         before = {}
         for name in pins:
             data = (code / name).read_bytes()

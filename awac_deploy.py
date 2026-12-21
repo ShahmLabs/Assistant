@@ -9,7 +9,7 @@ import sys
 from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from awac_update import LIVE, STATE, launcher, pins, prepare_reviewed_controller_sources
+from awac_update import LIVE, STATE, launcher, pins, gaming_pins, prepare_reviewed_controller_sources
 import activate_native_fenced as release
 from activate_native_fenced import installed as host, check, wait_for, InstanceLock
 from deploy_128k_checkpoint_limit import change_mode, require_mode
@@ -26,8 +26,16 @@ def digest(data):
     return hashlib.sha256(data).hexdigest().upper()
 
 
-def project(context):
-    if context == 262144:
+def project(context, gaming=False):
+    if gaming:
+        check(context == 262144, 'Gaming mode requires the 256K release')
+        directory = stage.with_name('awac-gaming')
+        sources = [(code / name, (directory / name).read_bytes(), host.sha(code / name), pin, 1)
+                   for name, pin in gaming_pins.items()]
+        original = 'A3CF54CC0C878433D4577FF22497595ED836808678B379E26B27A2EE8B241FEF'
+        target = 'A93CD9A0AC79BA11F07AA28D7D1EF90B68DE588CA5E44C5CC238B0C5F8BED8CA'
+        package_pin = 'E625F14163FEAE4BDC03C11194D53ADD289096CE23B56746EED0288B3E4E6335'
+    elif context == 262144:
         profile = code / 'runner_profile.py'
         data = profile.read_bytes().replace(b"'rtx-4b': 131072", b"'rtx-4b': 262144")
         data = data.replace(b"'rtx-4b': 'f16'", b"'rtx-4b': 'q8_0'")
@@ -54,6 +62,10 @@ def project(context):
         old = digest(prior[path]).encode()
         check(hashes.count(old) == 1 and prior[path].count(original.encode()) == count, 'WUD pin drift')
         updated[path] = prior[path].replace(original.encode(), target.encode())
+        if gaming:
+            runtime = code / 'residency_runtime.py'
+            check(updated[path].count(digest(prior[runtime]).encode()) == 1, 'Runtime pin drift')
+            updated[path] = updated[path].replace(digest(prior[runtime]).encode(), digest(updated[runtime]).encode())
         hashes = hashes.replace(old, digest(updated[path]).encode())
     updated[package] = hashes
     for name, pin in json.loads(hashes).items():
@@ -126,8 +138,9 @@ def restart():
 
 
 def deploy(prior, updated, context):
-    backup = STATE / 'rollback' / f'assistant-{context // 1024}k-v1'
-    previous = 131072 if context == 262144 else 32768
+    gaming = code / 'residency_runtime.py' in updated
+    backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
+    previous = 262144 if gaming else 131072 if context == 262144 else 32768
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
           {'StartController': 'Running', 'RecoverController': 'Ready'}, 'Unexpected controller task state')
@@ -193,8 +206,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--context', type=int, choices=(131072, 262144), default=131072)
+    parser.add_argument('--gaming', action='store_true')
     args = parser.parse_args()
-    prior, updated = project(args.context)
+    prior, updated = project(args.context, args.gaming)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
         deploy(prior, updated, args.context)
