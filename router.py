@@ -303,7 +303,7 @@ async def chat(request):
 # The existing admission queue serializes access to a single, pipe-only CPU worker.
 speech_worker = None
 speech_expiry = None
-speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'audio': b'A', 'warm': b'W', 'prime': b'K'}
+speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'W'}
 
 
 def unload_speech():
@@ -342,7 +342,7 @@ async def speech(request):
     mode = request.path_params['mode']
     if mode not in speech_modes:
         return Response(status_code=404)
-    limit = {'transcribe': 3841024, 'listen': 1440960}.get(mode, 16000)
+    limit = {'transcribe': 3841024, 'listen': 1440960, 'interrupt': 64000}.get(mode, 16000)
     data = bytearray()
     async for part in request.stream():
         if len(data) + len(part) > limit:
@@ -350,6 +350,8 @@ async def speech(request):
         data.extend(part)
     if not data or (mode == 'transcribe' and not data.startswith(b'RIFF')):
         return Response(status_code=400)
+    if mode == 'standby' and (line or speech_line):
+        return Response(status_code=204)
     try:
         ticket = await admit(request, speech_line)
     except (TimeoutError, ConnectionAbortedError):
@@ -360,7 +362,7 @@ async def speech(request):
     event = dict(owner='speech', operation=mode, id=uuid.uuid4().hex, time=time.time(), result='failed')
     try:
         # A spoken stop must be recognized before the ongoing answer finishes.
-        short_clip = mode == 'listen' and len(data) <= 2 * 24000 * 2
+        short_clip = mode in ('listen', 'interrupt') and len(data) <= 2 * 24000 * 2
         stream = assistant_stream if short_clip or mode in ('audio', 'prime') else None
         try:
             gate = None if stream else await admit(request)
@@ -371,6 +373,12 @@ async def speech(request):
         try:
             status = await asyncio.to_thread(awac_status, True)
             reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream)
+            if mode == 'standby':
+                resources = status['resources']
+                if (reason or resources['host']['available_ram_bytes'] < 6144 * 1048576
+                        or resources['nvidia']['gpu_utilization_pct'] >= 70):
+                    event['result'] = reason or 'standby deferred'
+                    return Response(status_code=204)
         finally:
             if gate:
                 leave(gate)

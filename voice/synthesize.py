@@ -43,10 +43,10 @@ def convert(mode, data):
     if mode == b'W':
         recognizer()
         return b'ready'
-    if mode in (b'T', b'P'):
-        if mode == b'P':
+    if mode in (b'T', b'P', b'I'):
+        if mode != b'T':
             samples = np.frombuffer(data, dtype='<i2').astype('float32') / 32768
-            rate = 24000
+            rate = 16000 if mode == b'I' else 24000
         else:
             samples, rate = soundfile.read(io.BytesIO(data), dtype='float32')
         # Boost quiet microphones before feature extraction without clipping.
@@ -57,6 +57,9 @@ def convert(mode, data):
         stream.accept_waveform(rate, samples)
         recognizer().decode_stream(stream)
         text = re.sub(r'\bOpen Code\b', 'OpenCode', stream.result.text.strip())
+        # An empty pipe frame means failure. Silence is a valid negative detection.
+        if mode == b'I' and not text:
+            return b' '
         return text.encode('utf-8')
     text = data.decode("utf-8").strip()
     segments = []

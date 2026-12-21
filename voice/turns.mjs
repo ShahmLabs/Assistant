@@ -6,6 +6,67 @@ const talk = new AsyncLocalStorage();
 const runs = new Map();
 export const consult = (reader, run) => talk.run(reader, run);
 
+export const stopCommand = /^(?:please\s+)?(?:stop|cancel|quiet|pause|stop talking|be quiet)(?:\s+please)?[.!?\s]*$/i;
+
+export function localClock(text, now = new Date()) {
+  const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'');
+  if (/^(?:what(?:'s| is) the (?:current )?time|what time is it(?: now| right now)?|tell me (?:the )?time)$/i.test(query))
+    return 'It’s '+now.toLocaleTimeString('en-US',{timeStyle:'short'})+'.';
+  if (/^(?:what(?:'s| is) today's date|what (?:day|date) is it(?: today)?)$/i.test(query))
+    return now.toLocaleDateString('en-US',{dateStyle:'full'})+'.';
+}
+
+// Keep action requests, follow-ups and ambiguous questions on the full agent path.
+export function shortVoiceRequest(user, payload, now = new Date()) {
+  const text = typeof user?.content === 'string' ? user.content :
+    user?.content?.length === 1 ? user.content[0]?.text : '';
+  if (typeof text !== 'string' || (payload.messages && payload.messages.at(-1)?.role !== 'user')) return;
+  const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'');
+  const clock = localClock(query,now);
+  const topic = /^(?:define|explain|what is|what are|list (?:the )?(?:first |last )?\d{1,2}) [a-z]+(?:[ -][a-z]+){0,9}$/i.test(query)
+    && !/\b(?:my|our|your|me|those|these|it|this|that|them|current|latest|today|now|online|inbox|emails?|messages?|calendar|files?|contacts?|and|then|send|open|search|find|check|run|use|create|delete|draft|call|time|weather|news|price|status|who|previous|above|again)\b/i.test(query);
+  if (!clock && !topic && !/^(?:count (?:slowly )?(?:from (?:one|1) )?to (?:\d{1,3}|ten|twenty|thirty|fifty|one hundred)|(?:list|name|say) (?:the )?(?:months(?: of the year)?|days of the week)(?: in order)?)$/i.test(query)) return;
+  const system = clock
+    ? 'Reply with this exact local clock reading: '+clock
+    : topic ? 'Give a concise factual answer for speech. No preamble or markdown. You cannot act or access personal or live data.'
+      : 'Answer directly for speech, using a comma-separated list. No introduction or markup.';
+  return {...payload, think:false, messages:[
+    {role:'system',content:'Answer directly without using tools or taking actions. '+system},
+    {role:'user',content:query},
+  ]};
+}
+
+// Stream self-contained Talk answers through the same resident-only AWAC adapter.
+export async function speakDirectly(prompt, output, signal) {
+  const clock = localClock(prompt);
+  if (clock) return clock;
+  const body = shortVoiceRequest({content:prompt},{});
+  if (!body) return;
+  const response = await fetch('http://127.0.0.1:18791/api/chat', {
+    method:'POST', signal:AbortSignal.any([signal,AbortSignal.timeout(90000)]),
+    headers:{Authorization:'Bearer '+process.env.AWAC_ASSISTANT_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({...body,model:'assistant',stream:true,options:{num_predict:768}}),
+  });
+  if (!response.ok) throw new Error('AWAC unavailable');
+  let buffer = '', text = '';
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    buffer += chunk;
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const part = JSON.parse(line);
+      if (part.error) throw new Error('Speech generation failed');
+      text += part.message?.content ?? '';
+      if (part.done) return text;
+      output.update(text);
+    }
+  }
+  const end = buffer.trim() && JSON.parse(buffer);
+  if (end?.done) return text + (end.message?.content ?? '');
+  throw new Error('Incomplete generation');
+}
+
 // Only emit complete, stable sections of the visible answer. Hold the last word
 // until its punctuation arrives, and reconcile the saved answer with the prefix.
 export function reader(emit) {
@@ -23,7 +84,9 @@ export function reader(emit) {
       let length = tail.length;
       if (!final) {
         const end = tail.match(/^.{9,50}?(?:[,.!?;:]\s+|\n+)/s);
-        length = end ? end[0].length : tail.length > 54 ? tail.lastIndexOf(' ',50)+1 : 0;
+        const limit = consumed ? 50 : 25;
+        length = end ? end[0].length : tail.length > limit+3 ? tail.lastIndexOf(' ',limit)+1 : 0;
+        if (length < 8) return;
       }
       if (!length) return;
       // Keep a numbered list marker with the item it introduces.
@@ -33,6 +96,16 @@ export function reader(emit) {
       if (piece.trim()) emit(piece.trim(), /^\s*\n/.test(piece) || /^\s*(?:\d+[.)]|[-•])\s/.test(piece));
     },
   };
+}
+
+export function voiceRequest(ctx, user, payload) {
+  const run = runs.get(ctx?.sessionKey);
+  if (!run || run.runId !== ctx.runId || run.stages.size || run.ended) return;
+  const prompt = run.talk?.prompt ?? talk.getStore()?.prompt;
+  if (!prompt && !run.wake) return;
+  const short = shortVoiceRequest(prompt ? {content:prompt} : user, payload);
+  if (short) run.direct = true;
+  return short;
 }
 
 export function markWake(ctx) {
@@ -114,6 +187,7 @@ export function registerTurns(api) {
   api.on('before_tool_call', async ({toolName, params}, {sessionKey, runId}) => {
     const run = runs.get(sessionKey);
     if (!run || run.runId !== runId || run.ended) return;
+    if (run.direct) return { block:true, blockReason:'This voice question needs a direct answer only.' };
     const next = stage({name:toolName, args:params});
     if (!next || run.stages.has(next) || (run.stages.size && ['work','desktop','browser'].includes(next))) return;
     run.stages.add(next);

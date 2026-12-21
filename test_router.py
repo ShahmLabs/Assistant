@@ -65,6 +65,30 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertFalse(router.speech_line)
 
+    async def test_standby_skips_pressure_and_unrelated_load(self):
+        app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
+        resources = {'host': {'available_ram_bytes': 8 * 1024**3}, 'nvidia': {'gpu_utilization_pct': 80}}
+        with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value={'resources': resources}), \
+                patch.object(router, 'admission_blocker', return_value=None) as guard, \
+                patch.object(router, 'convert_speech', return_value=b'ready') as convert:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
+                                         headers={'Authorization': router.keys['assistant']}) as client:
+                async def standby():
+                    return (await client.post('/v1/speech/standby',content=b'1')).status_code
+                self.assertEqual(await standby(), 204)
+                resources['nvidia']['gpu_utilization_pct'] = 0
+                resources['host']['available_ram_bytes'] = 5 * 1024**3
+                self.assertEqual(await standby(), 204)
+                resources['host']['available_ram_bytes'] = 8 * 1024**3
+                guard.return_value = 'reserved'
+                self.assertEqual(await standby(), 204)
+                convert.assert_not_awaited()
+                guard.return_value = None
+                self.assertEqual(await standby(), 200)
+                convert.assert_awaited_once()
+        self.assertFalse(router.speech_line)
+        self.assertFalse(router.line)
+
     async def test_short_voice_interrupt_during_native_stream(self):
         app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
         ticket = asyncio.Event()

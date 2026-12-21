@@ -1,4 +1,4 @@
-import { reader, wakeRun } from './turns.mjs';
+import { reader, wakeRun, stopCommand } from './turns.mjs';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -28,7 +28,7 @@ export function registerSpeaker(api, speech, phrases) {
   const path = '/plugins/awac-voice';
   const file = join(dir,'agents/main/agent/openclaw-agent.sqlite');
   const apk = join(dir,'../packages/WakeSpeaker.apk');
-  let delivered = Date.now(), primed = delivered, active = false;
+  let delivered = Date.now(), primed = delivered, active = false, lastStandby = 0;
   api.registerHttpRoute({ path: path + '/app.apk', auth:'plugin', handler(req,res) {
     if (req.method !== 'GET') return res.writeHead(405).end();
     res.writeHead(200, {'Content-Type':'application/vnd.android.package-archive',
@@ -36,15 +36,43 @@ export function registerSpeaker(api, speech, phrases) {
     createReadStream(apk).on('error',()=>res.destroy()).pipe(res);
     return true;
   }});
-  api.registerHttpRoute({ path: path + '/reply', auth:'plugin', async handler(req,res) {
+  function authorize(req) {
     const {session,key} = JSON.parse(readFileSync(join(dir,'wake-speaker.json'),'utf8'));
     const input = Buffer.from(req.headers.authorization || '');
     const auth = Buffer.from('Bearer ' + key);
-    if (req.method !== 'POST' || input.length !== auth.length || !timingSafeEqual(input,auth)) {
-      res.writeHead(403).end(); return true;
-    }
+    if (req.method === 'POST' && input.length === auth.length && timingSafeEqual(input,auth)) return session;
+  }
+  let checking = false;
+  api.registerHttpRoute({ path: path + '/interrupt', auth:'plugin', async handler(req,res) {
+    if (!authorize(req)) { res.writeHead(403).end(); return true; }
+    if (checking) { res.writeHead(429).end(); return true; }
+    checking = true;
+    const chunks = [];
+    let size = 0;
+    try {
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 64000) { res.writeHead(413).end(); return true; }
+        chunks.push(chunk);
+      }
+      if (size < 3200 || size % 2) { res.writeHead(400).end(); return true; }
+      const words = await speech('interrupt',Buffer.concat(chunks),AbortSignal.timeout(4000));
+      res.writeHead(stopCommand.test(words) ? 200 : 204,{'Cache-Control':'no-store'}).end();
+    } catch {
+      res.writeHead(503).end();
+    } finally { checking = false; }
+    return true;
+  }});
+  api.registerHttpRoute({ path: path + '/reply', auth:'plugin', async handler(req,res) {
+    const session = authorize(req);
+    if (!session) { res.writeHead(403).end(); return true; }
     if (active) { res.writeHead(409).end(); return true; }
     active = true;
+    // Only a connected, authenticated companion renews the CPU speech lease.
+    if (Date.now() - lastStandby >= 45000) {
+      lastStandby = Date.now();
+      void speech('standby','1',AbortSignal.timeout(20000)).catch(()=>{});
+    }
     const controller = new AbortController();
     const {signal} = controller;
     res.once('close',()=>controller.abort());
