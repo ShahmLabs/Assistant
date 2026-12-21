@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { selectContext, listProgress, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
+import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
 import { latest } from './speaker.mjs';
 
 test('speak stable text before completion and never replay its prefix', () => {
@@ -35,6 +35,16 @@ test('only self-contained voice prompts shed history and preserve the gateway to
   assert.equal(payload.tools.length,1);
 });
 
+test('strip gateway sender metadata only from standalone voice requests', () => {
+  const envelope = '[Mon 2026-12-21 18:13 GMT+3] Conversation info: ⟦openclaw:ctx⟧\n```json\n{"sender":{"id":"gateway-owner"}}\n```\n\n';
+  const payload = {messages:[{role:'user'}],think:'low'};
+  const short = shortVoiceRequest({content:envelope+'list me 100 cities'},payload);
+  assert.equal(short.options.voice_list_limit,100);
+  assert.equal(short.messages[1].content,'list 125 cities');
+  assert.equal(short.think,false);
+  assert.equal(shortVoiceRequest({content:envelope+'Open Outlook\nlist me 100 cities'},payload),undefined);
+});
+
 test('scope chat history to one relevant text pair and retain current tool calls', () => {
   const system = {role:'system',content:'policy'};
   const history = [system, {role:'user',content:'Orchids'}, {role:'assistant',content:'Water once a week.'},
@@ -56,10 +66,12 @@ test('scope chat history to one relevant text pair and retain current tool calls
   assert.deepEqual(select('Earlier discussion about lemons').slice(1,-3),[]);
 });
 
-test('spoken lists omit partial, repeated and excess names', () => {
-  assert.deepEqual(listProgress('London, london, New Yo',2,false), {text:'London',full:false});
-  assert.deepEqual(listProgress('London, london, New York, Rome',2,false), {text:'London, New York',full:true});
-  assert.deepEqual(listProgress('1. London\n2. New York.',2,true), {text:'London, New York',full:true});
+test('speak the full answer beyond the previous character limit', () => {
+  const chunks = [];
+  const output = reader(piece=>chunks.push(piece));
+  const text = 'A long answer. '.repeat(150)+'Final words.';
+  output.update(text,true);
+  assert.equal(chunks.join(''),text);
 });
 
 test('only explicit stop commands interrupt playback', () => {

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import hmac
 import json
 import logging
+import re
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
@@ -176,6 +177,47 @@ def omit_inactive_voice_tools(body):
     return 0
 
 
+async def bounded_voice_list(first, chunks, limit):
+    # Publish complete names, then close the upstream stream at the requested count.
+    buffer = first
+    pending = ''
+    seen = set()
+    while buffer:
+        lines = buffer.split(b'\n')
+        buffer = lines.pop()
+        for line in lines:
+            if not line.strip():
+                continue
+            frame = json.loads(line)
+            if frame.get('error'):
+                yield line + b'\n'
+                return
+            message = frame.setdefault('message', {'role': 'assistant'})
+            items = re.split(r'[,\n]', pending + message.get('content', ''))
+            pending = '' if frame.get('done') else items.pop()
+            text = ''
+            for item in items:
+                name = re.sub(r'^\d+[.)]\s*', '', item.strip()).rstrip('.')
+                if not name or name.casefold() in seen:
+                    continue
+                text += (', ' if seen else '') + name
+                seen.add(name.casefold())
+                if len(seen) == limit:
+                    frame.update(done=True, done_reason='stop')
+                    break
+            if text or frame.get('done'):
+                message['content'] = text
+                yield json.dumps(frame).encode() + b'\n'
+            if frame.get('done'):
+                return
+        chunk = await anext(chunks, None)
+        if chunk is None:
+            if not buffer:
+                return
+            chunk = b'\n'
+        buffer += chunk
+
+
 def record_inference_metrics(event, tail):
     # Native streams end in a JSON record with timings in nanoseconds.
     try:
@@ -220,6 +262,9 @@ async def chat(request):
             if not isinstance(body.get('options', {}), dict):
                 return fail('invalid options', 400)
             event['native'] = True
+            limit = body.get('options', {}).pop('voice_list_limit', None)
+            if limit is not None and (type(limit) is not int or not 1 <= limit <= 999):
+                return fail('invalid voice list size', 400)
             if omitted := omit_inactive_voice_tools(body):
                 event['inactiveVoiceTools'] = omitted
         if owner == 'desktop':
@@ -297,6 +342,12 @@ async def chat(request):
             return fail('AWAC rejected request', response.status_code)
         async def relay():
             async with asyncio.timeout(REQUEST_SECONDS - (time.monotonic() - start)):
+                if native and limit and body.get('stream'):
+                    async for chunk in bounded_voice_list(first, chunks, limit):
+                        yield chunk
+                    await response.aclose()
+                    event['listLimit'] = limit
+                    return
                 tail = first[-4096:] if native else b''
                 yield first
                 async for chunk in chunks:

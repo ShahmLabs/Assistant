@@ -42,13 +42,14 @@
   "models": {"providers": {"awac": {
     "baseUrl": "http://127.0.0.1:18791", "apiKey": "${AWAC_ASSISTANT_KEY}", "api": "ollama", "authHeader": true,
     "models": [{"id": "assistant", "name": "AWAC resident", "reasoning": true, "contextWindow": 32768,
-      "maxTokens": 2048, "params": {"think": false}, "input": ["text","image"], "compat": {"supportsDeveloperRole": false, "supportsStore": false}}]
+      "maxTokens": 8192, "params": {"think": false}, "input": ["text","image"], "compat": {"supportsDeveloperRole": false, "supportsStore": false}}]
   }}},
   "memory": {"search": {"provider": "none"}},
   "agents": {"entries": {"main": {}}, "defaults": {
     "modelPolicy": {"allow": ["awac/assistant"]},
     "workspace": "D:/AI/Assistant/workspace", "model": {"primary": "awac/assistant"},
     "models": {"awac/assistant": {}}, "maxConcurrent": 1, "thinkingDefault": "off",
+    "compaction": {"enabled":false},
     "skipBootstrap": true
   }},
   "browser": {"enabled": true, "defaultProfile": "openclaw", "headless": true, "profiles": {"inbox": {"cdpPort": 18801, "headless": true}}, "extraArgs": ["--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"], "executablePath": "D:/AI/Assistant/packages/browser/chromium-1248/chrome-win64/chrome.exe"},

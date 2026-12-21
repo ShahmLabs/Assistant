@@ -17,6 +17,15 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         }
         self.addCleanup(setattr, router, 'speech_floor_mib', router.speech_floor_mib)
 
+    async def test_wake_list_stops_stream_after_complete_distinct_items(self):
+        async def chunks():
+            yield b'ge":{"content":"Paris, paris, New"}}\n{"message":{"content":" York, Rome"}}\n'
+            self.fail('read after requested item count')
+
+        out = [router.json.loads(line) async for line in router.bounded_voice_list(b'{"messa', chunks(), 2)]
+        self.assertEqual(''.join(x['message']['content'] for x in out), 'Paris, New York')
+        self.assertTrue(out[-1]['done'])
+
     def test_only_numeric_inference_metrics_are_recorded(self):
         event = {}
         router.record_inference_metrics(event, b'partial\n{"done":true,"message":"private","load_duration":9000000,'

@@ -232,7 +232,7 @@ export default {
       const short = voiceRequest(ctx, user, payload);
       if (short) return { payload: short };
       const scoped = selectContext(payload, user);
-      if ((wake || origin?.kind === 'realtime_voice') && scoped?.think === true)
+      if ((wake || origin?.kind === 'realtime_voice') && scoped?.think && scoped.think !== 'off')
         return { payload: { ...scoped, think: false } };
       if (scoped !== payload) return { payload: scoped };
     });

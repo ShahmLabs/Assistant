@@ -17,26 +17,11 @@ export function localClock(text, now = new Date()) {
 }
 
 function listSize(query) {
-  const match = query.match(/^(?:list|name) (?:the )?(?:first |last )?([1-9]\d?|100|one hundred|a hundred|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety) [a-z]+(?:[ -][a-z]+){0,8}$/i);
+  const match = query.match(/^(?:list|name) (?:the )?(?:first |last )?([1-9]\d{0,2}|one hundred|a hundred|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety) [a-z]+(?:[ -][a-z]+){0,8}$/i);
   if (!match) return 0;
   const count = match[1].toLowerCase();
   return Number(count) || (count.endsWith('hundred') ? 100 :
     10 * 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').indexOf(count));
-}
-
-// Only publish complete items so a duplicate or overrun never reaches playback.
-export function listProgress(text, size, final) {
-  const items = text.split(/[,\n]/);
-  if (!final) items.pop();
-  const unique = new Map();
-  for (const item of items) {
-    const name = item.trim().replace(/^\d+[.)]\s*/, '').replace(/\.$/, '');
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (!unique.has(key)) unique.set(key, name);
-    if (unique.size === size) break;
-  }
-  return {text:[...unique.values()].join(', '), full:unique.size === size};
 }
 
 // Keep action requests, follow-ups and ambiguous questions on the full agent path.
@@ -44,7 +29,11 @@ export function shortVoiceRequest(user, payload, now = new Date()) {
   const text = typeof user?.content === 'string' ? user.content :
     user?.content?.length === 1 ? user.content[0]?.text : '';
   if (typeof text !== 'string' || (payload.messages && payload.messages.at(-1)?.role !== 'user')) return;
-  const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'')
+  // Voice ingress can prepend a timestamp and a fenced sender envelope.
+  const query = text.trim()
+    .replace(/^\[[A-Za-z]{3} \d{4}-\d\d-\d\d [^\]\n]+\]\s*/, '')
+    .replace(/^Conversation info: ⟦openclaw:ctx⟧\r?\n```json\r?\n[^\x60]*\r?\n```\s*/, '')
+    .replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'')
     .replace(/^(list|name) me /i,'$1 ')
     .replace(/^listening (?=(?:\d{1,3}|(?:a|one) hundred) (?:cities|countries|animals|names|examples)$)/i,'List ')
     .replace(/^list the month in order$/i,'List the months in order');
@@ -53,14 +42,17 @@ export function shortVoiceRequest(user, payload, now = new Date()) {
   const topic = (list || /^(?:define|explain|what is|what are) [a-z]+(?:[ -][a-z]+){0,9}$/i.test(query))
     && !/\b(?:my|our|your|me|those|these|it|this|that|them|current|latest|today|now|online|inbox|emails?|messages?|calendar|files?|contacts?|and|then|send|open|search|find|check|run|use|create|delete|draft|call|time|weather|news|price|status|who|previous|above|again)\b/i.test(query);
   if (!clock && !topic && !/^(?:count (?:slowly )?(?:from (?:one|1) )?to (?:\d{1,3}|ten|twenty|thirty|fifty|one hundred)|(?:list|name|say) (?:the )?(?:months(?: of the year)?|days of the week)(?: in order)?)$/i.test(query)) return;
+  // Spare candidates cover duplicates. Ordered lists must keep their requested range.
+  const candidates = list && !/\b(first|last)\b/i.test(query) && list >= 20 ? Math.ceil(list*1.25) : list;
   const system = clock
     ? 'Reply with this exact local clock reading: '+clock
-    : list ? 'Give exactly the requested number of distinct examples. Use comma-separated names only, without numbering, introduction or markup.'
+    : list ? 'Write one distinct name per line numbered 1 through '+candidates+'. No other text.'
     : topic ? 'Give a concise factual answer for speech. No preamble or markdown. You cannot act or access personal or live data.'
       : 'Answer directly for speech, using a comma-separated list. No introduction or markup.';
-  return {...payload, think:false, messages:[
+  return {...payload, think:false,
+    ...(list ? {options:{...payload.options,voice_list_limit:list}} : {}), messages:[
     {role:'system',content:'Answer directly without using tools or taking actions. '+system},
-    {role:'user',content:query},
+    {role:'user',content:candidates > list ? query.replace(/^(list|name) (?:the )?(?:\d+|(?:a|one) hundred|\w+) /i,'$1 '+candidates+' ') : query},
   ]};
 }
 
@@ -73,10 +65,9 @@ export async function speakDirectly(prompt, output, signal) {
   const response = await fetch('http://127.0.0.1:18791/api/chat', {
     method:'POST', signal:AbortSignal.any([signal,AbortSignal.timeout(90000)]),
     headers:{Authorization:'Bearer '+process.env.AWAC_ASSISTANT_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({...body,model:'assistant',stream:true,options:{num_predict:768}}),
+    body:JSON.stringify({...body,model:'assistant',stream:true,options:{...body.options,num_predict:8192}}),
   });
   if (!response.ok) throw new Error('AWAC unavailable');
-  const size = listSize(body.messages[1].content);
   let buffer = '', text = '';
   for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
     buffer += chunk;
@@ -87,21 +78,12 @@ export async function speakDirectly(prompt, output, signal) {
       const part = JSON.parse(line);
       if (part.error) throw new Error('Speech generation failed');
       text += part.message?.content ?? '';
-      if (size) {
-        const current = listProgress(text,size,part.done);
-        if (current.full || part.done) return current.text;
-        output.update(current.text);
-      } else {
-        if (part.done) return text;
-        output.update(text);
-      }
+      if (part.done) return text;
+      output.update(text);
     }
   }
   const end = buffer.trim() && JSON.parse(buffer);
-  if (end?.done) {
-    text += end.message?.content ?? '';
-    return size ? listProgress(text,size,true).text : text;
-  }
+  if (end?.done) return text + (end.message?.content ?? '');
   throw new Error('Incomplete generation');
 }
 
@@ -116,7 +98,6 @@ export function reader(emit) {
       if (!text || /^\s*(?:NO_REPLY|HEARTBEAT_OK)/.test(text)) return;
       if (itemId && item && item !== itemId) consumed = '';
       if (itemId) item = itemId;
-      text = text.slice(0,1600);
       if (!text.startsWith(consumed)) return;
       const tail = text.slice(consumed.length);
       let length = tail.length;
