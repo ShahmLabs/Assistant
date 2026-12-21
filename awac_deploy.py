@@ -20,29 +20,40 @@ wud = Path(r'D:\Docker\Maintenance\WUD-Custom-Updates\V19-Automatic')
 manifest = '31E3D2503025C08E132874D45B166C667C623525948757D67B099E261B065BBE'
 candidate = '9F8191A6954E98BCD0972EC250C2CFC80A28FF97D22DE6B58DB3D1B4CD2B424E'
 task_path = r" -TaskPath '\HomeLab\Applications\AWAC\' -TaskName "
-backup = STATE / 'rollback' / 'assistant-128k-v1'
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest().upper()
 
 
-def project():
-    sources = [(code / name, (stage / name).read_bytes(), host.sha(code / name), pin, 1)
-               for name, pin in pins.items()]
-    prior, updated = prepare_reviewed_controller_sources(sources, launcher)
-    check(digest(updated[LIVE]) == candidate, 'Unexpected launcher projection')
+def project(context):
+    if context == 262144:
+        profile = code / 'runner_profile.py'
+        data = profile.read_bytes().replace(b"'rtx-4b': 131072", b"'rtx-4b': 262144")
+        data = data.replace(b"'rtx-4b': 'f16'", b"'rtx-4b': 'q8_0'")
+        sources = [(profile, data, pins[profile.name],
+                    '9A5433261BF4C27DBEC07C7619651E43FABF4892E7C047C6629899A46EEA83EB', 1)]
+        original = candidate
+        target = 'A3CF54CC0C878433D4577FF22497595ED836808678B379E26B27A2EE8B241FEF'
+        package_pin = '1DAC43093246611AB8FC34F313CD4E9930DC6A6B34ED1C5355C5560E0ED9FF11'
+    else:
+        sources = [(code / name, (stage / name).read_bytes(), host.sha(code / name), pin, 1)
+                   for name, pin in pins.items()]
+        original, target = launcher, candidate
+        package_pin = '296D418172CDBF2030D929FE16D5C976BBED7828CC338CBEC7A3654B0D6F4947'
+    prior, updated = prepare_reviewed_controller_sources(sources, original)
+    check(digest(updated[LIVE]) == target, 'Unexpected launcher projection')
     package = wud / 'PackageHashes.json'
     prior[package] = package.read_bytes()
-    check(digest(prior[package]) == '296D418172CDBF2030D929FE16D5C976BBED7828CC338CBEC7A3654B0D6F4947',
+    check(digest(prior[package]) == package_pin,
           'WUD package changed')
     hashes = prior[package]
     for name, count in [('Invoke-WUDV19Automatic.ps1', 2), ('Assert-WUDV16Readiness.ps1', 1)]:
         path = wud / name
         prior[path] = path.read_bytes()
         old = digest(prior[path]).encode()
-        check(hashes.count(old) == 1 and prior[path].count(launcher.encode()) == count, 'WUD pin drift')
-        updated[path] = prior[path].replace(launcher.encode(), candidate.encode())
+        check(hashes.count(old) == 1 and prior[path].count(original.encode()) == count, 'WUD pin drift')
+        updated[path] = prior[path].replace(original.encode(), target.encode())
         hashes = hashes.replace(old, digest(updated[path]).encode())
     updated[package] = hashes
     for name, pin in json.loads(hashes).items():
@@ -84,10 +95,11 @@ def resident():
         return json.load(response)
 
 
-def verify_live():
+def verify_live(context):
     result = resident()
     check(result.get('awac_resident_epoch') and len(result['models']) == 1
-          and result['models'][0]['context_length'] == 131072, 'Waiting for 128K resident')
+          and result['models'][0]['context_length'] == context, 'Waiting for standalone resident')
+    check(0 < result['models'][0]['size_vram'] <= 12288 * 1024**2, '4B exceeds half of 24 GiB VRAM')
 
 
 def switch(before, after):
@@ -108,11 +120,14 @@ def switch(before, after):
 
 def restart():
     start()
-    wait_for(fence, 150)
+    # Task Scheduler can report Running well before the controller child starts.
+    wait_for(fence, 420)
     host.ps(f"Enable-ScheduledTask{task_path}RecoverController | Out-Null")
 
 
-def deploy(prior, updated):
+def deploy(prior, updated, context):
+    backup = STATE / 'rollback' / f'assistant-{context // 1024}k-v1'
+    previous = 131072 if context == 262144 else 32768
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
           {'StartController': 'Running', 'RecoverController': 'Ready'}, 'Unexpected controller task state')
@@ -125,7 +140,7 @@ def deploy(prior, updated):
     release.verify(manifest, native=True, immutable=True)
     check(host.gateway()['active'] == 0, 'Inference busy')
     models = resident()['models']
-    check(len(models) == 1 and models[0]['context_length'] == 32768
+    check(len(models) == 1 and models[0]['context_length'] == previous
           and models[0]['name'] == 'qwen3.5:4b-q4_K_M', 'Expected standalone 4B')
     backup.mkdir(exist_ok=True)
     for path, data in prior.items():
@@ -160,7 +175,7 @@ def deploy(prior, updated):
         wait_for(lambda: require_mode('maintenance'), 150)
         change_mode('normal')
     try:
-        wait_for(verify_live, 150)
+        wait_for(lambda: verify_live(context), 240)
     except Exception:
         check(host.gateway()['active'] == 0, 'Busy after restart, defer rollback')
         change_mode('maintenance')
@@ -171,14 +186,15 @@ def deploy(prior, updated):
                 restart()
             change_mode('normal')
         raise
-    print('Verified standalone 128K and guarded admission capability', flush=True)
+    print('Verified standalone context and guarded admission capability', context, flush=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--context', type=int, choices=(131072, 262144), default=131072)
     args = parser.parse_args()
-    prior, updated = project()
+    prior, updated = project(args.context)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
-        deploy(prior, updated)
+        deploy(prior, updated, args.context)
