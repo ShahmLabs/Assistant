@@ -35,7 +35,8 @@ if ($desktop -and (Test-Path "$root\desktop\mcp.json")) {
             Where-Object OwningProcess -In $desktop.Id)
     } catch { $connected = $false }
 }
-$inference = if (!$capacity -or !$awac -or !$router.status -or $capacity.fault) { 'unavailable' }
+$awacUnavailable = !$awac -or !$capacity.controllerReady -or $capacity.fault
+$inference = if ($awacUnavailable -or !$router.status) { 'unavailable' }
     elseif ($router.status -eq 'busy') { 'busy' }
     elseif ($capacity.blocker) { $capacity.blocker }
     elseif (!$awac.models) { 'no resident model' }
@@ -106,7 +107,7 @@ if ($Monitor) {
         if (!$gateway.ready) { 'OpenClaw' }
         if (!$tailnet.ok) { 'Tailscale Serve' }
         if (!$router.status) { 'Inference router' }
-        if (!$awac -or !$capacity -or $capacity.fault) { 'AWAC' }
+        if ($awacUnavailable) { 'AWAC' }
         if ($desktop -and !$connected) { 'Desktop bridge' }
     ) -join ', '
     $push = "$root\state\kuma.url"
