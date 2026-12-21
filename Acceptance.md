@@ -25,6 +25,10 @@ Partial deployment on Windows 11 Pro, RTX 3090 24 GiB. Local tests and a paired 
 
 The earlier openSkydive build (SHA-256 B49B9A05A2C3B2F1784CCE80F606CE9DF5EA61E422BF85FBAE7B54E3D7C3EB09) triggered Defender Trojan:Win32/Bearfoos.A!ml. The installed file matched the staged and compiled copies. The detection remains unresolved. The installed da1aeed build has SHA-256 E447A7154DF733DBD37A7A78489464ABB278AC6B1ED224A521BA4A562F438CF4. The owner requested no further Defender changes. An Allow rule for this threat ID was present at deployment, so the absence of alerts does not clear either build.
 
+## AWAC maintenance
+
+The staged patch passed both targeted native and relay tests on isolated copies. During live maintenance the old helper failed to acquire the controller lock during stop and rollback. No source switch occurred. The launcher still matched the original SHA-256. AWAC returned to ready Normal with the default model at epoch 684. The deployed adapter supports the new field but the production gateway does not advertise it yet. The eviction race remains open.
+
 ## Talk performance
 
 With Parakeet and Kokoro, cold worker preparation took 4825 ms. Warm synthetic recognition took 460–666 ms. Playback ignored a 200 ms burst and stopped for sustained speech. The final server test delivered 197 audio chunks with a largest gap of 63 ms. Android playback and ambient noise remain unverified.

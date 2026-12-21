@@ -75,7 +75,7 @@ Keep Forward Notification Events off under Settings → Notifications. Forwardin
 
 The optional controller update targets the pinned Windows sources in code-direct-27b-v1. From this project, run `D:/Projects/AWAC/MCP/.venv/Scripts/python.exe -B awac_update.py` to check source pins and exercise the native gateway and relay tests in a temporary directory. No production changes occur during staging. Retain the matching AWAC maintenance repository.
 
-Only use `--install` from an administrator session during authorized, drained AWAC Maintenance. The existing controller installer verifies the fence and relay, backs up the launcher and changed modules with suffix .before-assistant-resident-epoch, and rolls back on installation failure. Verify the controller before returning to Normal. Afterward check the resident list, a rejected stale epoch, a successful guarded request and the unchanged model epoch. Do not replay an interrupted assistant action without checking its outcome.
+The patch is staged only. The legacy installer targets root scheduled tasks. This machine runs StartController and RecoverController under HomeLab/Applications/AWAC. WUD V19 also checks the current launcher fingerprint. A coordinated release must account for both tasks, the protected relay manifest and WUD readiness and update policies. Never stop the controller through the legacy installer. Verify stale rejection, successful guarded inference and an unchanged model epoch after deployment.
 
 ## Inbox access
 

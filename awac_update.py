@@ -1,5 +1,4 @@
 """Stage the resident-only AWAC update and check its pinned launcher before maintenance."""
-import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -9,7 +8,7 @@ import tempfile
 
 maintenance = Path(r'D:\Projects\AWAC\Maintenance\Residency')
 sys.path.insert(0, str(maintenance))
-from activate_native_fenced import STATE, LIVE, prepare_reviewed_controller_sources, install_reviewed_controller_sources
+from activate_native_fenced import STATE, LIVE, prepare_reviewed_controller_sources
 
 launcher = 'D0B1FF9479028543834B241555A826886E0131CBF15A26F30B53DA427892F3C6'
 pins = {
@@ -20,9 +19,6 @@ pins = {
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--install', action='store_true', help='Requires AWAC Maintenance and administrator rights')
-    args = parser.parse_args()
     code = STATE / 'code-direct-27b-v1'
     patch = Path(__file__).resolve().with_name('awac-resident.patch')
     with tempfile.TemporaryDirectory(dir='D:/AI/Assistant/packages') as directory:
@@ -39,18 +35,12 @@ def main():
                    for name, pin in pins.items()]
         _, updated = prepare_reviewed_controller_sources(sources, launcher)
         print('Projected launcher SHA256', hashlib.sha256(updated[LIVE]).hexdigest().upper())
-        if not args.install:
-            suite = 'test_native_gateway.NativeGatewayTests.'
-            subprocess.run([sys.executable, '-B', '-m', 'unittest',
-                            suite + 'test_closed_gate_and_authenticated_native_chat',
-                            suite + 'test_production_relay_uses_native_auth_and_fails_closed_without_fallback'],
-                           cwd=stage, env=dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (code, maintenance)))),
-                           check=True)
-            return
-    paused = (STATE.parent / 'gaming-whispersubs-pause.json').is_file()
-    print(install_reviewed_controller_sources(
-        sources, launcher, 'assistant-resident-epoch',
-        closed_gates={'photoprism': True, 'hevc': False, 'whisper': paused}))
+        suite = 'test_native_gateway.NativeGatewayTests.'
+        subprocess.run([sys.executable, '-B', '-m', 'unittest',
+                        suite + 'test_closed_gate_and_authenticated_native_chat',
+                        suite + 'test_production_relay_uses_native_auth_and_fails_closed_without_fallback'],
+                       cwd=stage, env=dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (code, maintenance)))),
+                       check=True)
 
 
 if __name__ == '__main__':
