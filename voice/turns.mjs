@@ -6,7 +6,7 @@ const talk = new AsyncLocalStorage();
 const runs = new Map();
 export const consult = (reader, run) => talk.run(reader, run);
 
-export const stopCommand = /^(?:please\s+)?(?:stop|cancel|quiet|pause|stop talking|be quiet)(?:\s+please)?[.!?\s]*$/i;
+export const stopCommand = /^(?:please\s+)?(?:stop(?:[,.!]?\s+stop){0,2}|cancel|quiet|pause|stop talking|be quiet)(?:\s+please)?[.!?\s]*$/i;
 
 export function localClock(text, now = new Date()) {
   const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'');
@@ -44,7 +44,10 @@ export function shortVoiceRequest(user, payload, now = new Date()) {
   const text = typeof user?.content === 'string' ? user.content :
     user?.content?.length === 1 ? user.content[0]?.text : '';
   if (typeof text !== 'string' || (payload.messages && payload.messages.at(-1)?.role !== 'user')) return;
-  const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'');
+  const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'')
+    .replace(/^(list|name) me /i,'$1 ')
+    .replace(/^listening (?=(?:\d{1,3}|(?:a|one) hundred) (?:cities|countries|animals|names|examples)$)/i,'List ')
+    .replace(/^list the month in order$/i,'List the months in order');
   const clock = localClock(query,now);
   const list = listSize(query);
   const topic = (list || /^(?:define|explain|what is|what are) [a-z]+(?:[ -][a-z]+){0,9}$/i.test(query))

@@ -23,13 +23,13 @@ test('keep the next numbered item intact and pause at the break', () => {
 
 test('only self-contained voice prompts shed history and preserve the gateway tool contract', () => {
   const payload = {messages:[{role:'system'},{role:'user'}],tools:[{}],think:true};
-  for (const content of ['What time is it?', 'List the months in order.', 'Count to twenty', 'Explain photosynthesis', 'List the first 20 chemical elements', 'List one hundred cities.', 'List 100 cities']) {
+  for (const content of ['What time is it?', 'List the months in order.', 'Count to twenty', 'Explain photosynthesis', 'List the first 20 chemical elements', 'List one hundred cities.', 'List 100 cities', 'List me a hundred cities.', 'listening 100 cities']) {
     const short = shortVoiceRequest({content},payload);
     assert.equal(short.tools,payload.tools);
     assert.equal(short.think,false);
     assert.equal(short.messages.length,2);
   }
-  for (const content of ['What time is it in London?', 'Count to ten and open Outlook', 'Do it again', 'What is my calendar today?', 'Explain this', 'What is the weather?', 'List 3 files', 'List one hundred cities and open Outlook', 'List 100 contacts']) {
+  for (const content of ['What time is it in London?', 'Count to ten and open Outlook', 'Do it again', 'What is my calendar today?', 'Explain this', 'What is the weather?', 'List 3 files', 'List one hundred cities and open Outlook', 'List 100 contacts', 'listening to 100 cities', 'listening 100 emails']) {
     assert.equal(shortVoiceRequest({content},payload),undefined);
   }
   assert.equal(payload.tools.length,1);
@@ -65,6 +65,7 @@ test('spoken lists omit partial, repeated and excess names', () => {
 test('only explicit stop commands interrupt playback', () => {
   for (const text of ['Stop.', 'Please cancel!', 'Stop talking', 'Pause please']) assert.ok(stopCommand.test(text));
   for (const text of ['', 'Asia', 'a bus stop', 'do not stop', 'I need to cancel it']) assert.ok(!stopCommand.test(text));
+  assert.ok(stopCommand.test('Stop, stop!'));
   assert.ok(localClock('What time is it?'));
   assert.equal(localClock('What time is it in Tokyo?'),undefined);
 });

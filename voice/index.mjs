@@ -171,7 +171,7 @@ export function createBridge(req) {
         const rms = Math.sqrt(energy * 2 / frame.length);
         if (!speaking && !voiced && rms < 900) noise += (rms < noise ? 0.35 : 0.05) * (rms - noise);
         const loud = speaking
-          ? performance.now() - started >= 220 && rms > Math.max(480, noise * 3.5)
+          ? performance.now() - started >= 140 && rms > Math.max(155, Math.min(620, noise * 2.1))
           : rms > Math.max(55, noise * 2.5);
         frames.push(Buffer.from(frame));
         total += frame.length;
@@ -179,13 +179,17 @@ export function createBridge(req) {
           voiced += frame.length;
           silence = 0;
           if (speaking && total >= 1600 * 48) {
-            void checkStop(Buffer.concat(frames));
+            const clip = Buffer.concat(frames);
+            void checkStop(clip);
             reset();
+            // Retain the end of a word that straddles a continuous-noise window.
+            frames.push(clip.subarray(-400 * 48));
+            total = frames[0].length;
           }
         } else {
           silence += frame.length;
           if (speaking && silence >= 160 * 48 && voiced) {
-            if (voiced >= 100 * 48) void checkStop(Buffer.concat(frames));
+            if (voiced >= 60 * 48) void checkStop(Buffer.concat(frames));
             reset();
           }
         }
