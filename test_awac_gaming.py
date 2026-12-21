@@ -98,10 +98,10 @@ class GamingTests(unittest.TestCase):
         def arguments(context):
             return runner_arguments('rtx-4b', 'D:/test/server.exe', 'D:/test/weights', 'D:/test/projector',
                                     12345, 'D:/test/key', context, 'q8_0', device='CUDA0',
-                                    microbatch=512, load_mode='dio', warmup=False)
+                                    microbatch=512, load_mode='dio', warmup=True)
         for size, cache in [(32768, '256'), (262144, '2048')]:
             args = arguments(size)
-            self.assertIn('--no-warmup', args)
+            self.assertNotIn('--no-warmup', args)
             self.assertEqual(args[args.index('--cache-ram') + 1], cache)
             self.assertEqual(args[args.index('-c') + 1], str(size))
         with self.assertRaises(ValueError):

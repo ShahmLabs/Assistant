@@ -10,16 +10,7 @@
          raise ValueError('Context or KV does not match the approved native profile')
      if (load_mode not in ('mmap', 'dio', 'none')
              or (load_mode == 'none' and backend != 'rtx-27b')
-@@ -65,14 +66,15 @@
-         raise ValueError('Unapproved native load mode')
-     production_mtp = (mtp and backend == 'rtx-27b' and context == 131072 and kv == 'q4_0'
-                       and load_mode == 'dio' and microbatch == 64 and strict_weights and warmup)
--    if not rp and (load_mode == 'none' or not warmup or mtp) and not production_mtp and (
-+    fast_solo = backend == 'rtx-4b' and load_mode == 'dio' and not mtp and not strict_weights
-+    if not rp and not fast_solo and (load_mode == 'none' or not warmup or mtp) and not production_mtp and (
-             backend != 'rtx-27b' or context != 8192 or strict_weights or load_mode == 'dio'):
-         raise ValueError('Requested runner flags do not match an approved screening or 128K MTP profile')
-     if type(microbatch) is not int or (not rp and microbatch != (64 if backend == 'rtx-4b-small' else 512) and (backend != 'rtx-27b' or microbatch not in (64, 128))):
+@@ -72,7 +73,7 @@
          raise ValueError('Unapproved native microbatch size')
      if strict_weights and backend not in ('rtx-27b', 'rtx-rp'):
          raise ValueError('Strict weight placement requires an approved CUDA profile')
@@ -118,7 +109,7 @@
              return
          if self.requests is not None:
              raise RuntimeError('Native residency is already active')
-+        self.settings['rtx-4b'].update(context=self._solo_target(), warmup=False)
++        self.settings['rtx-4b']['context'] = self._solo_target()
          with tracking(self.lifecycle):
              try:
                  switch_profile(self.journal, self.renewal, self.endpoints, self.runners, self.settings,
