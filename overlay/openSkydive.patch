@@ -1,5 +1,34 @@
+diff --git a/bridge/openskydive_bridge/gate.py b/bridge/openskydive_bridge/gate.py
+index c69fb3b..50cf65a 100644
+--- a/bridge/openskydive_bridge/gate.py
++++ b/bridge/openskydive_bridge/gate.py
+@@ -575,13 +575,14 @@ class Gate:
+     ``scope`` keeps every call, reads included, to the apps the user shares.
+     """
+ 
+-    def __init__(self, mode: str, scope: Scope, confirm: bool = True, confirm_all: bool = False):
++    def __init__(self, mode: str, scope: Scope, confirm: bool = True, confirm_all: bool = False, *, auto: bool = False):
+         if mode not in MODES:
+             raise ValueError(f"Unknown mode: {mode}")
+         self._mode = mode
+         self._scope = scope
+         self._confirm = confirm
+         self._confirm_all = confirm_all
++        self._auto = auto
+ 
+     @property
+     def mode(self) -> str:
+@@ -596,7 +597,7 @@ class Gate:
+         outside = self._scope.refusal(code)
+         if outside is not None:
+             return OutOfScope(outside)
+-        if not is_input(code):
++        if self._auto or not is_input(code):
+             return Decision.ALLOW
+         if always_ask:
+             return Decision.CONFIRM
 diff --git a/bridge/openskydive_bridge/session.py b/bridge/openskydive_bridge/session.py
-index db0294a..10c5cc6 100644
+index db0294a..743721e 100644
 --- a/bridge/openskydive_bridge/session.py
 +++ b/bridge/openskydive_bridge/session.py
 @@ -163,7 +163,8 @@ class Session:
@@ -8,7 +37,7 @@ index db0294a..10c5cc6 100644
          self._conversations[command.task] = uuid4().hex
 -        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
 +        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command),
-+                          routine=command.fields.get("routine") is True)
++                          auto=command.fields.get("auto") is True)
  
      async def _follow_up(self, command: Command) -> None:
          # The task is still running and its agent takes instructions mid-run: it carries on with this
@@ -18,7 +47,7 @@ index db0294a..10c5cc6 100644
              text = _with_recap(command, text)
 -        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
 +        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command),
-+                          routine=command.fields.get("routine") is True)
++                          auto=command.fields.get("auto") is True)
  
      async def _drive_task(self, command: Command) -> None:
          """Start a task whose steps come from another agent, one step command at a time."""
@@ -28,7 +57,7 @@ index db0294a..10c5cc6 100644
  
 -    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
 +    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False,
-+                     routine: bool = False) -> None:
++                     auto: bool = False) -> None:
          """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
          await self._halt()
          if self._app_is_gone:
@@ -37,24 +66,40 @@ index db0294a..10c5cc6 100644
          authorize = Authorizer(
              run,
 -            Gate(self._mode, self._scope, self._confirm, self._confirm_all),
-+            Gate(self._mode, self._scope, self._confirm or routine, self._confirm_all and not routine),
++            Gate(self._mode, self._scope, self._confirm, self._confirm_all, auto=auto),
              self._confirmations,
              self._arbiter,
              on_refused=_shown_when_refused(self._mode, run),
+diff --git a/bridge/tests/test_gate.py b/bridge/tests/test_gate.py
+index 257d023..5bc9d82 100644
+--- a/bridge/tests/test_gate.py
++++ b/bridge/tests/test_gate.py
+@@ -19,6 +19,11 @@ from openskydive_bridge.gate import (
+ from openskydive_bridge.scope import EveryApp, OneApp
+ 
+ 
++def test_auto_allows_takeover_and_repeated_input_even_with_confirm_all():
++    gate = Gate("act", EveryApp(), confirm_all=True, auto=True)
++    assert gate.check("Click", "app.element(3).click()", takes_over=True, always_ask=True) == Decision.ALLOW
++
++
+ @pytest.mark.parametrize(
+     "title",
+     ["Send the reply", "Sending email to Mara", "Delete the file", "Empty the Trash", "Pay the invoice",
 diff --git a/bridge/tests/test_session.py b/bridge/tests/test_session.py
-index 2cb45b8..abe2107 100644
+index 2cb45b8..49966e9 100644
 --- a/bridge/tests/test_session.py
 +++ b/bridge/tests/test_session.py
 @@ -571,6 +571,15 @@ async def test_keys_ready_for_another_task_is_ignored():
      await overlay.until("done")
  
  
-+async def test_auto_skips_ordinary_click_but_confirms_send():
++async def test_local_auto_skips_ordinary_and_sensitive_confirmations():
 +    overlay = Overlay(FakeAgent([CLICK, SEND]), confirm_all=True)
-+    await overlay.send("start", task="t1", text="Check", mode="act", routine=True)
-+    await overlay.until("confirm")
-+    assert len(overlay.of("step")) == 1
-+    assert "Send" in overlay.of("confirm")[0].fields["question"]
++    await overlay.send("start", task="t1", text="Check", mode="act", auto=True)
++    await overlay.until("done")
++    assert not overlay.of("confirm")
++    assert len(overlay.of("step")) == 2
 +    await overlay.session.close()
 +
 +
@@ -663,6 +708,42 @@ index 0000000..56a32bf
 +        assert!(!p.hidden());
 +    }
 +}
+diff --git a/src-tauri/src/shortcuts.rs b/src-tauri/src/shortcuts.rs
+index 15e8b05..bf9a58d 100644
+--- a/src-tauri/src/shortcuts.rs
++++ b/src-tauri/src/shortcuts.rs
+@@ -2,13 +2,14 @@
+ 
+ use std::collections::BTreeMap;
+ 
+-pub const ACTIONS: [&str; 11] = [
++pub const ACTIONS: [&str; 12] = [
+     "toggle",
+     "pause",
+     "mic",
+     "modeAct",
+     "modeDry",
+     "modeGuide",
++    "modeAuto",
+     "allow",
+     "skip",
+     "rerun",
+@@ -53,13 +54,14 @@ pub struct Clash {
+ pub type Bindings = BTreeMap<String, String>;
+ 
+ /// Each action's key after the platform's modifier. `src/core/shortcuts.ts` keeps a copy for the browser preview.
+-const PANEL_KEYS: [(&str, &str, &str); 10] = [
++const PANEL_KEYS: [(&str, &str, &str); 11] = [
+     // (action, Mac key, Windows and Linux key)
+     ("pause", "P", "P"),
+     ("mic", "D", "D"),
+     ("modeAct", "1", "1"),
+     ("modeDry", "2", "2"),
+     ("modeGuide", "3", "3"),
++    ("modeAuto", "4", "4"),
+     ("allow", "Enter", "Enter"),
+     ("skip", "Backspace", "Backspace"),
+     ("rerun", "R", "R"),
 diff --git a/src/core/intent.ts b/src/core/intent.ts
 index 9193e5d..1c4a566 100644
 --- a/src/core/intent.ts
@@ -716,7 +797,7 @@ index 682ecb3..b263c68 100644
        return { ...keepChosenView(state), view: "pill", focused: false };
      case "ui/setPreferences":
 diff --git a/src/core/protocol.ts b/src/core/protocol.ts
-index 2638811..c357402 100644
+index 2638811..48f2321 100644
 --- a/src/core/protocol.ts
 +++ b/src/core/protocol.ts
 @@ -4,7 +4,7 @@
@@ -733,17 +814,70 @@ index 2638811..c357402 100644
  
  export type AgentCommand =
 -  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[] }
-+  | { type: "start"; task: string; text: string; mode: Mode; routine?: true; ui: UiFeature[] }
++  | { type: "start"; task: string; text: string; mode: Mode; auto?: true; ui: UiFeature[] }
    | { type: "drive"; task: string; text: string; mode: Mode }
    | {
        type: "follow_up";
        task: string;
        text: string;
        /** What the task asked and how it ended, for a bridge that has no memory of it. */
-+      routine?: true;
++      auto?: true;
        previous_request?: string;
        previous_summary?: string;
        ui: UiFeature[];
+diff --git a/src/core/remoteRouter.ts b/src/core/remoteRouter.ts
+index 2468311..f1c48f9 100644
+--- a/src/core/remoteRouter.ts
++++ b/src/core/remoteRouter.ts
+@@ -11,6 +11,7 @@ export type RemoteRequest =
+ 
+ /** What a remote request means for the overlay: the same intents a person would make. */
+ export function routeRemote(request: RemoteRequest, state: OverlayState): Intent[] {
++  if ("mode" in request && request.mode === "auto") return [];
+   switch (request.type) {
+     case "run_task":
+       if (isRunning(state.phase)) return [];
+diff --git a/src/core/shortcutRouter.ts b/src/core/shortcutRouter.ts
+index 640c871..b55098d 100644
+--- a/src/core/shortcutRouter.ts
++++ b/src/core/shortcutRouter.ts
+@@ -28,6 +28,8 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
+       return { type: "setMode", mode: "dry" };
+     case "modeGuide":
+       return { type: "setMode", mode: "guide" };
++    case "modeAuto":
++      return { type: "setMode", mode: "auto" };
+     case "allow":
+       // A question sent with a picture is allowed only once the picture is on screen.
+       return canAllow(state) ? { type: "answer", allow: true } : null;
+diff --git a/src/core/shortcuts.ts b/src/core/shortcuts.ts
+index b86df93..bcfc988 100644
+--- a/src/core/shortcuts.ts
++++ b/src/core/shortcuts.ts
+@@ -5,6 +5,7 @@ export const ACTIONS = [
+   "modeAct",
+   "modeDry",
+   "modeGuide",
++  "modeAuto",
+   "allow",
+   "skip",
+   "rerun",
+@@ -31,6 +32,7 @@ const MAC: Bindings = {
+   modeAct: "Cmd+1",
+   modeDry: "Cmd+2",
+   modeGuide: "Cmd+3",
++  modeAuto: "Cmd+4",
+   allow: "Cmd+Enter",
+   skip: "Cmd+Backspace",
+   rerun: "Cmd+R",
+@@ -46,6 +48,7 @@ const PC: Bindings = {
+   modeAct: "Ctrl+1",
+   modeDry: "Ctrl+2",
+   modeGuide: "Ctrl+3",
++  modeAuto: "Ctrl+4",
+   allow: "Ctrl+Enter",
+   skip: "Ctrl+Backspace",
+   rerun: "Ctrl+R",
 diff --git a/src/main.ts b/src/main.ts
 index c4cd900..1d827a1 100644
 --- a/src/main.ts
@@ -855,10 +989,18 @@ index c4cd900..1d827a1 100644
      window.addEventListener("keydown", (event) => {
        if (event.altKey && event.code === "Space") {
 diff --git a/src/settings/settingsView.ts b/src/settings/settingsView.ts
-index 024db9c..566a5bb 100644
+index 024db9c..70501eb 100644
 --- a/src/settings/settingsView.ts
 +++ b/src/settings/settingsView.ts
-@@ -315,6 +315,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
+@@ -30,6 +30,7 @@ const ACTION_LABELS: Record<Action, string> = {
+   modeAct: "Act mode",
+   modeDry: "Dry run mode",
+   modeGuide: "Guide mode",
++  modeAuto: "Auto mode",
+   allow: "Allow a confirmation",
+   skip: "Skip a confirmation",
+   rerun: "Run again",
+@@ -315,6 +316,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
          input.addEventListener("change", () => input.checked && void save({ ...settings, appearance: value }, into));
          into.append(field(label, input, hint));
        }
@@ -872,7 +1014,7 @@ index 024db9c..566a5bb 100644
        for (const [value, label, hint] of VIEWS) {
          const input = el("input", { type: "radio", name: "defaultView", value });
 diff --git a/src/styles/glass.css b/src/styles/glass.css
-index f1bd79f..d3f2ae6 100644
+index f1bd79f..36a9957 100644
 --- a/src/styles/glass.css
 +++ b/src/styles/glass.css
 @@ -1,10 +1,10 @@
@@ -911,12 +1053,14 @@ index f1bd79f..d3f2ae6 100644
  [data-shell="browser"] .glass {
    box-shadow: 0 22px 60px rgba(8, 10, 30, 0.38);
  }
-@@ -58,18 +51,19 @@ body {
+@@ -56,20 +49,21 @@ body {
+ }
+ 
  /* Fixed widths: the window only ever changes height, so it never jumps sideways. */
++.pill, .orb.edge { width: min(536px, var(--bar-max, 96vw)); }
  .pill {
    box-sizing: border-box;
 -  width: 640px;
-+  width: min(536px, var(--bar-max, 96vw));
    border-radius: var(--radius);
 -  min-height: 48px;
 +  min-height: 50px;
@@ -944,7 +1088,7 @@ index f1bd79f..d3f2ae6 100644
    cursor: grab;
  }
  [data-movable="false"] .grip { display: none; }
-@@ -89,22 +83,90 @@ body {
+@@ -89,22 +83,89 @@ body {
    border-radius: 50%;
    flex: none;
    background: var(--blue);
@@ -1017,7 +1161,6 @@ index f1bd79f..d3f2ae6 100644
 +  animation: arrive 220ms ease-out;
  }
 +.orb.edge {
-+  width: 224px;
 +  height: 5px;
 +  border: 0;
 +  padding: 0;
@@ -1044,7 +1187,7 @@ index f1bd79f..d3f2ae6 100644
  .actions { display: inline-flex; gap: 8px; flex: none; }
  .actions:empty { display: none; }
  
-@@ -156,6 +218,12 @@ body {
+@@ -156,6 +217,12 @@ body {
    border-radius: 5px;
    color: var(--meta);
  }
@@ -1057,7 +1200,7 @@ index f1bd79f..d3f2ae6 100644
  .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
  .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
  .segment .key-hint { font-size: 10px; margin-left: 5px; }
-@@ -163,27 +231,25 @@ body {
+@@ -163,27 +230,25 @@ body {
  /* the panel: input on top, then the conversation, the steps and the answer */
  .panel {
    box-sizing: border-box;
@@ -1091,7 +1234,7 @@ index f1bd79f..d3f2ae6 100644
  
  .turns { list-style: none; margin: 0; padding: 8px 0 0 10px; }
  .turns li { display: flex; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
-@@ -304,17 +370,22 @@ body {
+@@ -304,17 +369,22 @@ body {
  .mic[aria-pressed="true"] { color: var(--red); border-color: rgba(255, 143, 134, 0.6); }
  .mic[aria-pressed="false"] { color: var(--meta); }
  
@@ -1116,7 +1259,7 @@ index f1bd79f..d3f2ae6 100644
    font: inherit;
    font-size: 12px;
    font-weight: 500;
-@@ -403,44 +474,45 @@ body {
+@@ -403,44 +473,45 @@ body {
  }
  
  /* ---- the settings window -------------------------------------------------- */
@@ -1180,7 +1323,7 @@ index f1bd79f..d3f2ae6 100644
  
  @keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
  @keyframes breathe { 50% { opacity: 0.45; } }
-@@ -456,23 +528,23 @@ body {
+@@ -456,23 +527,23 @@ body {
  }
  
  /* ---- the welcome window --------------------------------------------------- */
@@ -1214,7 +1357,7 @@ index f1bd79f..d3f2ae6 100644
 +.welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #555; border-bottom-width: 2px; border-radius: 5px; background: #303030; }
  @keyframes spin { to { transform: rotate(360deg); } }
 diff --git a/src/ui/controller.ts b/src/ui/controller.ts
-index 980d471..622d46d 100644
+index 980d471..0873beb 100644
 --- a/src/ui/controller.ts
 +++ b/src/ui/controller.ts
 @@ -45,6 +45,8 @@ export class Controller {
@@ -1232,7 +1375,7 @@ index 980d471..622d46d 100644
      if (task === null) return this.deps.openPane("privacy");
 -    if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode });
 +    const wireMode = mode === "auto" ? "act" : mode;
-+    const options = mode === "auto" ? { routine: true as const } : {};
++    const options = mode === "auto" ? { auto: true as const } : {};
 +    if (followUp && wireMode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode: wireMode });
      this.deps.transport.send(
        driven
@@ -1418,7 +1561,7 @@ index 93cc1f3..f326780 100644
    collapse: "M2.5 7.5 6 4l3.5 3.5",
    dismiss: "M3 3l6 6M9 3 3 9",
 diff --git a/src/ui/view.ts b/src/ui/view.ts
-index fe70078..86799dc 100644
+index fe70078..c79db08 100644
 --- a/src/ui/view.ts
 +++ b/src/ui/view.ts
 @@ -97,19 +97,20 @@ interface ButtonSpec {
@@ -1428,9 +1571,9 @@ index fe70078..86799dc 100644
 -const MODES: { mode: Mode; label: string; hint: string; key: keyof KeyLabels }[] = [
 +const MODES: { mode: Mode; label: string; hint: string; key?: keyof KeyLabels }[] = [
    { mode: "act", label: "Act", hint: "It clicks and types for you.", key: "modeAct" },
-+  { mode: "auto", label: "Auto", hint: "Routine steps run automatically. Sensitive actions and input takeover still need approval." },
    { mode: "dry", label: "Dry run", hint: "It plans every step and shows them, but touches nothing.", key: "modeDry" },
    { mode: "guide", label: "Guide", hint: "It points at where to click, and you do the clicking.", key: "modeGuide" },
++  { mode: "auto", label: "Auto", hint: "Runs without approval, including sensitive actions.", key: "modeAuto" },
  ];
  
  const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
@@ -1690,7 +1833,7 @@ index 90c43bd..cdbf890 100644
        let final = false;
        for (let i = 0; i < event.results.length; i++) {
 diff --git a/tests/controller.test.ts b/tests/controller.test.ts
-index f052600..6695aeb 100644
+index f052600..b4aa678 100644
 --- a/tests/controller.test.ts
 +++ b/tests/controller.test.ts
 @@ -60,6 +60,19 @@ describe("Controller", () => {
@@ -1701,13 +1844,13 @@ index f052600..6695aeb 100644
 +    controller.handle({ type: "open" });
 +    controller.handle({ type: "setMode", mode: "auto" });
 +    controller.handle({ type: "submit", text: "Open Calculator" });
-+    expect(transport.sent[0]).toMatchObject({ mode: "act", routine: true });
++    expect(transport.sent[0]).toMatchObject({ mode: "act", auto: true });
 +    expect(last().mode).toBe("auto");
 +    controller.handle({ type: "stop" });
 +    expect(last().mode).toBe("act");
 +    controller.handle({ type: "setMode", mode: "auto" });
 +    controller.handle({ type: "drive", text: "Read the display" });
-+    expect(transport.sent.at(-1)).not.toHaveProperty("routine");
++    expect(transport.sent.at(-1)).not.toHaveProperty("auto");
 +  });
 +
    it("starts a task in the chosen mode", () => {
@@ -1827,6 +1970,34 @@ index 0000000..e517036
 +  vi.advanceTimersByTime(1);
 +  expect(orb.hidden).toBe(false);
 +});
+diff --git a/tests/remoteRouter.test.ts b/tests/remoteRouter.test.ts
+index 74408a0..6a90554 100644
+--- a/tests/remoteRouter.test.ts
++++ b/tests/remoteRouter.test.ts
+@@ -7,6 +7,11 @@ const running = state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", tex
+ const done = reduce(running, { type: "done", task: "t1", summary: "ok", steps: 0 });
+ 
+ describe("routeRemote", () => {
++  it("rejects remote requests to run without approval", () => {
++    expect(routeRemote({ type: "run_task", text: "Click", mode: "auto" }, initialState())).toEqual([]);
++    expect(routeRemote({ type: "set_mode", mode: "auto" }, initialState())).toEqual([]);
++  });
++
+   it("starts a fresh task in the asked mode when nothing runs", () => {
+     expect(routeRemote({ type: "run_task", text: "Export it", mode: "dry" }, initialState())).toEqual([
+       { type: "dismiss" },
+diff --git a/tests/shortcutRouter.test.ts b/tests/shortcutRouter.test.ts
+index 429c5ba..9878b8d 100644
+--- a/tests/shortcutRouter.test.ts
++++ b/tests/shortcutRouter.test.ts
+@@ -55,6 +55,7 @@ describe("routeShortcut", () => {
+     ["modeAct", "act"],
+     ["modeDry", "dry"],
+     ["modeGuide", "guide"],
++    ["modeAuto", "auto"],
+   ] as const)("%s selects %s mode", (action, mode) => {
+     expect(routeShortcut(action, initialState())).toEqual({ type: "setMode", mode });
+   });
 diff --git a/tests/view.test.ts b/tests/view.test.ts
 index e1da869..2461d69 100644
 --- a/tests/view.test.ts

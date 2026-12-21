@@ -10,6 +10,7 @@ $driver = "$assets\os_adapter\windows\.build\computer-use-driver.exe"
 $files = @(
     "$app\openskydive.exe"
     "$app\bridge\openskydive_bridge\session.py"
+    "$app\bridge\openskydive_bridge\gate.py"
     $driver
     "$assets\backend.json"
 )
