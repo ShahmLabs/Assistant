@@ -85,7 +85,7 @@
     "args": ["-B", "D:/Projects/Assistant/obsidian.py"]
   }, "skydive": {
     "command": "D:/AI/Assistant/openSkydive/openskydive.exe", "args": ["--mcp"],
-    "env": {"OPENSKYDIVE_MCP_FILE": "D:/AI/Assistant/desktop/mcp.json"},
+    "env": {"OPENSKYDIVE_MCP_FILE": "D:/AI/Assistant/desktop/mcp.json", "OPENSKYDIVE_AUTO_KEY_FILE": "D:/AI/Assistant/desktop/openclaw-auto.key"},
     "requestTimeoutMs": 180000, "tools": {"exclude": ["set_mode"]}
   }}}
 }

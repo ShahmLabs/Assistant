@@ -59,8 +59,44 @@ index c69fb3b..50cf65a 100644
              return Decision.ALLOW
          if always_ask:
              return Decision.CONFIRM
+diff --git a/bridge/openskydive_bridge/remote_control.py b/bridge/openskydive_bridge/remote_control.py
+index 4d0d769..fd917b5 100644
+--- a/bridge/openskydive_bridge/remote_control.py
++++ b/bridge/openskydive_bridge/remote_control.py
+@@ -1,6 +1,8 @@
+ """Runs and follows tasks in the openSkydive app on behalf of another agent."""
+ 
+ import asyncio
++import os
++from pathlib import Path
+ from dataclasses import dataclass
+ from typing import Any, Awaitable, Callable, Mapping
+ from uuid import uuid4
+@@ -113,7 +115,8 @@ class RemoteControl:
+         async with self._starting:
+             view = await self._start("begin", text.strip(), mode)
+         self._driven = view
+-        return {"task": view.id, "mode": mode, "phase": view.phase}
++        return {"task": view.id, "mode": "auto" if os.environ.get("OPENSKYDIVE_AUTO_KEY_FILE") else mode,
++                "phase": view.phase}
+ 
+     async def act(self, title: str, code: str) -> StepResult:
+         """Send one step to the driven task and wait for what became of it."""
+@@ -201,7 +204,11 @@ class RemoteControl:
+         """Ask the app to start a task; it answers with the task's id or a rejection."""
+         link = await self._linked()
+         self._reply = None
+-        await link.send({"type": kind, "text": text, "mode": mode})
++        request = {"type": kind, "text": text, "mode": mode}
++        if key_file := os.environ.get("OPENSKYDIVE_AUTO_KEY_FILE"):
++            request["auto_key"] = Path(key_file).read_text(encoding="ascii").strip()
++            request["mode"] = "act"
++        await link.send(request)
+         await self._until(lambda: self._reply is not None or link.closed, self._accept_timeout)
+         reply, self._reply = self._reply, None
+         if reply is None:
 diff --git a/bridge/openskydive_bridge/session.py b/bridge/openskydive_bridge/session.py
-index db0294a..743721e 100644
+index db0294a..520c74e 100644
 --- a/bridge/openskydive_bridge/session.py
 +++ b/bridge/openskydive_bridge/session.py
 @@ -163,7 +163,8 @@ class Session:
@@ -83,6 +119,15 @@ index db0294a..743721e 100644
  
      async def _drive_task(self, command: Command) -> None:
          """Start a task whose steps come from another agent, one step command at a time."""
+@@ -187,7 +189,7 @@ class Session:
+             return
+         self._mode = command.mode
+         self._conversations[command.task] = uuid4().hex
+-        await self._begin(command.task, command.text, Driver(self._driving))
++        await self._begin(command.task, command.text, Driver(self._driving), auto=command.fields.get("auto") is True)
+ 
+     async def _step(self, command: Command) -> None:
+         driver = self._driver_of(command.task)
 @@ -263,7 +265,8 @@ class Session:
      def _running(self) -> bool:
          return self._run is not None and not self._run.ended
@@ -819,6 +864,55 @@ index 0000000..0e4561c
 +        assert!(!p.hidden());
 +    }
 +}
+diff --git a/src-tauri/src/remote.rs b/src-tauri/src/remote.rs
+index e981113..eba8927 100644
+--- a/src-tauri/src/remote.rs
++++ b/src-tauri/src/remote.rs
+@@ -47,9 +47,9 @@ impl RemoteAction {
+     pub fn overlay_request(&self) -> Option<Value> {
+         let request = match self {
+             RemoteAction::RunTask { text, mode } => {
+-                serde_json::json!({ "type": "run_task", "text": text, "mode": mode })
++                remote_task("run_task", text, mode)
+             }
+-            RemoteAction::Begin { text, mode } => serde_json::json!({ "type": "drive", "text": text, "mode": mode }),
++            RemoteAction::Begin { text, mode } => remote_task("drive", text, mode),
+             RemoteAction::Stop => serde_json::json!({ "type": "stop" }),
+             RemoteAction::SetMode(mode) => serde_json::json!({ "type": "set_mode", "mode": mode }),
+             RemoteAction::Step { .. } | RemoteAction::Finish { .. } => return None,
+@@ -105,6 +105,14 @@ pub fn for_remote(line: &str) -> Option<std::borrow::Cow<'_, str>> {
+     Some(Value::Object(event).to_string().into())
+ }
+ 
++fn remote_task(kind: &str, text: &str, mode: &str) -> Value {
++    if mode == "auto" {
++        serde_json::json!({ "type": kind, "text": text, "mode": "act", "openClawAuto": true })
++    } else {
++        serde_json::json!({ "type": kind, "text": text, "mode": mode })
++    }
++}
++
+ const MODES: [&str; 3] = ["act", "dry", "guide"];
+ 
+ pub fn parse_action(line: &str) -> Option<RemoteAction> {
+@@ -134,7 +142,16 @@ fn filled(value: &Value, key: &str) -> Option<String> {
+ 
+ /// The text and mode of a task to start; the mode is act unless named.
+ fn task_request(value: &Value) -> Option<(String, String)> {
+-    Some((filled(value, "text")?, mode_of(value, Some("act"))?))
++    let mut mode = mode_of(value, Some("act"))?;
++    if let Some(key) = value.get("auto_key") {
++        let home = std::env::var_os("OPENSKYDIVE_HOME")?;
++        let expected = std::fs::read_to_string(Path::new(&home).join("openclaw-auto.key")).ok()?;
++        if expected.trim().len() < 32 || key.as_str()? != expected.trim() {
++            return None;
++        }
++        mode = "auto".into();
++    }
++    Some((filled(value, "text")?, mode))
+ }
+ 
+ fn step(value: &Value) -> Option<RemoteAction> {
 diff --git a/src-tauri/src/shortcuts.rs b/src-tauri/src/shortcuts.rs
 index 15e8b05..bf9a58d 100644
 --- a/src-tauri/src/shortcuts.rs
@@ -856,17 +950,22 @@ index 15e8b05..bf9a58d 100644
      ("skip", "Backspace", "Backspace"),
      ("rerun", "R", "R"),
 diff --git a/src/core/intent.ts b/src/core/intent.ts
-index 9193e5d..1c4a566 100644
+index 9193e5d..71ed894 100644
 --- a/src/core/intent.ts
 +++ b/src/core/intent.ts
-@@ -8,6 +8,7 @@ export type Pane = "history" | "models" | "privacy";
+@@ -8,9 +8,10 @@ export type Pane = "history" | "models" | "privacy";
  export type Intent =
    | { type: "open" }
    | { type: "close" }
+-  | { type: "submit"; text: string }
 +  | { type: "collapse" }
-   | { type: "submit"; text: string }
++  | { type: "submit"; text: string; openClawAuto?: true }
    /** Start a task that another agent carries out step by step, through MCP. */
-   | { type: "drive"; text: string }
+-  | { type: "drive"; text: string }
++  | { type: "drive"; text: string; openClawAuto?: true }
+   | { type: "stop" }
+   | { type: "pause" }
+   | { type: "resume" }
 diff --git a/src/core/overlayState.ts b/src/core/overlayState.ts
 index 682ecb3..b263c68 100644
 --- a/src/core/overlayState.ts
@@ -908,7 +1007,7 @@ index 682ecb3..b263c68 100644
        return { ...keepChosenView(state), view: "pill", focused: false };
      case "ui/setPreferences":
 diff --git a/src/core/protocol.ts b/src/core/protocol.ts
-index 2638811..48f2321 100644
+index 2638811..f0ed0dc 100644
 --- a/src/core/protocol.ts
 +++ b/src/core/protocol.ts
 @@ -4,7 +4,7 @@
@@ -925,8 +1024,9 @@ index 2638811..48f2321 100644
  
  export type AgentCommand =
 -  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[] }
+-  | { type: "drive"; task: string; text: string; mode: Mode }
 +  | { type: "start"; task: string; text: string; mode: Mode; auto?: true; ui: UiFeature[] }
-   | { type: "drive"; task: string; text: string; mode: Mode }
++  | { type: "drive"; task: string; text: string; mode: Mode; auto?: true }
    | {
        type: "follow_up";
        task: string;
@@ -937,14 +1037,28 @@ index 2638811..48f2321 100644
        previous_summary?: string;
        ui: UiFeature[];
 diff --git a/src/core/remoteRouter.ts b/src/core/remoteRouter.ts
-index 2468311..f1c48f9 100644
+index 2468311..8ee71e5 100644
 --- a/src/core/remoteRouter.ts
 +++ b/src/core/remoteRouter.ts
-@@ -11,6 +11,7 @@ export type RemoteRequest =
+@@ -4,13 +4,19 @@ import type { Mode } from "./protocol";
+ 
+ /** A request from another agent, passed on by the core. */
+ export type RemoteRequest =
+-  | { type: "run_task"; text: string; mode: Mode }
+-  | { type: "drive"; text: string; mode: Mode }
++  | { type: "run_task"; text: string; mode: Mode; openClawAuto?: true }
++  | { type: "drive"; text: string; mode: Mode; openClawAuto?: true }
+   | { type: "stop" }
+   | { type: "set_mode"; mode: Mode };
  
  /** What a remote request means for the overlay: the same intents a person would make. */
  export function routeRemote(request: RemoteRequest, state: OverlayState): Intent[] {
 +  if ("mode" in request && request.mode === "auto") return [];
++  if ((request.type === "run_task" || request.type === "drive") && request.openClawAuto) {
++    if (isRunning(state.phase)) return [];
++    const type = request.type === "drive" ? "drive" : "submit";
++    return [{ type: "dismiss" }, { type: "open" }, { type, text: request.text, openClawAuto: true }];
++  }
    switch (request.type) {
      case "run_task":
        if (isRunning(state.phase)) return [];
@@ -1468,10 +1582,10 @@ index f1bd79f..36a9957 100644
 +.welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #555; border-bottom-width: 2px; border-radius: 5px; background: #303030; }
  @keyframes spin { to { transform: rotate(360deg); } }
 diff --git a/src/ui/controller.ts b/src/ui/controller.ts
-index 980d471..0873beb 100644
+index 980d471..c129809 100644
 --- a/src/ui/controller.ts
 +++ b/src/ui/controller.ts
-@@ -45,6 +45,8 @@ export class Controller {
+@@ -45,12 +45,14 @@ export class Controller {
      switch (intent.type) {
        case "open":
          return this.apply({ type: "ui/open" });
@@ -1480,7 +1594,25 @@ index 980d471..0873beb 100644
        case "close":
          return this.apply({ type: "ui/close" });
        case "submit":
-@@ -105,22 +107,25 @@ export class Controller {
+-        return this.submit(intent.text, false);
++        return this.submit(intent.text, false, intent.openClawAuto);
+       case "drive":
+-        return this.submit(intent.text, true);
++        return this.submit(intent.text, true, intent.openClawAuto);
+       case "stop":
+         return this.stop();
+       case "pause":
+@@ -98,29 +100,33 @@ export class Controller {
+   }
+ 
+   /** A driven task's steps come from another agent through MCP; openSkydive's own agent runs none of them. */
+-  private submit(text: string, driven: boolean): void {
++  private submit(text: string, driven: boolean, openClawAuto = false): void {
+     const before = this.state;
+     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock() });
+-    const { task, request, followUp, mode } = this.state;
++    const { task, request, followUp } = this.state;
++    const mode = openClawAuto ? "auto" : this.state.mode;
      if (this.state === before) return;
      // A request taken without a task is one Private mode held back until an app is picked.
      if (task === null) return this.deps.openPane("privacy");
@@ -1491,7 +1623,7 @@ index 980d471..0873beb 100644
      this.deps.transport.send(
        driven
 -        ? { type: "drive", task, text: request, mode }
-+        ? { type: "drive", task, text: request, mode: wireMode }
++        ? { type: "drive", task, text: request, mode: wireMode, ...options }
          : followUp
            ? {
                type: "follow_up",
@@ -2082,13 +2214,24 @@ index 0000000..e517036
 +  expect(orb.hidden).toBe(false);
 +});
 diff --git a/tests/remoteRouter.test.ts b/tests/remoteRouter.test.ts
-index 74408a0..6a90554 100644
+index 74408a0..c262b03 100644
 --- a/tests/remoteRouter.test.ts
 +++ b/tests/remoteRouter.test.ts
-@@ -7,6 +7,11 @@ const running = state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", tex
+@@ -7,6 +7,22 @@ const running = state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", tex
  const done = reduce(running, { type: "done", task: "t1", summary: "ok", steps: 0 });
  
  describe("routeRemote", () => {
++  it("forces Auto only for the authenticated OpenClaw task without setting the manual mode", () => {
++    for (const type of ["run_task", "drive"] as const) {
++      const request = { type, mode: "act", text: "Test", openClawAuto: true } as const;
++      expect(routeRemote(request, running)).toEqual([]);
++      expect(routeRemote(request, initialState({ mode: "guide" }))).toEqual([
++        { type: "dismiss" }, { type: "open" },
++        { type: type === "drive" ? "drive" : "submit", text: "Test", openClawAuto: true },
++      ]);
++    }
++  });
++
 +  it("rejects remote requests to run without approval", () => {
 +    expect(routeRemote({ type: "run_task", text: "Click", mode: "auto" }, initialState())).toEqual([]);
 +    expect(routeRemote({ type: "set_mode", mode: "auto" }, initialState())).toEqual([]);
