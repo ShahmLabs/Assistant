@@ -47,6 +47,8 @@ Once the gateway and producer gates were idle, AWAC unloaded the evaluation mode
 
 ## AWAC maintenance
 
+A real low-memory startup failure exercised the scheduled recovery path on 21 December. AWAC stopped worker 17448 at 14:04:36. Task Scheduler started RecoverController at 14:05:03 and StartController at 14:05:05. AWAC restored 128K worker 18608 at 14:07:04, 147.92 seconds after the stop. It stopped that worker before the planned 256K switch. The new worker 24460 matched the only live llama-server process at verification. No overlapping loads appeared in these controller records. This covers a startup failure, not a crash during generation. See evidence/awac-recovery.json.
+
 CheckHealth observed AWAC available at 05:25, unavailable at 05:30 and available at 05:35. The gateway, Tailscale endpoint and Galaxy were online at each sample. See evidence/maintenance-health.json.
 
 The native gateway and relay tests passed. The HomeLab installer verified the relay, saved protected originals and deployed epoch validation and 128K at epoch 689. The first 256K attempt timed out during startup and restored 128K. A later maintenance request timed out during the Kuma login. Recovery encountered less than 1 GiB of available physical memory during gameplay and compilation. The watchdog restored 128K. The next upgrade passed with an extended startup deadline. A monitoring integrity warning predates these changes.
