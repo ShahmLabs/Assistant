@@ -9,10 +9,10 @@ index d30c87c..47ff8a4 100644
 -windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 +windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
 diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
-index 9fbc456..cfff553 100644
+index 9fbc456..bb6d5ee 100644
 --- a/src-tauri/src/app.rs
 +++ b/src-tauri/src/app.rs
-@@ -40,6 +40,23 @@ use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
+@@ -40,6 +40,29 @@ use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
  use crate::shortcuts::{self, Platform};
  use crate::update::{self, CheckError, Curl, Os, Update, Version};
  
@@ -28,6 +28,12 @@ index 9fbc456..cfff553 100644
 +}
 +
 +#[tauri::command]
++fn overlay_activity(app: AppHandle, active: bool) {
++    #[cfg(windows)]
++    floating::set_active(&app, active);
++}
++
++#[tauri::command]
 +fn overlay_motion(app: AppHandle, reduced: bool) {
 +    #[cfg(windows)]
 +    floating::reduced_motion(&app, reduced);
@@ -36,7 +42,7 @@ index 9fbc456..cfff553 100644
  const BAR: &str = "bar";
  const INK: &str = "ink";
  const SETTINGS: &str = "settings";
-@@ -121,6 +138,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
+@@ -121,6 +144,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
      let fake = env_fake || settings.model.is_demo();
      let mut invocation = Invocation::bridge(dir, fake, windows);
      invocation.env.extend(settings.model.env());
@@ -44,7 +50,7 @@ index 9fbc456..cfff553 100644
      if !settings.confirm_risky {
          invocation.args.push("--no-confirm".into());
      }
-@@ -221,6 +239,11 @@ fn with_app_notes(core: &Core, line: String) -> String {
+@@ -221,6 +245,11 @@ fn with_app_notes(core: &Core, line: String) -> String {
  fn place_bar(app: AppHandle, width: f64, height: f64) {
      let Some(bar) = window(&app, BAR) else { return };
      let core = app.state::<Core>();
@@ -56,7 +62,7 @@ index 9fbc456..cfff553 100644
      let appearance = core.store.load().appearance;
      // The popover hangs from the tray icon, so a spot dragged in another style does not apply to it.
      let spot = (*core.spot.lock().unwrap()).filter(|_| appearance != Appearance::Popover);
-@@ -311,6 +334,8 @@ fn save_spot(core: &Core) {
+@@ -311,6 +340,8 @@ fn save_spot(core: &Core) {
  
  #[tauri::command]
  fn show_bar(app: AppHandle) {
@@ -65,7 +71,7 @@ index 9fbc456..cfff553 100644
      if let Some(bar) = window(&app, BAR) {
          let _ = bar.show();
      }
-@@ -325,6 +350,8 @@ fn hide_bar(app: AppHandle) {
+@@ -325,6 +356,8 @@ fn hide_bar(app: AppHandle) {
  
  #[tauri::command]
  fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
@@ -74,7 +80,7 @@ index 9fbc456..cfff553 100644
      core.focus.lock().unwrap().remember();
      if let Some(bar) = window(&app, BAR) {
          let _ = bar.show();
-@@ -506,8 +533,14 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
+@@ -506,8 +539,14 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
      let change = ring::change(*held, marks);
      *held = marks;
      drop(held);
@@ -90,7 +96,7 @@ index 9fbc456..cfff553 100644
      }
      if let Some(wanted) = change.ink {
          if let Some(ink) = app.get_webview_window(INK) {
-@@ -765,6 +798,7 @@ fn show_welcome(app: &AppHandle) {
+@@ -765,6 +804,7 @@ fn show_welcome(app: &AppHandle) {
      let url = WebviewUrl::App("index.html?view=welcome".into());
      let _ = WebviewWindowBuilder::new(app, WELCOME, url)
          .title("Welcome to openSkydive")
@@ -98,7 +104,7 @@ index 9fbc456..cfff553 100644
          .inner_size(520.0, 440.0)
          .resizable(false)
          .center()
-@@ -790,6 +824,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+@@ -790,6 +830,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
      let url = WebviewUrl::App(format!("index.html?view=settings&pane={pane}").into());
      let _ = WebviewWindowBuilder::new(app, SETTINGS, url)
          .title("openSkydive Settings")
@@ -106,7 +112,7 @@ index 9fbc456..cfff553 100644
          .inner_size(860.0, 620.0)
          .min_inner_size(720.0, 520.0)
          .build()
-@@ -798,6 +833,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+@@ -798,6 +839,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
  
  /// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
  /// The glass is square here; `round_corners` clips the whole window, anti-aliased.
@@ -114,7 +120,7 @@ index 9fbc456..cfff553 100644
  fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
      use tauri::window::{Effect, EffectState, EffectsBuilder};
      let effect = if cfg!(target_os = "macos") {
-@@ -822,8 +858,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+@@ -822,8 +864,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
          // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
          .content_protected(hidden_from_capture())
          .accept_first_mouse(true)
@@ -126,7 +132,7 @@ index 9fbc456..cfff553 100644
      // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
      // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
      // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
-@@ -1097,7 +1134,7 @@ const MASCOT_MARGIN: f64 = 16.0;
+@@ -1097,7 +1140,7 @@ const MASCOT_MARGIN: f64 = 16.0;
  /// Shows Beebou in the bottom-right corner of the screen, or hides it.
  fn show_mascot(app: &AppHandle, on: bool) {
      let Some(mascot) = window(app, MASCOT) else { return };
@@ -135,7 +141,7 @@ index 9fbc456..cfff553 100644
          let _ = mascot.hide();
          return;
      }
-@@ -1137,6 +1174,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
+@@ -1137,6 +1180,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
      };
      menu.separator()
          .text("open", "Open openSkydive")
@@ -143,7 +149,7 @@ index 9fbc456..cfff553 100644
          .text("history", "History")
          .text("settings", "Settings…")
          .text("welcome", "Permissions and key…")
-@@ -1181,6 +1219,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+@@ -1181,6 +1225,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                  eprintln!("openSkydive: {error}");
              }
          }
@@ -152,7 +158,7 @@ index 9fbc456..cfff553 100644
          "quit" => app.exit(0),
          _ => {}
      })
-@@ -1469,7 +1509,11 @@ pub fn run() {
+@@ -1469,7 +1515,11 @@ pub fn run() {
                      .unwrap_or(data.join("mcp.json")),
                  marks: Mutex::new(Marks::default()),
              });
@@ -164,12 +170,13 @@ index 9fbc456..cfff553 100644
              build_tray(&handle)?;
              let settings = handle.state::<Core>().store.load();
              bind_shortcuts(&handle, &settings);
-@@ -1491,6 +1535,8 @@ pub fn run() {
+@@ -1491,6 +1541,9 @@ pub fn run() {
          })
          .invoke_handler(tauri::generate_handler![
              send_command,
 +            overlay_menu,
 +            overlay_motion,
++            overlay_activity,
              place_bar,
              begin_bar_drag,
              drag_bar,
@@ -196,10 +203,10 @@ index f025565..c9dddff 100644
  
 diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
 new file mode 100644
-index 0000000..03908ea
+index 0000000..5bd6164
 --- /dev/null
 +++ b/src-tauri/src/floating.rs
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,391 @@
 +//! Windows foreground policy and motion for the single overlay window.
 +use super::*;
 +use std::{collections::BTreeSet, fs, time::Duration};
@@ -218,18 +225,20 @@ index 0000000..03908ea
 +    app: String,
 +    once: Option<String>,
 +    saved: BTreeSet<String>,
-+    window_hidden: bool,
++    fullscreen: bool,
++    saved_open: bool,
++    active: bool,
 +}
 +
 +impl Policy {
 +    fn hidden(&self) -> bool {
-+        self.window_hidden || self.once.as_ref() == Some(&self.app)
++        self.fullscreen || (!self.active && (self.saved_open || self.once.as_ref() == Some(&self.app)))
 +    }
 +
 +    fn update_windows(&mut self, survey: Survey, lookup: impl Fn(u32) -> Option<String>) {
-+        self.window_hidden = survey.fullscreen
-+            || (!self.saved.is_empty()
-+                && survey.apps.into_iter().filter_map(lookup).any(|name| self.saved.contains(&name)));
++        self.fullscreen = survey.fullscreen;
++        self.saved_open = !self.active && !self.saved.is_empty()
++            && survey.apps.into_iter().filter_map(lookup).any(|name| self.saved.contains(&name));
 +    }
 +
 +    fn foreground(&mut self, app: String) {
@@ -374,6 +383,10 @@ index 0000000..03908ea
 +    motion.bounds = Some((area, w, h));
 +    drop(motion);
 +    let _ = bar.set_size(LogicalSize::new(w, h));
++}
++
++pub(super) fn set_active(app: &AppHandle, active: bool) {
++    app.state::<Floating>().policy.lock().unwrap().active = active;
 +}
 +
 +pub(super) fn reduced_motion(app: &AppHandle, reduced: bool) {
@@ -540,6 +553,26 @@ index 0000000..03908ea
 +        p.update_windows(Survey { fullscreen: true, ..Survey::default() }, |_| None);
 +        assert!(p.hidden());
 +        p.update_windows(Survey::default(), |_| None);
++        assert!(!p.hidden());
++    }
++
++    #[test]
++    fn active_overlay_overrides_app_rules_but_not_fullscreen() {
++        let mut p = Policy::default();
++        p.foreground("editor".into());
++        p.once = Some("editor".into());
++        p.saved.insert("editor".into());
++        p.active = true;
++        assert!(!p.hidden());
++        p.fullscreen = true;
++        assert!(p.hidden());
++        p.active = false;
++        p.once = None;
++        let mut survey = Survey::default();
++        survey.record_window(5, true);
++        p.update_windows(survey, |_| Some("editor".into()));
++        assert!(p.hidden());
++        p.active = true;
 +        assert!(!p.hidden());
 +    }
 +
@@ -979,10 +1012,10 @@ index 980d471..b76fb56 100644
        case "submit":
 diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
 new file mode 100644
-index 0000000..e4c4a80
+index 0000000..1a81dd5
 --- /dev/null
 +++ b/src/ui/floatingView.ts
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,113 @@
 +import { isRunning, type OverlayState } from "../core/overlayState";
 +import { icon } from "./icons";
 +import { el } from "./dom";
@@ -1003,6 +1036,13 @@ index 0000000..e4c4a80
 +  let idleTimer = 0;
 +  let showingOutput = false;
 +  let pinned = localStorage.getItem("pinOverlay") === "true";
++  let active: boolean | undefined;
++  const syncActivity = () => {
++    const next = pinned || isRunning(phase);
++    if (active === next) return;
++    active = next;
++    void shell.invoke("overlay_activity", { active });
++  };
 +  const pin = el("button", { type: "button", class: "btn icon pin", "aria-label": "Pin overlay" }, [icon("pin")]);
 +  const displayPin = () => {
 +    pin.setAttribute("aria-pressed", String(pinned));
@@ -1013,6 +1053,7 @@ index 0000000..e4c4a80
 +    pinned = !pinned;
 +    localStorage.setItem("pinOverlay", String(pinned));
 +    displayPin();
++    syncActivity();
 +    pin.blur();
 +    schedule();
 +  };
@@ -1059,6 +1100,7 @@ index 0000000..e4c4a80
 +  return (state: OverlayState): void => {
 +    const changed = phase !== state.phase;
 +    phase = state.phase;
++    syncActivity();
 +    if (phase === "idle") {
 +      window.clearTimeout(outputTimer);
 +      window.clearTimeout(idleTimer);
@@ -1292,10 +1334,10 @@ index fe70078..e6958bc 100644
      focused = state.focused;
 diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
 new file mode 100644
-index 0000000..9801a9d
+index 0000000..60affdc
 --- /dev/null
 +++ b/tests/floatingView.test.ts
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,86 @@
 +import { afterEach, beforeEach, expect, it, vi } from "vitest";
 +import { initialState, type OverlayState } from "../src/core/overlayState";
 +import { floatingView } from "../src/ui/floatingView";
@@ -1351,6 +1393,21 @@ index 0000000..9801a9d
 +  root.dispatchEvent(new Event("pointerleave"));
 +  vi.advanceTimersByTime(5000);
 +  expect(orb.hidden).toBe(false);
++});
++
++it("keeps native app hiding suspended through approvals and pinned completion", () => {
++  const invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>) => {});
++  root.innerHTML = '<div class="pill-row"></div>';
++  const update = floatingView(root, { invoke }, () => {});
++  update(initialState());
++  update({ ...initialState(), phase: "working" });
++  update({ ...initialState(), phase: "confirm" });
++  const pin = root.querySelector<HTMLButtonElement>(".pin")!;
++  pin.click();
++  update({ ...initialState(), phase: "done" });
++  pin.click();
++  expect(invoke.mock.calls.filter(([cmd]) => cmd === "overlay_activity").map(([, args]) => args))
++    .toEqual([{ active: false }, { active: true }, { active: false }]);
 +});
 +
 +it("keeps a pinned prompt visible until unpinned and idle for five seconds", () => {
