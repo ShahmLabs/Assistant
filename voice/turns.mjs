@@ -16,6 +16,29 @@ export function localClock(text, now = new Date()) {
     return now.toLocaleDateString('en-US',{dateStyle:'full'})+'.';
 }
 
+function listSize(query) {
+  const match = query.match(/^(?:list|name) (?:the )?(?:first |last )?([1-9]\d?|100|one hundred|a hundred|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety) [a-z]+(?:[ -][a-z]+){0,8}$/i);
+  if (!match) return 0;
+  const count = match[1].toLowerCase();
+  return Number(count) || (count.endsWith('hundred') ? 100 :
+    10 * 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').indexOf(count));
+}
+
+// Only publish complete items so a duplicate or overrun never reaches playback.
+export function listProgress(text, size, final) {
+  const items = text.split(/[,\n]/);
+  if (!final) items.pop();
+  const unique = new Map();
+  for (const item of items) {
+    const name = item.trim().replace(/^\d+[.)]\s*/, '').replace(/\.$/, '');
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!unique.has(key)) unique.set(key, name);
+    if (unique.size === size) break;
+  }
+  return {text:[...unique.values()].join(', '), full:unique.size === size};
+}
+
 // Keep action requests, follow-ups and ambiguous questions on the full agent path.
 export function shortVoiceRequest(user, payload, now = new Date()) {
   const text = typeof user?.content === 'string' ? user.content :
@@ -23,11 +46,13 @@ export function shortVoiceRequest(user, payload, now = new Date()) {
   if (typeof text !== 'string' || (payload.messages && payload.messages.at(-1)?.role !== 'user')) return;
   const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'');
   const clock = localClock(query,now);
-  const topic = /^(?:define|explain|what is|what are|list (?:the )?(?:first |last )?\d{1,2}) [a-z]+(?:[ -][a-z]+){0,9}$/i.test(query)
+  const list = listSize(query);
+  const topic = (list || /^(?:define|explain|what is|what are) [a-z]+(?:[ -][a-z]+){0,9}$/i.test(query))
     && !/\b(?:my|our|your|me|those|these|it|this|that|them|current|latest|today|now|online|inbox|emails?|messages?|calendar|files?|contacts?|and|then|send|open|search|find|check|run|use|create|delete|draft|call|time|weather|news|price|status|who|previous|above|again)\b/i.test(query);
   if (!clock && !topic && !/^(?:count (?:slowly )?(?:from (?:one|1) )?to (?:\d{1,3}|ten|twenty|thirty|fifty|one hundred)|(?:list|name|say) (?:the )?(?:months(?: of the year)?|days of the week)(?: in order)?)$/i.test(query)) return;
   const system = clock
     ? 'Reply with this exact local clock reading: '+clock
+    : list ? 'Give exactly the requested number of distinct examples. Use comma-separated names only, without numbering, introduction or markup.'
     : topic ? 'Give a concise factual answer for speech. No preamble or markdown. You cannot act or access personal or live data.'
       : 'Answer directly for speech, using a comma-separated list. No introduction or markup.';
   return {...payload, think:false, messages:[
@@ -48,6 +73,7 @@ export async function speakDirectly(prompt, output, signal) {
     body:JSON.stringify({...body,model:'assistant',stream:true,options:{num_predict:768}}),
   });
   if (!response.ok) throw new Error('AWAC unavailable');
+  const size = listSize(body.messages[1].content);
   let buffer = '', text = '';
   for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
     buffer += chunk;
@@ -58,12 +84,21 @@ export async function speakDirectly(prompt, output, signal) {
       const part = JSON.parse(line);
       if (part.error) throw new Error('Speech generation failed');
       text += part.message?.content ?? '';
-      if (part.done) return text;
-      output.update(text);
+      if (size) {
+        const current = listProgress(text,size,part.done);
+        if (current.full || part.done) return current.text;
+        output.update(current.text);
+      } else {
+        if (part.done) return text;
+        output.update(text);
+      }
     }
   }
   const end = buffer.trim() && JSON.parse(buffer);
-  if (end?.done) return text + (end.message?.content ?? '');
+  if (end?.done) {
+    text += end.message?.content ?? '';
+    return size ? listProgress(text,size,true).text : text;
+  }
   throw new Error('Incomplete generation');
 }
 
@@ -96,6 +131,53 @@ export function reader(emit) {
       if (piece.trim()) emit(piece.trim(), /^\s*\n/.test(piece) || /^\s*(?:\d+[.)]|[-•])\s/.test(piece));
     },
   };
+}
+
+// Select prior conversation only. Keep policy and the entire live tool exchange intact.
+export function selectContext(payload, user) {
+  const messages = payload?.messages;
+  if (!Array.isArray(messages)) return payload;
+  const start = messages.findLastIndex(m => m.role === 'user');
+  if (start < 1) return payload;
+  const prior = messages.slice(0,start);
+  const policy = prior.filter(m => m.role === 'system' || m.role === 'developer');
+  const raw = user?.content ?? messages[start].content;
+  const text = typeof raw === 'string' ? raw : Array.isArray(raw)
+    ? raw.map(p => p.text ?? '').join(' ') : '';
+  const query = text.trim().split('\n').at(-1).trim().replace(/^\[[^\]]{1,80}\]\s*/, '').replace(/[.!?]+$/,'');
+  const follow = /^(?:yes|no|ok(?:ay)?|sure|go ahead|continue|proceed|retry|repeat|why|how so|what about|how about|and|also|instead|more|shorter|longer|the (?:first|second|last)|do so)\b|\b(?:it|its|that|those|these|them|there|same|previous|earlier|again|above|you said|we discussed|you mentioned|last time|follow up)\b/i.test(query);
+  const selected = [];
+  if (follow && !localClock(query)) {
+    const terms = new Set(query.toLowerCase().match(/[a-z0-9]{4,}/g));
+    for (const word of ['previous','earlier','said','discussed','mentioned','last','time','what','about','that','were','with','from']) terms.delete(word);
+    const recall = terms.size > 0 && /\b(?:previous|earlier|you said|we discussed|you mentioned|last time)\b/i.test(query);
+    let best = recall ? 0 : -1;
+    let answer;
+    for (let i = start-1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === 'assistant' && !m.tool_calls?.length && m.content) answer ??= m;
+      // OpenClaw inserts a separate metadata user message before each new question.
+      if (m.role !== 'user' || !answer) continue;
+      const pair = [m, answer];
+      answer = undefined;
+      if (pair.some(p => typeof p?.content !== 'string')) {
+        if (!recall) break;
+        continue;
+      }
+      const words = new Set(pair.map(m=>m.content).join(' ').toLowerCase().match(/[a-z0-9]{4,}/g));
+      const score = [...terms].filter(t => words.has(t)).length;
+      if (score > best) {
+        best = score;
+        selected.length = 0;
+        for (const m of pair) {
+          const content = m.content.length > 1200 ? m.content.slice(0,900)+' […] '+m.content.slice(-280) : m.content;
+          selected.push({role:m.role,content});
+        }
+      }
+      if (!recall) break;
+    }
+  }
+  return {...payload,messages:[...policy,...selected,...messages.slice(start)]};
 }
 
 export function voiceRequest(ctx, user, payload) {

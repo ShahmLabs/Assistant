@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
+import { selectContext, listProgress, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
 import { latest } from './speaker.mjs';
 
 test('speak stable text before completion and never replay its prefix', () => {
@@ -23,16 +23,43 @@ test('keep the next numbered item intact and pause at the break', () => {
 
 test('only self-contained voice prompts shed history and preserve the gateway tool contract', () => {
   const payload = {messages:[{role:'system'},{role:'user'}],tools:[{}],think:true};
-  for (const content of ['What time is it?', 'List the months in order.', 'Count to twenty', 'Explain photosynthesis', 'List the first 20 chemical elements']) {
+  for (const content of ['What time is it?', 'List the months in order.', 'Count to twenty', 'Explain photosynthesis', 'List the first 20 chemical elements', 'List one hundred cities.', 'List 100 cities']) {
     const short = shortVoiceRequest({content},payload);
     assert.equal(short.tools,payload.tools);
     assert.equal(short.think,false);
     assert.equal(short.messages.length,2);
   }
-  for (const content of ['What time is it in London?', 'Count to ten and open Outlook', 'Do it again', 'What is my calendar today?', 'Explain this', 'What is the weather?', 'List 3 files']) {
+  for (const content of ['What time is it in London?', 'Count to ten and open Outlook', 'Do it again', 'What is my calendar today?', 'Explain this', 'What is the weather?', 'List 3 files', 'List one hundred cities and open Outlook', 'List 100 contacts']) {
     assert.equal(shortVoiceRequest({content},payload),undefined);
   }
   assert.equal(payload.tools.length,1);
+});
+
+test('scope chat history to one relevant text pair and retain current tool calls', () => {
+  const system = {role:'system',content:'policy'};
+  const history = [system, {role:'user',content:'Orchids'}, {role:'assistant',content:'Water once a week.'},
+    {role:'user',content:'Name cities'}, {role:'assistant',content:'London '.repeat(500),images:['private']}];
+  const live = [{role:'assistant',tool_calls:[{id:'a'}]}, {role:'tool',tool_call_id:'a',content:'result'}];
+  function select(content) {
+    const user = {role:'user',content};
+    const meta = {role:'user',content:'Conversation info: ⟦openclaw:ctx⟧'};
+    return selectContext({messages:[...history,meta,user,...live]},user).messages;
+  }
+  assert.deepEqual(select('Open Outlook'),[system,{role:'user',content:'Open Outlook'},...live]);
+  assert.deepEqual(select('What time is it?').slice(1,-3),[]);
+  const recent = select('Summarize that').slice(1,-3);
+  assert.equal(recent.length,2);
+  assert.equal(recent[0].content,'Name cities');
+  assert.ok(recent[1].content.length <= 1200);
+  assert.equal(recent[1].images,undefined);
+  assert.deepEqual(select('What did we discuss earlier about orchids?').slice(1,-3),history.slice(1,3));
+  assert.deepEqual(select('Earlier discussion about lemons').slice(1,-3),[]);
+});
+
+test('spoken lists omit partial, repeated and excess names', () => {
+  assert.deepEqual(listProgress('London, london, New Yo',2,false), {text:'London',full:false});
+  assert.deepEqual(listProgress('London, london, New York, Rome',2,false), {text:'London, New York',full:true});
+  assert.deepEqual(listProgress('1. London\n2. New York.',2,true), {text:'London, New York',full:true});
 });
 
 test('only explicit stop commands interrupt playback', () => {

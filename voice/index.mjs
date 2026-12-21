@@ -1,4 +1,4 @@
-import { consult, markWake, reader, registerTurns, voiceRequest, stopCommand, speakDirectly } from './turns.mjs';
+import { consult, markWake, reader, selectContext, registerTurns, voiceRequest, stopCommand, speakDirectly } from './turns.mjs';
 import { registerSpeaker } from './speaker.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -227,9 +227,10 @@ export default {
       if (wake) markWake(ctx);
       const short = voiceRequest(ctx, user, payload);
       if (short) return { payload: short };
-      if (wake || origin?.kind === 'realtime_voice') {
-        if (payload?.think === true) return { payload: { ...payload, think: false } };
-      }
+      const scoped = selectContext(payload, user);
+      if ((wake || origin?.kind === 'realtime_voice') && scoped?.think === true)
+        return { payload: { ...scoped, think: false } };
+      if (scoped !== payload) return { payload: scoped };
     });
     api.registerRealtimeVoiceProvider({
       id: 'awac-voice', label: 'AWAC Local Talk', defaultModel: 'assistant', models: ['assistant'],
