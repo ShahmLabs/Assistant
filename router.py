@@ -72,18 +72,41 @@ def fits_context(body, context, vision):
     return size + output + 512 + 32 * len(body['messages']) <= context
 
 
-def choose(body):
-    status = awac_status(True)
+def admission_blocker(status):
     controller, storage = status['controller'], status['storage']
     gateway, resources = storage['gateway'], status['resources']
     if (controller['mode'] != 'normal' or not controller['ready'] or controller['fault']
             or storage['fenced'] or not gateway['admitting'] or gateway['active']
             or any(g['active'] for g in storage['gates'].values())):
-        return None, 'AWAC busy or reserved'
+        return 'AWAC busy or reserved'
     residency = status['residency']
     if (resources['host']['available_ram_bytes'] < max(3072, residency['rp_ram_reserve_mib']) * 1048576
             or resources['nvidia']['free_bytes'] < 512 * 1048576 or residency.get('pressure_hold')):
-        return None, 'memory pressure'
+        return 'memory pressure'
+    return None
+
+
+def capacity():
+    status = awac_status(True)
+    resources = status['resources']
+    gpu = resources['nvidia']
+    return {
+        'controllerReady': status['controller']['ready'],
+        'fault': bool(status['controller']['fault']),
+        'active': status['storage']['gateway']['active'],
+        'blocker': admission_blocker(status),
+        'availableRamMiB': resources['host']['available_ram_bytes'] // 1048576,
+        'usedVramMiB': gpu['used_bytes'] // 1048576,
+        'freeVramMiB': gpu['free_bytes'] // 1048576,
+        'gpuPercent': gpu['gpu_utilization_pct'],
+    }
+
+
+def choose(body):
+    status = awac_status(True)
+    if blocker := admission_blocker(status):
+        return None, blocker
+    residency = status['residency']
     need = {'completion'}
     if body.get('tools'):
         need.add('tools')
@@ -153,7 +176,7 @@ async def chat(request):
             return fail(reason)
         body['model'] = row['name']
         event.update(model=row['name'], epoch=row['residency_epoch'])
-        for field in ('store', 'metadata', 'user', 'service_tier'):
+        for field in ('store', 'metadata', 'user', 'service_tier', 'reasoning_effort'):
             body.pop(field, None)
         if await request.is_disconnected():
             return fail('cancelled', 499)
@@ -173,6 +196,14 @@ async def chat(request):
                 with suppress(asyncio.CancelledError):
                     await pending
         if response.status_code != 200:
+            # Record only categories, never upstream text which can quote private input.
+            event.update(status=response.status_code, requestBytes=len(upstream.content),
+                         messages=len(body['messages']), tools=len(body.get('tools') or []))
+            if response.status_code == 400:
+                error = (await response.aread()).lower()
+                event['hints'] = [key for key in ('context', 'token', 'too long', 'exceed', 'image',
+                    'tool', 'template', 'role', 'unsupported', 'invalid', 'max_tokens', 'temperature',
+                    'json', 'parameter', 'prompt', 'input', 'content') if key.encode() in error]
             return fail('AWAC rejected request', response.status_code)
         async def relay():
             async with asyncio.timeout(REQUEST_SECONDS - (time.monotonic() - start)):
@@ -211,5 +242,8 @@ async def health(request):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--status']:
+        print(json.dumps(capacity()))
+        sys.exit(0)
     app = Starlette(routes=[Route('/v1/chat/completions', chat, methods=['POST']), Route('/health', health)])
     uvicorn.run(app, host='127.0.0.1', port=18791, access_log=False, proxy_headers=False, log_config=None)

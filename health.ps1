@@ -9,29 +9,65 @@ $gateway = Get-AssistantHealth 'http://127.0.0.1:18789/readyz'
 $tailnet = Get-AssistantHealth 'https://pc.example.invalid:9446/healthz'
 $router = Get-AssistantHealth 'http://127.0.0.1:18791/health'
 $awac = Get-AssistantHealth 'http://127.0.0.1:11434/api/ps'
+$capacity = try {
+    & 'D:\Projects\AWAC\MCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\router.py" --status 2>$null | ConvertFrom-Json
+} catch { $null }
+$android = if ($gateway.ready) {
+    try {
+        $list = & "$PSScriptRoot\claw.ps1" gateway call node.list --timeout 5000 --json 2>$null | ConvertFrom-Json
+        if ($null -ne $list.nodes) {
+            $phones = @($list.nodes | Where-Object platform -EQ 'android')
+            [ordered]@{
+                paired = @($phones | Where-Object paired).Count
+                connected = @($phones | Where-Object connected).Count
+                versions = @($phones | Where-Object connected | Select-Object -ExpandProperty version -Unique)
+            }
+        }
+    } catch { $null }
+}
 $desktop = Get-Process openskydive -ErrorAction SilentlyContinue |
     Where-Object Path -EQ "$root\openSkydive\openskydive.exe"
 $connected = $false
 if ($desktop -and (Test-Path "$root\desktop\mcp.json")) {
-    $port = (Get-Content "$root\desktop\mcp.json" -Raw | ConvertFrom-Json).port
-    $connected = [bool](Get-NetTCPConnection -State Listen -LocalPort $port -LocalAddress 127.0.0.1 -ErrorAction SilentlyContinue |
-        Where-Object OwningProcess -In $desktop.Id)
+    try {
+        $port = (Get-Content "$root\desktop\mcp.json" -Raw | ConvertFrom-Json).port
+        $connected = [bool](Get-NetTCPConnection -State Listen -LocalPort $port -LocalAddress 127.0.0.1 -ErrorAction SilentlyContinue |
+            Where-Object OwningProcess -In $desktop.Id)
+    } catch { $connected = $false }
 }
+$inference = if (!$capacity -or !$awac -or !$router.status -or $capacity.fault) { 'unavailable' }
+    elseif ($router.status -eq 'busy') { 'busy' }
+    elseif ($capacity.blocker) { $capacity.blocker }
+    elseif (!$awac.models) { 'no resident model' }
+    else { 'admitting' }
 $report = [ordered]@{
     time = Get-Date -Format o
     gatewayReady = [bool]$gateway.ready
     tailnetLive = [bool]$tailnet.ok
     router = $router.status
+    waiting = $router.waiting
+    inference = $inference
+    capacity = $capacity
+    android = $android
     resident = @($awac.models | Select-Object name,context_length,residency_epoch)
     desktopListener = $connected
 }
 if ($Monitor) {
+    $route = "$root\state\phone-reminders.json"
+    if ($android.connected -and (Test-Path $route)) {
+        $report.reminders = try {
+            $target = Get-Content $route -Raw | ConvertFrom-Json
+            if ($phones | Where-Object { $_.connected -and $_.paired -and $_.nodeId -eq $target.nodeId }) {
+                & "$PSScriptRoot\reminders.ps1" -NodeId $target.nodeId -JobId $target.jobId
+            } else { 'offline' }
+        } catch { 'unavailable' }
+    }
     # The desktop overlay is started on demand. An absent app is not an outage.
     $failed = @(
         if (!$gateway.ready) { 'OpenClaw' }
         if (!$tailnet.ok) { 'Tailscale Serve' }
         if (!$router.status) { 'Inference router' }
-        if (!$awac) { 'AWAC' }
+        if (!$awac -or !$capacity -or $capacity.fault) { 'AWAC' }
         if ($desktop -and !$connected) { 'Desktop bridge' }
     ) -join ', '
     $file = "$root\logs\health.json"
@@ -39,6 +75,11 @@ if ($Monitor) {
     $report.failed = $failed
     $report | ConvertTo-Json -Depth 4 | Set-Content "$file.tmp"
     Move-Item -LiteralPath "$file.tmp" -Destination $file -Force
+    $history = "$root\logs\health.jsonl"
+    if ((Test-Path $history) -and (Get-Item $history).Length -ge 1MB) {
+        Move-Item -LiteralPath $history -Destination "$history.1" -Force
+    }
+    $report | ConvertTo-Json -Depth 4 -Compress | Add-Content -LiteralPath $history
     if ($failed -ne [string]$last.failed) {
         Add-Type -AssemblyName System.Windows.Forms
         $icon = [System.Windows.Forms.NotifyIcon]::new()
@@ -53,4 +94,4 @@ if ($Monitor) {
     exit 0
 }
 $report | ConvertTo-Json -Depth 4
-if (!$gateway.ready -or !$tailnet.ok -or !$router.status -or !$awac.models -or !$connected) { exit 1 }
+if (!$gateway.ready -or !$tailnet.ok -or $inference -eq 'unavailable' -or !$awac.models -or !$connected) { exit 1 }
