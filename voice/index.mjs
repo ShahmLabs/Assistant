@@ -15,6 +15,13 @@ async function speech(mode, body, signal) {
 
 // Generate the next phrase while the current one plays.
 function phrases(text) {
+  const items = text.split(/^[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+/m).map(s => s.trim()).filter(Boolean);
+  return items.flatMap((item, index) => splitPhrase(item).map((text, i) => ({
+    text, pause: index > 0 && i === 0,
+  })));
+}
+
+function splitPhrase(text) {
   const parts = [];
   while (text.length > 68) {
     const limit = parts.length ? 78 : 62;
@@ -61,15 +68,18 @@ export function createBridge(req) {
       const { text } = await req.runAgentConsult({ prompt, signal });
       signal.throwIfAborted();
       if (text) {
-        req.onTranscript?.('assistant', text, true);
+        // Agent consult already committed the answer. A final relay transcript saves it twice.
+        req.onTranscript?.('assistant', text, false);
         const parts = phrases(text.slice(0, 1600));
-        let next = speech('audio', parts[0], signal);
+        if (!parts.length) throw new Error('No speech content');
+        let next = speech('audio', parts[0].text, signal);
         let deadline = 0;
         for (const [index] of parts.entries()) {
-          const audio = await next;
+          const samples = await next;
+          const audio = parts[index].pause ? Buffer.concat([Buffer.alloc(320 * 48), samples]) : samples;
           signal.throwIfAborted();
           if (index + 1 < parts.length) {
-            next = speech('audio', parts[index + 1], signal);
+            next = speech('audio', parts[index + 1].text, signal);
             next.catch(() => {}); // Cancellation may happen before the next await.
           }
           if (!speaking) {
@@ -124,10 +134,10 @@ export function createBridge(req) {
         let energy = 0;
         for (let j = 0; j + 1 < frame.length; j += 2) energy += frame.readInt16LE(j) ** 2;
         const rms = Math.sqrt(energy * 2 / frame.length);
-        if (!speaking && !voiced && rms < 900) noise += 0.05 * (rms - noise);
+        if (!speaking && !voiced && rms < 900) noise += (rms < noise ? 0.35 : 0.05) * (rms - noise);
         const loud = speaking
           ? performance.now() - started >= 320 && rms > Math.max(1100, noise * 4)
-          : rms > Math.max(320, noise * 2.5);
+          : rms > Math.max(55, noise * 2.5);
         frames.push(Buffer.from(frame));
         total += frame.length;
         if (loud) {
@@ -139,7 +149,7 @@ export function createBridge(req) {
           if (speaking && silence >= 100 * 48) voiced = 0;
         }
         if (!voiced) {
-          while (total > 12000 && frames.length > 1) total -= frames.shift().length;
+          while (total > 19200 && frames.length > 1) total -= frames.shift().length;
         } else if (silence >= 640 * 48 || total >= 1440000) {
           if (!speaking && voiced >= 7680) void respond(Buffer.concat(frames));
           reset();

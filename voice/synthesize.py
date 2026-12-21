@@ -33,13 +33,25 @@ def convert(mode, data):
             rate = 24000
         else:
             samples, rate = soundfile.read(io.BytesIO(data), dtype='float32')
+        # Boost quiet microphones before feature extraction without clipping.
+        peak = np.max(np.abs(samples), initial=0)
+        if 0.001 < peak < 0.5:
+            samples = samples * min(32.0, 0.5 / float(peak))
         stream = recognizer.create_stream()
         stream.accept_waveform(rate, samples)
         recognizer.decode_stream(stream)
         text = re.sub(r'\bOpen Code\b', 'OpenCode', stream.result.text.strip())
         return text.encode('utf-8')
     text = data.decode("utf-8").strip()
-    samples, rate = engine.create(text, voice="af_heart", speed=1.03)
+    segments = []
+    for item in re.split(r"(?m)^[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+", text):
+        if not item.strip():
+            continue
+        samples, rate = engine.create(item.strip(), voice="af_heart", speed=1.03)
+        if segments:
+            segments.append(np.zeros(round(rate * 0.32), dtype=samples.dtype))
+        segments.append(samples)
+    samples = np.concatenate(segments) if len(segments) > 1 else segments[0]
     if mode == b'A':
         assert rate == 24000
         return (np.clip(samples, -1, 1) * 32767).astype('<i2').tobytes()
