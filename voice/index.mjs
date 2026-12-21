@@ -1,3 +1,4 @@
+import { consult, markWake, reader, registerTurns } from './turns.mjs';
 import { registerSpeaker } from './speaker.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -96,46 +97,50 @@ export function createBridge(req) {
       if (interrupted && stopCommand.test(prompt)) return;
       req.onTranscript?.('user', prompt, true);
       req.onEvent?.({ direction: 'server', type: 'response.created', responseId });
-      const { text } = await req.runAgentConsult({ prompt, signal });
+      let playback = Promise.resolve(), next = playback, deadline = 0;
+      const output = reader((piece, pause) => {
+        if (signal.aborted) return;
+        for (const part of phrases(piece)) {
+          const samplesReady = next.then(() => speech('audio', part.text, signal));
+          samplesReady.catch(() => {});
+          next = playback;
+          playback = playback.then(async () => {
+            signal.throwIfAborted();
+            const samples = await samplesReady;
+            const audio = pause || part.pause ? Buffer.concat([Buffer.alloc(320 * 48), samples]) : samples;
+            signal.throwIfAborted();
+            if (!speaking) {
+              speaking = true;
+              started = performance.now();
+              deadline = started;
+            }
+            deadline = Math.max(deadline, performance.now());
+            for (let i = 0; i < audio.length; i += 2400) {
+              const chunk = audio.subarray(i, i + 2400);
+              req.onAudio(chunk, { itemId: responseId });
+              deadline += chunk.length / 48;
+              const delay = deadline - performance.now() - 240;
+              if (delay > 0) await wait(delay, undefined, { signal });
+            }
+          });
+          playback.catch(() => {}); // An interruption can precede consult completion.
+        }
+      });
+      const { text } = await consult(output, () => req.runAgentConsult({ prompt, signal }));
       signal.throwIfAborted();
       if (text) {
-        // Agent consult already committed the answer. A final relay transcript saves it twice.
         req.onTranscript?.('assistant', text, false);
-        const parts = phrases(text.slice(0, 1600));
-        if (!parts.length) throw new Error('No speech content');
-        let next = speech('audio', parts[0].text, signal);
-        let deadline = 0;
-        for (const [index] of parts.entries()) {
-          const samples = await next;
-          const audio = parts[index].pause ? Buffer.concat([Buffer.alloc(320 * 48), samples]) : samples;
-          signal.throwIfAborted();
-          if (index + 1 < parts.length) {
-            next = speech('audio', parts[index + 1].text, signal);
-            next.catch(() => {}); // Cancellation may happen before the next await.
-          }
-          if (!speaking) {
-            speaking = true;
-            started = performance.now();
-            deadline = started;
-          }
-          // 240 ms of jitter headroom. Pace against elapsed time, not timer count.
-          deadline = Math.max(deadline, performance.now());
-          for (let i = 0; i < audio.length; i += 2400) {
-            const chunk = audio.subarray(i, i + 2400);
-            req.onAudio(chunk, { itemId: responseId });
-            deadline += chunk.length / 48;
-            const delay = deadline - performance.now() - 240;
-            if (delay > 0) await wait(delay, undefined, { signal });
-          }
-        }
-        await wait(Math.max(0, deadline - performance.now()), undefined, { signal });
-        speaking = false;
+        output.update(text,true);
       }
+      await playback;
+      if (speaking) await wait(Math.max(0, deadline - performance.now()), undefined, { signal });
+      speaking = false;
       req.onResponseDone?.({ status: 'completed', responseId });
     } catch {
       if (signal.aborted && connected) req.onResponseDone?.({ status: 'cancelled', responseId, reason: 'barge-in' });
       if (!signal.aborted) req.onResponseDone?.({ status: 'failed', responseId, message: 'Local voice turn failed. Please try again.' });
     } finally {
+      current.abort();
       if (turn === current) {
         speaking = false;
         turn = undefined;
@@ -213,11 +218,14 @@ export default {
   name: 'AWAC Local Talk',
   register(api) {
     registerSpeaker(api, speech, phrases);
+    registerTurns(api);
     // Android wake ingress explicitly asks for low thinking even when the agent defaults to off.
-    api.on('before_model_request', ({ provider, messages, payload }) => {
-      if (provider !== 'awac' || payload?.think !== true) return;
+    api.on('before_model_request', ({ provider, messages, payload }, ctx) => {
+      if (provider !== 'awac') return;
       const origin = messages.findLast(m => m?.role === 'user')?.provenance;
-      if (origin?.sourceTool === 'gateway.voice.transcript' || origin?.kind === 'realtime_voice') {
+      const wake = origin?.sourceTool === 'gateway.voice.transcript';
+      if (wake) markWake(ctx);
+      if (payload?.think === true && (wake || origin?.kind === 'realtime_voice')) {
         return { payload: { ...payload, think: false } };
       }
     });

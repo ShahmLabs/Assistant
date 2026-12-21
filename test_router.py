@@ -179,6 +179,9 @@ class RoutingTests(unittest.TestCase):
     def test_contention(self):
         self.status['storage']['gateway']['active'] = 1
         self.assertIsNone(self.choose())
+        self.assertIsNone(router.admission_blocker(self.status, own_stream=True))
+        self.status['storage']['gateway']['active'] = 2
+        self.assertTrue(router.admission_blocker(self.status, own_stream=True))
         self.status['storage']['gateway']['active'] = 0
         self.status['storage']['gates']['hevc']['active'] = 1
         self.assertIsNone(self.choose())

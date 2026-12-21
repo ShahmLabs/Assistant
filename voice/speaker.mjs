@@ -1,3 +1,4 @@
+import { reader, wakeRun } from './turns.mjs';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -9,14 +10,16 @@ export function latest(db, session, onWake) {
     json_extract(event_json,'$.message.stopReason') AS reason,
     json_extract(event_json,'$.message.content') AS content
     FROM transcript_events t JOIN session_windows w USING(session_id)
-    WHERE session_key=? AND (message_role='user' OR (message_role='assistant' AND json_extract(event_json,'$.message.stopReason')='stop'))
+    WHERE session_key=? AND (message_role='user' OR (message_role='assistant'
+      AND coalesce(json_extract(event_json,'$.message.provider'),'') <> 'openclaw'
+      AND json_extract(event_json,'$.message.stopReason')='stop'))
     ORDER BY t.created_at DESC,t.seq DESC LIMIT 2`).all(session);
   const [reply, question] = rows;
-  if (reply?.role === 'user' && reply.source === 'gateway.voice.transcript') onWake?.(reply.ts);
+  if (reply?.role === 'user' && reply.source === 'gateway.voice.transcript') onWake?.(reply.ts,reply.id);
   if (reply?.role !== 'assistant' || reply.reason !== 'stop' || question?.role !== 'user' ||
       question.id !== reply.id || question.source !== 'gateway.voice.transcript') return;
   const text = JSON.parse(reply.content).filter(c => c.type === 'text').map(c => c.text).join(' ').trim();
-  if (text && text !== 'NO_REPLY') return { text, ts:reply.ts };
+  if (text && text !== 'NO_REPLY') return { text, ts:reply.ts, question:question.ts, id:question.id };
 }
 
 export function registerSpeaker(api, speech, phrases) {
@@ -50,35 +53,66 @@ export function registerSpeaker(api, speech, phrases) {
       const {DatabaseSync} = await import('node:sqlite');
       db = new DatabaseSync(file,{readOnly:true});
       const revision = db.prepare('PRAGMA data_version');
-      let version, reply;
-      const until = Date.now() + 25000;
+      let version, reply, question, id, announced = 0, done = false;
+      let until = Date.now() + 25000;
+      const pending = [];
+      const output = reader((piece, pause) => {
+        const parts = phrases(piece);
+        if (pause && parts.length) parts[0].pause = true;
+        pending.push(...parts);
+      });
       while (Date.now() < until && !signal.aborted) {
         const stamp = revision.get().data_version;
         if (stamp !== version) {
           version = stamp;
-          reply = latest(db,session, ts => {
+          let current;
+          reply = latest(db,session,(ts,sessionId) => {
+            current = ts;
+            id = sessionId;
             if (ts <= primed || ts < Date.now()-15000) return;
             primed = ts;
-            // Prepare only Kokoro while the model generates the answer.
             void speech('prime','1',AbortSignal.timeout(20000)).catch(()=>{});
           });
-          if (reply && reply.ts > Math.max(delivered,Date.now()-20000)) break;
-          reply = undefined;
+          current ??= reply?.question;
+          if (question && current !== question) break;
+          if (!question && current > Math.max(delivered,Date.now()-20000)) {
+            question = current;
+            if (reply) id = reply.id;
+          }
         }
-        await wait(200,undefined,{signal});
-      }
-      if (!reply) { res.writeHead(204).end(); return true; }
-      res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/octet-stream'});
-      res.flushHeaders();
-      for (const part of phrases(reply.text.slice(0,1600))) {
+        if (question && !done) {
+          const run = wakeRun(session,id,question);
+          if (run?.cancelled) break;
+          if (run) {
+            while (announced < run.messages.length) output.progress(run.messages[announced++]);
+            if (!reply) output.update(run.text,false,run.item);
+          }
+          if (reply) {
+            output.update(reply.text,true,run?.item);
+            done = true;
+          }
+        }
+        if (!pending.length) {
+          if (done) break;
+          await wait(question ? 80 : 200,undefined,{signal});
+          continue;
+        }
+        if (!res.headersSent) {
+          res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/octet-stream'});
+          res.flushHeaders();
+        }
+        const part = pending.shift();
         const pcm = await speech('audio',part.text,signal);
         signal.throwIfAborted();
-        // A newer question may have arrived while Kokoro was preparing this phrase.
-        if (latest(db,session)?.ts !== reply.ts) break;
+        let current;
+        const saved = latest(db,session,ts => {current = ts;});
+        if ((current ?? saved?.question) !== question || wakeRun(session,id,question)?.cancelled) break;
         if (part.pause) res.write(Buffer.alloc(320*48));
         res.write(pcm);
-        delivered = reply.ts;
+        delivered = question;
+        until = Date.now() + 45000;
       }
+      if (!res.headersSent) res.writeHead(204);
       res.end();
     } catch {
       if (!signal.aborted) {

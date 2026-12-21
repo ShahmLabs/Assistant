@@ -30,6 +30,7 @@ log.setLevel(logging.INFO)
 log.addHandler(RotatingFileHandler(ROOT / 'logs/router.jsonl', maxBytes=1048576, backupCount=4))
 line = deque()
 speech_line = deque()
+assistant_stream = None
 MAX_WAITERS = 2
 WAIT_SECONDS = 12
 REQUEST_SECONDS = 180
@@ -92,11 +93,11 @@ def fits_context(body, context, vision):
     return size + output + 512 + 32 * len(body['messages']) <= context
 
 
-def admission_blocker(status):
+def admission_blocker(status, *, own_stream=False):
     controller, storage = status['controller'], status['storage']
     gateway, resources = storage['gateway'], status['resources']
     if (controller['mode'] != 'normal' or not controller['ready'] or controller['fault']
-            or storage['fenced'] or not gateway['admitting'] or gateway['active']
+            or storage['fenced'] or not gateway['admitting'] or gateway['active'] > int(own_stream)
             or any(g['active'] for g in storage['gates'].values())):
         return 'AWAC busy or reserved'
     residency = status['residency']
@@ -272,12 +273,16 @@ async def chat(request):
         class Relay(StreamingResponse):
             # Also release when downstream disconnects before the first body chunk.
             async def __call__(self, scope, receive, send):
+                global assistant_stream
                 result = 'cancelled'
+                if native:
+                    assistant_stream = ticket
                 try:
                     await super().__call__(scope, receive, send)
                     if response.is_closed:
                         result = 'ok'
                 finally:
+                    assistant_stream = None
                     finish(result)
                     try:
                         await response.aclose()
@@ -354,17 +359,20 @@ async def speech(request):
     start = time.monotonic()
     event = dict(owner='speech', operation=mode, id=uuid.uuid4().hex, time=time.time(), result='failed')
     try:
-        # Wait for active inference before admission, then let chat run during CPU synthesis.
+        # CPU playback may overlap the assistant stream already holding the GPU queue.
+        stream = assistant_stream if mode in ('audio', 'prime') else None
         try:
-            gate = await admit(request)
+            gate = None if stream else await admit(request)
         except (TimeoutError, ConnectionAbortedError):
             return Response(status_code=429)
-        if gate is None:
+        if gate is None and not stream:
             return Response(status_code=429)
         try:
-            reason = admission_blocker(await asyncio.to_thread(awac_status, True))
+            status = await asyncio.to_thread(awac_status, True)
+            reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream)
         finally:
-            leave(gate)
+            if gate:
+                leave(gate)
         if reason:
             unload_speech()
             event['result'] = reason
