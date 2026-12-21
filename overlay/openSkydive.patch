@@ -1,3 +1,35 @@
+diff --git a/bridge/openskydive_bridge/driver.py b/bridge/openskydive_bridge/driver.py
+index 803340c..da00ccd 100644
+--- a/bridge/openskydive_bridge/driver.py
++++ b/bridge/openskydive_bridge/driver.py
+@@ -10,6 +10,9 @@ from .code_check import KNOWN, check
+ from .code_loop import Cut, Worker, limited, reset_when_held
+ from .protocol import Outcome, StepAnswer
+ 
++# Match OpenClaw's idle lifetime and leave time to report failure before its 180 s request limit.
++IDLE_TIMEOUT = 120.0
++STEP_TIMEOUT = 170.0
+ TOOL = "computer_use"
+ STOPPED = "The user stopped the task. Steps already taken are not undone."
+ FAILED = "The desktop helper failed. Something may have changed; look before going on."
+@@ -97,12 +100,15 @@ class Driver:
+ 
+     async def _follow(self, on_event: OnEvent, authorize: Authorize) -> str:
+         while True:
+-            match await self._queue.get():
++            async with asyncio.timeout(IDLE_TIMEOUT):
++                command = await self._queue.get()
++            match command:
+                 case _Finish(summary):
+                     return summary
+                 case _Step() as step:
+                     self._current = step
+-                    answer = await self._carry_out(step, on_event, authorize)
++                    async with asyncio.timeout(STEP_TIMEOUT):
++                        answer = await self._carry_out(step, on_event, authorize)
+                     self._current = None
+                     self.driving.answer(answer)
+ 
 diff --git a/bridge/openskydive_bridge/gate.py b/bridge/openskydive_bridge/gate.py
 index c69fb3b..50cf65a 100644
 --- a/bridge/openskydive_bridge/gate.py
@@ -70,6 +102,39 @@ index db0294a..743721e 100644
              self._confirmations,
              self._arbiter,
              on_refused=_shown_when_refused(self._mode, run),
+diff --git a/bridge/tests/test_driving.py b/bridge/tests/test_driving.py
+index a00863e..d6a004b 100644
+--- a/bridge/tests/test_driving.py
++++ b/bridge/tests/test_driving.py
+@@ -58,6 +58,28 @@ class Desk:
+         pass
+ 
+ 
++async def test_abandoned_driver_expires_and_late_steps_cannot_run(monkeypatch):
++    monkeypatch.setattr("openskydive_bridge.driver.IDLE_TIMEOUT", 0.05, raising=False)
++    driven = Driven()
++    await driven.begin()
++    await driven.until(lambda: driven.of("failed"))
++    await driven.step(READ)
++    assert (await driven.answered(1)).outcome == "no_task"
++    assert not driven.desk.calls
++
++
++async def test_expired_approval_does_not_execute_on_late_answer(monkeypatch):
++    monkeypatch.setattr("openskydive_bridge.driver.STEP_TIMEOUT", 0.1, raising=False)
++    driven = Driven()
++    await driven.begin()
++    await driven.step(SEND)
++    await driven.until(lambda: driven.of("confirm"))
++    await driven.until(lambda: driven.of("failed"))
++    await driven.send("answer", task="t1", id=driven.of("confirm")[0].fields["id"], allow=True)
++    assert (await driven.answered(1)).outcome == "failed"
++    assert not driven.desk.calls
++
++
+ class NoModel:
+     """The app's own agent, which a driven task must never call."""
+ 
 diff --git a/bridge/tests/test_gate.py b/bridge/tests/test_gate.py
 index 257d023..5bc9d82 100644
 --- a/bridge/tests/test_gate.py

@@ -11,6 +11,7 @@ $files = @(
     "$app\openskydive.exe"
     "$app\bridge\openskydive_bridge\session.py"
     "$app\bridge\openskydive_bridge\gate.py"
+    "$app\bridge\openskydive_bridge\driver.py"
     $driver
     "$assets\backend.json"
 )
