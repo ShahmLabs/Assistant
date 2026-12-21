@@ -33,7 +33,7 @@ def project(context, gaming=False):
         sources = [(code / name, (directory / name).read_bytes(), host.sha(code / name), pin, 1)
                    for name, pin in gaming_pins.items()]
         original = 'A3CF54CC0C878433D4577FF22497595ED836808678B379E26B27A2EE8B241FEF'
-        target = 'A93CD9A0AC79BA11F07AA28D7D1EF90B68DE588CA5E44C5CC238B0C5F8BED8CA'
+        target = '2590FA6AAAA7976D649DBB064C6A2BBD23998C506EF2752BAEA0A6B6E7B3774B'
         package_pin = 'E625F14163FEAE4BDC03C11194D53ADD289096CE23B56746EED0288B3E4E6335'
     elif context == 262144:
         profile = code / 'runner_profile.py'

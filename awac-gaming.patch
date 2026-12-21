@@ -41,6 +41,16 @@
      large = endpoints.endpoints.get('rtx-27b')
      if (desired and current and current['profile'] == 'large' and large is not None
              and 'rtx-27b' not in failed and large.context != settings['rtx-27b']['context']):
+@@ -54,6 +58,9 @@
+     if current['profile'] == 'large' and not journal.large_requested():
+         raise RuntimeError('The split profile has no authorized 27B lease')
+     with endpoints.control.gate.cv:
++        # A request can be admitted between the watcher poll and the transition.
++        if current['profile'] == 'normal' and endpoints.control.gate.active:
++            return current
+         endpoints.endpoints = {name: endpoint for name, endpoint in endpoints.endpoints.items() if name not in failed}
+     for backend in failed:
+         progress(f'drain:{backend}')
 --- a/residency_runtime.py
 +++ b/residency_runtime.py
 @@ -131,6 +131,36 @@
@@ -141,7 +151,7 @@
 +                    if desired or requests.pressure_held or self.control.gate.active:
 +                        return False
 +                    solo = self.endpoints.endpoints.get('rtx-4b')
-+                    if solo is None:
++                    if solo is None or self.runners['rtx-4b'].exited(current['placements']['rtx-4b']):
 +                        return True
 +                    target = self._solo_target()
 +                    if solo.context == target:

@@ -64,6 +64,28 @@ class GamingTests(unittest.TestCase):
         self.assertEqual(r.journal.begin_replacement.call_count, 2)
         self.assertEqual(r.renewal.client.commit_residency.call_count, 2)
 
+    def test_exited_worker_is_replaced_without_a_game_change(self):
+        self.runner.exited.return_value = True
+        with patch.object(runtime, 'game_running', return_value=False):
+            pending = self.r.poll()
+            self.assertIsNotNone(pending)
+            pending.result(5)
+        self.runner.start.assert_called_once_with('rtx-4b', context=262144)
+        self.r.journal.begin_replacement.assert_called_once()
+
+    def test_request_arriving_before_route_withdrawal_defers_resize(self):
+        r = self.r
+
+        def admitted(_):
+            r.control.gate.active = 1
+            return {'admitting': True}
+
+        r.renewal.client.command.side_effect = admitted
+        with patch.object(runtime, 'game_running', return_value=True):
+            r.poll().result(5)
+        self.runner.stop.assert_not_called()
+        self.assertEqual(r.endpoints.endpoints['rtx-4b'].context, 262144)
+
     def test_profiles_and_unknown_state(self):
         with patch.object(runtime, 'game_running', return_value=None):
             self.assertEqual(self.r._solo_target(), 262144)
