@@ -60,7 +60,7 @@ An idle headless inbox used 1641 MiB of private memory across 21 processes. The 
 
 ## Skill availability
 
-Nine of eleven missing entries passed the live gateway requirements check on Windows. Only model-usage and things-mac still had missing requirements. This did not verify provider credentials or a running Obsidian CLI.
+Nine of eleven missing entries passed the live gateway requirements check on Windows. The incompatible model-usage and things-mac skills were then disabled. The live skills.status response confirmed both flags and showed no other enabled ineligible skills. See evidence/disabled-skills.json. This did not verify provider credentials or a running Obsidian CLI.
 
 ## Desktop request sizing
 

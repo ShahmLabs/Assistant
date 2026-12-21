@@ -19,6 +19,7 @@
     "gemini": {"enabled": false},
     "goplaces": {"enabled": false},
     "himalaya": {"enabled": false},
+    "model-usage": {"enabled": false},
     "nano-pdf": {"enabled": true},
     "openai-whisper": {"enabled": false},
     "openai-whisper-api": {"enabled": false},
@@ -32,7 +33,7 @@
     "sonoscli": {"enabled": false},
     "spotify-player": {"enabled": false},
     "summarize": {"enabled": true},
-    "things-mac": {"enabled": true},
+    "things-mac": {"enabled": false},
     "tmux": {"enabled": false},
     "trello": {"enabled": false},
     "xurl": {"enabled": false}
