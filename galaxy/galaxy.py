@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/python
+import fcntl
 import http.client
 import json
 import re
@@ -20,15 +21,22 @@ def port(label):
     return "127.0.0.1:" + str(int(value))
 
 
-def connect(pair):
+def connect(pair, background):
     if pair:
         subprocess.run(["adb", "pair", port("Pairing dialog")], check=True)
     devices = subprocess.check_output(["adb", "devices"], text=True)
     local = re.findall(r"^(127\.0\.0\.1:\d+)\s+device$", devices, re.M)
     if len(local) == 1 and not pair:
         return local[0]
-    target = port("Main Wireless debugging screen, connection")
-    subprocess.run(["adb", "connect", target], check=True, timeout=10)
+    if background:
+        services = subprocess.check_output(["adb", "mdns", "services"], text=True, timeout=8)
+        ports = set(re.findall(r"_adb-tls-connect\._tcp\.?\s+\S+:(\d{4,5})\s*$", services, re.M))
+        if len(ports) != 1:
+            raise ConnectionError("Waiting for local wireless debugging")
+        target = "127.0.0.1:" + ports.pop()
+    else:
+        target = port("Main Wireless debugging screen, connection")
+    subprocess.run(["adb", "connect", target], check=True, timeout=10, capture_output=True)
     return target
 
 
@@ -94,6 +102,8 @@ def post(key, message):
         response = conn.getresponse()
         if response.status == 204:
             return None
+        if response.status == 409:
+            raise ConnectionError("Previous request still active")
         if response.status != 200:
             raise SystemExit(f"Gateway returned {response.status}. Check the session before restarting.")
         return json.loads(response.read(4096))
@@ -101,9 +111,9 @@ def post(key, message):
         conn.close()
 
 
-def main():
+def serve(background):
     key = (Path.home() / ".galaxy-termux.key").read_text().strip()
-    target = connect(sys.argv[1:] == ["pair"])
+    target = connect(sys.argv[1:] == ["pair"], background)
 
     def shell(*args):
         return subprocess.check_output(["adb", "-s", target, "shell", *args], text=True, timeout=5)
@@ -111,9 +121,18 @@ def main():
     if shell("getprop", "ro.product.model").strip() != "SM-A546E":
         raise SystemExit("Expected the paired Galaxy A54.")
     print("Galaxy control running. Ctrl+C stops this session.")
+    if background:
+        try:
+            shell("pidof", "ai.openclaw.app")
+        except subprocess.CalledProcessError:
+            status = execute(shell, {"action": "status"}, 0)
+            if status.get("foreground") == "com.sec.android.app.launcher":
+                shell("am", "start", "--user", "0", "-n", "ai.openclaw.app/.MainActivity")
     while True:
         job = post(key, {"op": "poll"})
         if job is None:
+            if background:
+                subprocess.run(["adb", "-s", target, "get-state"], check=True, timeout=5, capture_output=True)
             continue
         try:
             result = execute(shell, job["params"], job["expires"])
@@ -121,6 +140,30 @@ def main():
             result = {"state": "failed"}
         print(job["params"]["action"], result["state"])
         post(key, {"id": job["id"], "result": result})
+
+
+def main():
+    boot = Path.home() / ".termux/boot/galaxy"
+    if sys.argv[1:] == ["start"]:
+        subprocess.run(["am", "startservice", "-n", "com.termux/.app.TermuxService",
+                        "-a", "com.termux.service_execute", "-d", boot.as_uri(),
+                        "--ez", "com.termux.execute.background", "true"], check=True)
+        return
+    background = Path(sys.argv[0]) == boot
+    with (Path.home() / ".galaxy.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not background:
+            return serve(False)
+        delay = 5
+        while True:
+            start = time.monotonic()
+            try:
+                serve(True)
+            except (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError):
+                if time.monotonic() - start > 60:
+                    delay = 5
+                time.sleep(delay)
+                delay = min(120, delay * 2)
 
 
 if __name__ == "__main__":
