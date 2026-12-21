@@ -66,7 +66,7 @@ def convert(mode, data):
         recognizer().decode_stream(stream)
         text = re.sub(r'\bOpen Code\b', 'OpenCode', stream.result.text.strip())
         # An empty pipe frame means failure. Silence is a valid negative detection.
-        if mode == b'I' and not text:
+        if mode in (b'I', b'P') and not text:
             return b' '
         return text.encode('utf-8')
     text = data.decode("utf-8").strip()

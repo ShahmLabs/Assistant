@@ -418,8 +418,17 @@ async def speech(request):
         if gate is None and not stream:
             return Response(status_code=429)
         try:
-            status = await asyncio.to_thread(awac_status, True)
-            reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream)
+            # AWAC can still be releasing the last model stream when the next phrase arrives.
+            for attempt in range(3):
+                status = await asyncio.to_thread(awac_status, True)
+                reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream)
+                if reason != 'AWAC busy or reserved' or mode not in ('audio', 'listen') or attempt == 2:
+                    break
+                if await request.is_disconnected():
+                    event['result'] = 'cancelled'
+                    return Response(status_code=499)
+                event['admissionRetries'] = attempt + 1
+                await asyncio.sleep(0.12)
             resources = status['resources']
             host = resources['host']
             available = min(host['available_ram_bytes'], host['commit_headroom_bytes']) >> 20

@@ -133,6 +133,18 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(router.speech_line)
         self.assertFalse(router.line)
 
+    async def test_speech_rechecks_transient_busy_without_replaying_audio(self):
+        app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
+        busy = 'AWAC busy or reserved'
+        with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value=self.capacity), \
+                patch.object(router, 'admission_blocker', side_effect=[busy, None, busy, busy, busy]), \
+                patch.object(router, 'convert_speech', return_value=b'pcm') as convert:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
+                                         headers={'Authorization': router.keys['assistant']}) as client:
+                self.assertEqual((await client.post('/v1/speech/audio', content=b'phrase')).status_code, 200)
+                self.assertEqual((await client.post('/v1/speech/audio', content=b'next')).status_code, 503)
+                convert.assert_awaited_once_with('audio', b'phrase')
+
     async def test_short_voice_interrupt_during_native_stream(self):
         app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
         ticket = asyncio.Event()
