@@ -9,7 +9,7 @@ index d30c87c..47ff8a4 100644
 -windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 +windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
 diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
-index 9fbc456..38e6cc4 100644
+index 9fbc456..2a9f94e 100644
 --- a/src-tauri/src/app.rs
 +++ b/src-tauri/src/app.rs
 @@ -40,6 +40,23 @@ use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
@@ -28,9 +28,9 @@ index 9fbc456..38e6cc4 100644
 +}
 +
 +#[tauri::command]
-+fn overlay_hover(app: AppHandle, hover: bool, reduced: bool) {
++fn overlay_motion(app: AppHandle, reduced: bool) {
 +    #[cfg(windows)]
-+    floating::hover(&app, hover, reduced);
++    floating::reduced_motion(&app, reduced);
 +}
 +
  const BAR: &str = "bar";
@@ -153,16 +153,16 @@ index 9fbc456..38e6cc4 100644
          .invoke_handler(tauri::generate_handler![
              send_command,
 +            overlay_menu,
-+            overlay_hover,
++            overlay_motion,
              place_bar,
              begin_bar_drag,
              drag_bar,
 diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
 new file mode 100644
-index 0000000..f0504ce
+index 0000000..53df452
 --- /dev/null
 +++ b/src-tauri/src/floating.rs
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,330 @@
 +//! Windows foreground policy and motion for the single overlay window.
 +use super::*;
 +use std::{collections::BTreeSet, fs, time::Duration};
@@ -182,7 +182,6 @@ index 0000000..f0504ce
 +    once: Option<String>,
 +    saved: BTreeSet<String>,
 +    fullscreen: bool,
-+    desktop: bool,
 +}
 +
 +impl Policy {
@@ -201,7 +200,6 @@ index 0000000..f0504ce
 +#[derive(Default)]
 +struct Motion {
 +    bounds: Option<(Area, f64, f64)>,
-+    hover: bool,
 +    reduced: bool,
 +}
 +
@@ -246,7 +244,6 @@ index 0000000..f0504ce
 +
 +#[derive(Default)]
 +struct Survey {
-+    visible: bool,
 +    fullscreen: bool,
 +}
 +
@@ -268,7 +265,6 @@ index 0000000..f0504ce
 +        return 1;
 +    }
 +    let survey = &mut *(found as *mut Survey);
-+    survey.visible = true;
 +    let mut rect: RECT = std::mem::zeroed();
 +    let mut info: MONITORINFO = std::mem::zeroed();
 +    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
@@ -305,10 +301,8 @@ index 0000000..f0504ce
 +        if shell(&name) {
 +            policy.foreground(String::new());
 +            *last_pid = 0;
-+            policy.desktop = !survey.visible;
 +            return;
 +        }
-+        policy.desktop = false;
 +        if pid != *last_pid {
 +            policy.foreground(executable(pid).unwrap_or_default());
 +            *last_pid = pid;
@@ -327,10 +321,9 @@ index 0000000..f0504ce
 +    let _ = bar.set_size(LogicalSize::new(w, h));
 +}
 +
-+pub(super) fn hover(app: &AppHandle, hover: bool, reduced: bool) {
++pub(super) fn reduced_motion(app: &AppHandle, reduced: bool) {
 +    let state = app.state::<Floating>();
 +    let mut motion = state.motion.lock().unwrap();
-+    motion.hover = hover;
 +    motion.reduced = reduced;
 +}
 +
@@ -347,13 +340,10 @@ index 0000000..f0504ce
 +    let mut position: Option<(f64, f64)> = None;
 +    let mut last_pid = 0;
 +    let mut next = Instant::now();
-+    let mut flight = 0.0_f64;
-+    let mut desktop = false;
 +    loop {
 +        if Instant::now() >= next {
 +            let mut p = state.policy.lock().unwrap();
 +            inspect(&mut p, &mut last_pid);
-+            desktop = p.desktop;
 +            let hide = p.hidden();
 +            drop(p);
 +            if state.hidden.swap(hide, Ordering::Relaxed) != hide {
@@ -379,33 +369,19 @@ index 0000000..f0504ce
 +        }
 +        let motion = state.motion.lock().unwrap();
 +        let bounds = motion.bounds;
-+        let hover = motion.hover;
 +        let reduced = motion.reduced;
 +        drop(motion);
 +        let mut delay = 65;
 +        if let Some((a, w, _)) = bounds.filter(|_| !hidden(&app)) {
-+            let orb = w <= 60.0;
-+            let flying = desktop && orb && !reduced;
-+            if !flying {
-+                flight = 0.0;
-+            }
-+            let target = if !orb {
-+                bar_origin(a, w)
++            let target = if w <= 90.0 {
++                (a.x + 10.0, a.y + 10.0)
 +            } else {
-+                if flying && !hover {
-+                    flight += 0.032;
-+                }
-+                (
-+                    a.x + 16.0 + (a.w - w - 32.0) * (1.0 - (flight * 0.24).cos()) * 0.45,
-+                    a.y + 16.0 + (a.h - w - 32.0) * (1.0 - (flight * 0.39).cos()) * 0.38,
-+                )
++                bar_origin(a, w)
 +            };
 +            let (x, y) = position.unwrap_or(target);
 +            let dist = (target.0 - x).hypot(target.1 - y);
 +            let point = if reduced || dist < 1.0 {
 +                target
-+            } else if flying && hover {
-+                (x, y)
 +            } else {
 +                (x + (target.0 - x) * 0.23, y + (target.1 - y) * 0.23)
 +            };
@@ -416,9 +392,7 @@ index 0000000..f0504ce
 +                }
 +                position = Some(point);
 +            }
-+            if flying && !hover {
-+                delay = 32;
-+            } else if !flying && dist >= 1.0 {
++            if !reduced && dist >= 1.0 {
 +                delay = 16;
 +            }
 +        }
@@ -519,8 +493,42 @@ index 0000000..f0504ce
 +        assert!(p.hidden());
 +    }
 +}
+diff --git a/src/core/intent.ts b/src/core/intent.ts
+index 9193e5d..1c4a566 100644
+--- a/src/core/intent.ts
++++ b/src/core/intent.ts
+@@ -8,6 +8,7 @@ export type Pane = "history" | "models" | "privacy";
+ export type Intent =
+   | { type: "open" }
+   | { type: "close" }
++  | { type: "collapse" }
+   | { type: "submit"; text: string }
+   /** Start a task that another agent carries out step by step, through MCP. */
+   | { type: "drive"; text: string }
+diff --git a/src/core/overlayState.ts b/src/core/overlayState.ts
+index 682ecb3..e79d11f 100644
+--- a/src/core/overlayState.ts
++++ b/src/core/overlayState.ts
+@@ -168,7 +168,7 @@ export interface OverlayState {
+ 
+ export type UiAction =
+   | { type: "ui/open" }
+-  | { type: "ui/close" }
++  | { type: "ui/close"; compact?: boolean }
+   | { type: "ui/submit"; task: string; text: string; at: number }
+   | { type: "ui/stop" }
+   | { type: "ui/dismiss" }
+@@ -289,7 +289,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
+       if (state.phase === "idle") return { ...state, phase: "prompt", draft: "", view: "panel", focused: true };
+       return { ...state, view: "panel", focused: true };
+     case "ui/close":
+-      if (state.phase === "prompt") return toIdle(state);
++      if (state.phase === "prompt" && !action.compact) return toIdle(state);
+       if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
+       return { ...keepChosenView(state), view: "pill", focused: false };
+     case "ui/setPreferences":
 diff --git a/src/main.ts b/src/main.ts
-index c4cd900..8c01450 100644
+index c4cd900..f44f68d 100644
 --- a/src/main.ts
 +++ b/src/main.ts
 @@ -19,6 +19,7 @@ import { attachBarDrag } from "./ui/barDrag";
@@ -597,13 +605,13 @@ index c4cd900..8c01450 100644
 +    observer.observe(root);
 +    if (orb) {
 +      observer.observe(orb);
-+      if (!orb.hidden) void tauriShell.invoke("place_bar", { width: 48, height: 48 });
++      if (!orb.hidden) void tauriShell.invoke("place_bar", { width: orb.offsetWidth, height: orb.offsetHeight });
 +    }
    } else {
      window.addEventListener("keydown", (event) => {
        if (event.altKey && event.code === "Space") {
 diff --git a/src/styles/glass.css b/src/styles/glass.css
-index f1bd79f..f135874 100644
+index f1bd79f..3f447d9 100644
 --- a/src/styles/glass.css
 +++ b/src/styles/glass.css
 @@ -1,10 +1,10 @@
@@ -674,7 +682,7 @@ index f1bd79f..f135874 100644
    cursor: grab;
  }
  [data-movable="false"] .grip { display: none; }
-@@ -89,22 +82,62 @@ body {
+@@ -89,22 +82,65 @@ body {
    border-radius: 50%;
    flex: none;
    background: var(--blue);
@@ -695,6 +703,8 @@ index f1bd79f..f135874 100644
 -  font-size: 15px;
 -  font-weight: 500;
 -  white-space: nowrap;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
 +  margin: 3px 0 0;
 +  font-size: 13px;
 +  color: #d4d4d4;
@@ -717,21 +727,23 @@ index f1bd79f..f135874 100644
 +[data-view="bar"] #root[hidden] { display: none; }
 +[data-view="bar"] .answer { font-size: 13px; color: #ddd; }
 +.orb {
-+  width: 48px;
-+  height: 48px;
-+  padding: 3px;
-+  background: #212121;
-+  border: 1px solid #515151;
++  display: block;
++  box-sizing: border-box;
++  width: 84px;
++  height: 84px;
++  border: 6px solid transparent;
 +  border-radius: 50%;
-   overflow: hidden;
--  text-overflow: ellipsis;
++  background: #212121 padding-box;
++  box-shadow: inset 0 0 0 1px #555;
++  padding: 5px;
 +  cursor: pointer;
-+  animation: arrive 260ms ease-out;
++  animation: arrive 220ms ease-out;
  }
-+.orb img { width: 100%; height: 100%; transform: translateY(-5px) scale(1.07); transition: transform 180ms ease-out; }
-+.orb:hover img { transform: translateY(-5px) scale(1.14) rotate(-7deg); }
-+.orb:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
-+@keyframes arrive { from { opacity: 0; transform: scale(.74); } }
++.orb[hidden] { display: none; }
++.orb img { display: block; width: 100%; height: 100%; transform: translateY(-7px); clip-path: circle(49% at 50% 60%); }
++.orb:hover { background-color: #303030; }
++.orb:focus-visible { outline: 2px solid var(--blue); outline-offset: -7px; }
++@keyframes arrive { from { opacity: 0; } }
 +@media (prefers-reduced-motion: reduce) {
 +  .orb, .orb img, #root .pill, #root .panel { animation: none; transition: none; }
 +}
@@ -745,7 +757,7 @@ index f1bd79f..f135874 100644
  .actions { display: inline-flex; gap: 8px; flex: none; }
  .actions:empty { display: none; }
  
-@@ -156,6 +189,12 @@ body {
+@@ -156,6 +192,12 @@ body {
    border-radius: 5px;
    color: var(--meta);
  }
@@ -758,12 +770,25 @@ index f1bd79f..f135874 100644
  .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
  .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
  .segment .key-hint { font-size: 10px; margin-left: 5px; }
+diff --git a/src/ui/controller.ts b/src/ui/controller.ts
+index 980d471..b76fb56 100644
+--- a/src/ui/controller.ts
++++ b/src/ui/controller.ts
+@@ -45,6 +45,8 @@ export class Controller {
+     switch (intent.type) {
+       case "open":
+         return this.apply({ type: "ui/open" });
++      case "collapse":
++        return this.apply({ type: "ui/close", compact: true });
+       case "close":
+         return this.apply({ type: "ui/close" });
+       case "submit":
 diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
 new file mode 100644
-index 0000000..0404da7
+index 0000000..77eae51
 --- /dev/null
 +++ b/src/ui/floatingView.ts
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,87 @@
 +import { isRunning, type OverlayState } from "../core/overlayState";
 +import { el } from "./dom";
 +import type { Invoker } from "./shellSync";
@@ -795,7 +820,6 @@ index 0000000..0404da7
 +  };
 +  const pointer = (inside: boolean): void => {
 +    hovered = inside;
-+    void shell.invoke("overlay_hover", { hover: inside, reduced: motion.matches });
 +    schedule();
 +  };
 +  for (const target of [root, orb]) {
@@ -806,7 +830,9 @@ index 0000000..0404da7
 +      void shell.invoke("overlay_menu");
 +    });
 +  }
-+  motion.addEventListener("change", () => pointer(hovered));
++  const syncMotion = () => void shell.invoke("overlay_motion", { reduced: motion.matches });
++  motion.addEventListener("change", syncMotion);
++  syncMotion();
 +  window.addEventListener("blur", schedule);
 +  window.addEventListener("focus", schedule);
 +  root.addEventListener("focusin", schedule);
@@ -869,7 +895,7 @@ index 93cc1f3..4cd05bf 100644
    collapse: "M2.5 7.5 6 4l3.5 3.5",
    dismiss: "M3 3l6 6M9 3 3 9",
 diff --git a/src/ui/view.ts b/src/ui/view.ts
-index fe70078..d453287 100644
+index fe70078..bbfee18 100644
 --- a/src/ui/view.ts
 +++ b/src/ui/view.ts
 @@ -104,12 +104,12 @@ const MODES: { mode: Mode; label: string; hint: string; key: keyof KeyLabels }[]
@@ -890,16 +916,17 @@ index fe70078..d453287 100644
  
  const TONES: Record<Phase, Tone> = {
    idle: "blue",
-@@ -165,6 +165,8 @@ function setHint(button: HTMLElement, hint: string): void {
+@@ -165,6 +165,9 @@ function setHint(button: HTMLElement, hint: string): void {
      button.append(cap);
    }
    setText(cap, hint);
-+  const symbols: Record<string, string> = { Shift: "⇧", Space: "␣", Enter: "↵", Backspace: "⌫", Super: "⊞", Win: "⊞", Cmd: "⊞", Ctrl: "⌃", Alt: "⎇" };
++  cap.title = hint;
++  const symbols: Record<string, string> = { Shift: "⇧", Space: "␣", Enter: "↵", Backspace: "⌫", Super: "⊞", Win: "⊞", Cmd: "⊞", Ctrl: "⌘", Alt: "⎇" };
 +  cap.dataset["symbols"] = hint.split("+").map((key) => symbols[key] ?? key).join(" ");
  }
  
  const hintOf = (spec: ButtonSpec, labels: KeyLabels): string => (spec.key === undefined ? "" : labels[spec.key]);
-@@ -174,6 +176,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
+@@ -174,6 +177,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
    if (spec.icon !== undefined) attrs["aria-label"] = spec.label;
    const button = el("button", attrs, [spec.icon === undefined ? spec.label : icon(spec.icon)]);
    if (spec.icon !== undefined) button.classList.add("icon");
@@ -907,7 +934,7 @@ index fe70078..d453287 100644
    setHint(button, hint);
    button.addEventListener("click", () => emit(spec.intent));
    return button;
-@@ -423,7 +426,7 @@ class AskBlock {
+@@ -423,7 +427,7 @@ class AskBlock {
    }
  }
  
@@ -916,7 +943,15 @@ index fe70078..d453287 100644
  
  function guideMeta(state: OverlayState): string {
    const guide = state.guide;
-@@ -506,17 +509,18 @@ function phaseLine(state: OverlayState): PillLine {
+@@ -486,6 +490,7 @@ function phaseLine(state: OverlayState): PillLine {
+   switch (state.phase) {
+     case "idle":
+     case "prompt":
++      return { title: "Ready", meta: "", tag: "", buttons: [EXPAND, DISMISS] };
+     case "thinking":
+       return { title: "Thinking", meta: "", tag: "", buttons: [EXPAND, STOP] };
+     case "working":
+@@ -506,17 +511,18 @@ function phaseLine(state: OverlayState): PillLine {
      case "undone":
        return { title: state.message, meta: "Undone", tag: "", buttons: [EXPAND, STOP] };
      case "done":
@@ -938,7 +973,7 @@ index fe70078..d453287 100644
    private readonly title: HTMLElement;
    private readonly tag: Optional;
    private readonly meta: Optional;
-@@ -524,11 +528,12 @@ class Pill {
+@@ -524,11 +530,12 @@ class Pill {
  
    constructor(emit: Emit) {
      this.dot = el("span", { class: "dot" });
@@ -954,7 +989,7 @@ index fe70078..d453287 100644
      this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.buttons.node);
      this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
    }
-@@ -537,8 +542,10 @@ class Pill {
+@@ -537,8 +544,10 @@ class Pill {
    update(state: OverlayState, labels: KeyLabels): void {
      const line = withSharing(pillLine(state), state);
      setAttr(this.dot, "data-tone", TONES[state.phase]);
@@ -965,7 +1000,16 @@ index fe70078..d453287 100644
      this.tag.update(line.tag);
      this.meta.update(line.meta);
      this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
-@@ -722,7 +729,7 @@ class Panel {
+@@ -626,7 +635,7 @@ class Panel {
+       this.status,
+       headButton({ label: "History", intent: { type: "openPane", pane: "history" }, key: "history" }),
+       headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
+-      headButton({ label: "Collapse", intent: { type: "close" }, icon: "collapse", key: "toggle" }),
++      headButton({ label: "Collapse", intent: { type: "collapse" }, icon: "collapse", key: "toggle" }),
+     ]);
+ 
+     this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
+@@ -722,7 +731,7 @@ class Panel {
  
    update(state: OverlayState, labels: KeyLabels): void {
      setAttr(this.dot, "data-tone", TONES[state.phase]);
@@ -974,6 +1018,15 @@ index fe70078..d453287 100644
      // A mic that cannot listen carries no key cap.
      for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
      this.last = state;
+@@ -1013,7 +1022,7 @@ export function createView(
+       focused = false;
+       return;
+     }
+-    if (state.phase === "prompt" || state.view === "panel") {
++    if (state.view === "panel") {
+       panel ??= new Panel(emit, info, seeing);
+       if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
+       panel.update(state, keys());
 diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
 new file mode 100644
 index 0000000..8ff69d4
@@ -1037,10 +1090,24 @@ index 0000000..8ff69d4
 +  expect(orb.hidden).toBe(false);
 +});
 diff --git a/tests/view.test.ts b/tests/view.test.ts
-index e1da869..52d0f16 100644
+index e1da869..c5e6939 100644
 --- a/tests/view.test.ts
 +++ b/tests/view.test.ts
-@@ -206,9 +206,10 @@ describe("a steady pill, so it does not flicker", () => {
+@@ -38,6 +38,13 @@ describe("idle", () => {
+   });
+ });
+ 
++it("collapses an empty prompt into a ready bar with no running-task controls", () => {
++  show(state([{ type: "ui/open" }, { type: "ui/close", compact: true }]));
++  expect(text(".headline")).toBe("Ready");
++  expect(button("Expand")).toBeDefined();
++  expect(root.querySelector('[aria-label="Stop"]')).toBeNull();
++});
++
+ describe("prompt", () => {
+   beforeEach(() => show(state([{ type: "ui/open" }])));
+ 
+@@ -206,9 +213,10 @@ describe("a steady pill, so it does not flicker", () => {
      }
    });
  
@@ -1053,3 +1120,22 @@ index e1da869..52d0f16 100644
    });
  });
  
+@@ -308,7 +316,7 @@ describe("the panel", () => {
+     show(opened([...started, step(1, "Reading the window")]));
+     button("Collapse").click();
+     root.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+-    expect(intents).toEqual([{ type: "close" }, { type: "close" }]);
++    expect(intents).toEqual([{ type: "collapse" }, { type: "close" }]);
+   });
+ 
+   it("goes back to the very same pill when collapsed", () => {
+@@ -732,7 +740,8 @@ describe("a question's picture", () => {
+         intents.push(intent);
+         if (intent.type === "picture") handle({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
+         if (intent.type === "seen") handle({ type: "ui/partSeen", id: intent.id, part: intent.part });
+-        if (intent.type === "close" || intent.type === "open") handle({ type: `ui/${intent.type}` });
++        if (intent.type === "collapse") handle({ type: "ui/close", compact: true });
++        else if (intent.type === "close" || intent.type === "open") handle({ type: `ui/${intent.type}` });
+       },
+       () => NO_KEY_LABELS,
+       true,
