@@ -9,6 +9,37 @@ import router
 
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_upstream_drop_before_first_chunk_and_partial_nonstream(self):
+        class Dropped(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                if partial:
+                    yield b'{"message":'
+                raise httpx.RemoteProtocolError('private upstream detail')
+
+        app = router.Starlette(routes=[router.Route('/api/chat', router.chat, methods=['POST'])])
+        row = {'name': router.MODELS['4b'], 'residency_epoch': 7}
+        body = {'model': 'assistant', 'messages': [{'role': 'user', 'content': 'Test'}]}
+        headers = {'Authorization': router.keys['assistant']}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
+                                     headers=headers) as client:
+            for partial in (False, True):
+                payload = dict(body, stream=not partial)
+                replies = iter([httpx.Response(200, stream=Dropped(), headers={'content-type': 'application/json'}),
+                                httpx.Response(200, json={'done': True})])
+                transport = httpx.MockTransport(lambda _: next(replies))
+                upstream = httpx.AsyncClient(transport=transport)
+                recovery = httpx.AsyncClient(transport=transport)
+                with patch.object(router, 'choose', return_value=(row, None)), patch.object(
+                        router.httpx, 'AsyncClient', side_effect=[upstream, recovery]), patch.object(router, 'log'):
+                    failed = await client.post('/api/chat', json=payload)
+                    self.assertEqual(failed.status_code, 502)
+                    self.assertNotIn('private', failed.text)
+                    self.assertTrue(failed.json()['error']['id'])
+                    self.assertFalse(router.line)
+                    ok = await client.post('/api/chat', json=payload)
+                    self.assertEqual(ok.json(), {'done': True})
+                    self.assertFalse(router.line)
+
     async def test_fifo_limit_and_cancel(self):
         request = AsyncMock()
         request.is_disconnected.return_value = False

@@ -222,13 +222,31 @@ async def chat(request):
         upstream = client.build_request('POST', OLLAMA_LOOPBACK + request.url.path,
             json=body, headers={'X-Request-ID': event['id'], 'X-Owner': owner})
         # Non-streaming clients may disconnect before AWAC sends the first byte.
-        pending = asyncio.create_task(client.send(upstream, stream=True))
+        async def receive_start():
+            # Commit downstream headers only after data arrives. Non-streaming
+            # replies must finish before we can report a successful request.
+            async with asyncio.timeout(REQUEST_SECONDS - (time.monotonic() - start)):
+                response = await client.send(upstream, stream=bool(body.get('stream', native)))
+                if response.status_code != 200:
+                    return response, None, None
+                chunks = response.aiter_bytes()
+                first = await anext(chunks, None)
+                if not first:
+                    raise httpx.RemoteProtocolError('empty AWAC response')
+                event['firstByteMs'] = round((time.monotonic()-start)*1000)
+                return response, chunks, first
+
+        pending = asyncio.create_task(receive_start())
         try:
             while not pending.done():
                 await asyncio.wait([pending], timeout=0.25)
                 if await request.is_disconnected():
                     return fail('cancelled', 499)
-            response = pending.result()
+            response, chunks, first = pending.result()
+        except (TimeoutError, httpx.TimeoutException):
+            return fail('AWAC response timed out', 504)
+        except httpx.TransportError:
+            return fail('AWAC connection failed', 502)
         finally:
             if not pending.done():
                 pending.cancel()
@@ -246,8 +264,8 @@ async def chat(request):
             return fail('AWAC rejected request', response.status_code)
         async def relay():
             async with asyncio.timeout(REQUEST_SECONDS - (time.monotonic() - start)):
-                async for chunk in response.aiter_bytes():
-                    event.setdefault('firstByteMs', round((time.monotonic()-start)*1000))
+                yield first
+                async for chunk in chunks:
                     yield chunk
 
         class Relay(StreamingResponse):
