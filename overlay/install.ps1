@@ -6,9 +6,11 @@ $runtime = "$app\bridge\runtime"
 $assets = "$runtime\Lib\site-packages\computer_use\_resources"
 $stock = "$root\backups\overlay-stock-0.2.0"
 $custom = "$root\packages\overlay-ready"
+$driver = "$assets\os_adapter\windows\.build\computer-use-driver.exe"
 $files = @(
     "$app\openskydive.exe"
-    "$assets\os_adapter\windows\.build\computer-use-driver.exe"
+    "$app\bridge\openskydive_bridge\session.py"
+    $driver
     "$assets\backend.json"
 )
 if (Get-Process openskydive,computer-use-driver -ErrorAction Ignore | Where-Object { $_.Path -like "$app\*" }) {
@@ -26,7 +28,7 @@ function Copy-OverlayFiles($source) {
 }
 try {
     if ($Restore) { Copy-OverlayFiles $stock } else { Copy-OverlayFiles $custom }
-    & "$runtime\python.exe" -B -c "from computer_use.paths import native_driver; import sys,pathlib; assert pathlib.Path(native_driver()['command']).samefile(sys.argv[1])" $files[1]
+    & "$runtime\python.exe" -B -c "from computer_use.paths import native_driver; import sys,pathlib; assert pathlib.Path(native_driver()['command']).samefile(sys.argv[1])" $driver
     if ($LASTEXITCODE) { throw 'Driver verification failed.' }
 } catch {
     Copy-OverlayFiles $stock

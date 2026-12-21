@@ -1,3 +1,66 @@
+diff --git a/bridge/openskydive_bridge/session.py b/bridge/openskydive_bridge/session.py
+index db0294a..10c5cc6 100644
+--- a/bridge/openskydive_bridge/session.py
++++ b/bridge/openskydive_bridge/session.py
+@@ -163,7 +163,8 @@ class Session:
+     async def _start(self, command: Command) -> None:
+         self._mode = command.mode
+         self._conversations[command.task] = uuid4().hex
+-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
++        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command),
++                          routine=command.fields.get("routine") is True)
+ 
+     async def _follow_up(self, command: Command) -> None:
+         # The task is still running and its agent takes instructions mid-run: it carries on with this
+@@ -178,7 +179,8 @@ class Session:
+             # has no memory of it, so the app says what came before.
+             self._conversations[command.task] = uuid4().hex
+             text = _with_recap(command, text)
+-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
++        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command),
++                          routine=command.fields.get("routine") is True)
+ 
+     async def _drive_task(self, command: Command) -> None:
+         """Start a task whose steps come from another agent, one step command at a time."""
+@@ -263,7 +265,8 @@ class Session:
+     def _running(self) -> bool:
+         return self._run is not None and not self._run.ended
+ 
+-    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
++    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False,
++                     routine: bool = False) -> None:
+         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
+         await self._halt()
+         if self._app_is_gone:
+@@ -273,7 +276,7 @@ class Session:
+         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
+         authorize = Authorizer(
+             run,
+-            Gate(self._mode, self._scope, self._confirm, self._confirm_all),
++            Gate(self._mode, self._scope, self._confirm or routine, self._confirm_all and not routine),
+             self._confirmations,
+             self._arbiter,
+             on_refused=_shown_when_refused(self._mode, run),
+diff --git a/bridge/tests/test_session.py b/bridge/tests/test_session.py
+index 2cb45b8..abe2107 100644
+--- a/bridge/tests/test_session.py
++++ b/bridge/tests/test_session.py
+@@ -571,6 +571,15 @@ async def test_keys_ready_for_another_task_is_ignored():
+     await overlay.until("done")
+ 
+ 
++async def test_auto_skips_ordinary_click_but_confirms_send():
++    overlay = Overlay(FakeAgent([CLICK, SEND]), confirm_all=True)
++    await overlay.send("start", task="t1", text="Check", mode="act", routine=True)
++    await overlay.until("confirm")
++    assert len(overlay.of("step")) == 1
++    assert "Send" in overlay.of("confirm")[0].fields["question"]
++    await overlay.session.close()
++
++
+ async def test_confirm_all_asks_before_an_ordinary_click():
+     overlay = Overlay(FakeAgent([CLICK]), confirm_all=True)
+     await overlay.start()
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
 index d30c87c..47ff8a4 100644
 --- a/src-tauri/Cargo.toml
@@ -611,7 +674,7 @@ index 9193e5d..1c4a566 100644
    /** Start a task that another agent carries out step by step, through MCP. */
    | { type: "drive"; text: string }
 diff --git a/src/core/overlayState.ts b/src/core/overlayState.ts
-index 682ecb3..d1aa7e3 100644
+index 682ecb3..b263c68 100644
 --- a/src/core/overlayState.ts
 +++ b/src/core/overlayState.ts
 @@ -168,7 +168,7 @@ export interface OverlayState {
@@ -623,7 +686,24 @@ index 682ecb3..d1aa7e3 100644
    | { type: "ui/submit"; task: string; text: string; at: number }
    | { type: "ui/stop" }
    | { type: "ui/dismiss" }
-@@ -289,7 +289,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
+@@ -228,7 +228,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
+ 
+ /** Keeps the settings a person chose; forgets everything about the task. */
+ const toIdle = (state: OverlayState): OverlayState =>
+-  initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing });
++  initialState({ mode: state.mode === "auto" ? "act" : state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing });
+ 
+ /** Where a request can be typed: the prompt, or under the answer of a finished task. */
+ const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
+@@ -245,6 +245,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
+   const turns = followUp ? [...state.turns, { request: state.request, summary: state.message }] : [];
+   return {
+     ...toIdle(state),
++    mode: state.mode,
+     phase: "thinking",
+     task: state.task ?? action.task,
+     request: text,
+@@ -289,7 +290,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
        if (state.phase === "idle") return { ...state, phase: "prompt", draft: "", view: "panel", focused: true };
        return { ...state, view: "panel", focused: true };
      case "ui/close":
@@ -633,6 +713,35 @@ index 682ecb3..d1aa7e3 100644
        if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
        return { ...keepChosenView(state), view: "pill", focused: false };
      case "ui/setPreferences":
+diff --git a/src/core/protocol.ts b/src/core/protocol.ts
+index 2638811..c357402 100644
+--- a/src/core/protocol.ts
++++ b/src/core/protocol.ts
+@@ -4,7 +4,7 @@
+  * example of every message; each language has a contract test against it.
+  */
+ 
+-export type Mode = "act" | "dry" | "guide";
++export type Mode = "act" | "auto" | "dry" | "guide";
+ 
+ export type AgentEvent =
+   | { type: "heard"; task: string; text: string; final: boolean }
+@@ -63,13 +63,14 @@ export type UiFeature = "confirm_picture";
+ export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
+ 
+ export type AgentCommand =
+-  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[] }
++  | { type: "start"; task: string; text: string; mode: Mode; routine?: true; ui: UiFeature[] }
+   | { type: "drive"; task: string; text: string; mode: Mode }
+   | {
+       type: "follow_up";
+       task: string;
+       text: string;
+       /** What the task asked and how it ended, for a bridge that has no memory of it. */
++      routine?: true;
+       previous_request?: string;
+       previous_summary?: string;
+       ui: UiFeature[];
 diff --git a/src/main.ts b/src/main.ts
 index c4cd900..1d827a1 100644
 --- a/src/main.ts
@@ -744,7 +853,7 @@ index c4cd900..1d827a1 100644
      window.addEventListener("keydown", (event) => {
        if (event.altKey && event.code === "Space") {
 diff --git a/src/styles/glass.css b/src/styles/glass.css
-index f1bd79f..878776d 100644
+index f1bd79f..94d7708 100644
 --- a/src/styles/glass.css
 +++ b/src/styles/glass.css
 @@ -1,10 +1,10 @@
@@ -783,7 +892,7 @@ index f1bd79f..878776d 100644
  [data-shell="browser"] .glass {
    box-shadow: 0 22px 60px rgba(8, 10, 30, 0.38);
  }
-@@ -58,9 +51,9 @@ body {
+@@ -58,18 +51,19 @@ body {
  /* Fixed widths: the window only ever changes height, so it never jumps sideways. */
  .pill {
    box-sizing: border-box;
@@ -795,7 +904,8 @@ index f1bd79f..878776d 100644
    animation: drop 220ms ease-out;
  }
  
-@@ -68,8 +61,8 @@ body {
+ .pill-row {
++  border-radius: var(--radius);
    display: flex;
    align-items: center;
    gap: 10px;
@@ -806,7 +916,7 @@ index f1bd79f..878776d 100644
  }
  
  /* Six dots that say the bar can be dragged; any empty part of it drags too. */
-@@ -78,7 +71,7 @@ body {
+@@ -78,7 +72,7 @@ body {
    width: 8px;
    height: 14px;
    margin-right: -2px;
@@ -815,7 +925,7 @@ index f1bd79f..878776d 100644
    cursor: grab;
  }
  [data-movable="false"] .grip { display: none; }
-@@ -89,22 +82,67 @@ body {
+@@ -89,22 +83,80 @@ body {
    border-radius: 50%;
    flex: none;
    background: var(--blue);
@@ -828,8 +938,22 @@ index f1bd79f..878776d 100644
  .dot[data-tone="green"] { background: var(--green); color: var(--green); }
  .dot[data-tone="red"] { background: var(--red); color: var(--red); }
  
-+.copy { flex: 1; min-width: 0; }
++.copy { display: flex; align-items: center; flex: 1; min-width: 0; min-height: 32px; }
++.copy:has(.field:not([hidden])) { cursor: text; }
++.copy:has(.field:not([hidden]):is(:focus, :not(:placeholder-shown))) :is(.headline, .status) { display: none; }
++.copy .field:placeholder-shown:not(:focus) { width: 0; flex: none; opacity: 0; padding: 0; }
++.copy .field { min-width: 0; height: 32px; padding: 0; font-size: 14px; }
++.copy:has(.field:not([hidden])):hover :is(.status, .headline) { color: #8be6c8; }
++.copy .field:focus { caret-color: var(--blue); }
 +.headline { display: block; font-size: 14px; font-weight: 600; line-height: 20px; }
++.title, .panel-body {
++  box-sizing: border-box;
++  margin: 4px 12px 0;
++  padding: 12px 16px;
++  background: #262626;
++  border: 1px solid #424242;
++  border-radius: 14px;
++}
  .title {
 -  flex: 1;
 -  min-width: 0;
@@ -838,7 +962,7 @@ index f1bd79f..878776d 100644
 -  white-space: nowrap;
 -  overflow: hidden;
 -  text-overflow: ellipsis;
-+  margin: 3px 0 0;
++  user-select: text;
 +  font-size: 13px;
 +  color: #d4d4d4;
 +  line-height: 19px;
@@ -851,7 +975,6 @@ index f1bd79f..878776d 100644
 +  scrollbar-color: #777 transparent;
 +}
 +.pill .meta { max-width: 25%; overflow: hidden; text-overflow: ellipsis; }
-+.pill .field { width: 100%; box-sizing: border-box; background: transparent; padding: 4px 0; border: none; }
 +.glass .btn.pin[aria-pressed="true"] { color: #121212; background: #fafafa; }
 +.pill .actions { gap: 6px; }
 +.pill .btn.icon { background: #303030; border-color: transparent; }
@@ -892,7 +1015,7 @@ index f1bd79f..878776d 100644
  .actions { display: inline-flex; gap: 8px; flex: none; }
  .actions:empty { display: none; }
  
-@@ -156,6 +194,12 @@ body {
+@@ -156,6 +208,12 @@ body {
    border-radius: 5px;
    color: var(--meta);
  }
@@ -905,7 +1028,56 @@ index f1bd79f..878776d 100644
  .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
  .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
  .segment .key-hint { font-size: 10px; margin-left: 5px; }
-@@ -315,6 +359,9 @@ body {
+@@ -163,27 +221,25 @@ body {
+ /* the panel: input on top, then the conversation, the steps and the answer */
+ .panel {
+   box-sizing: border-box;
+-  width: 680px;
+-  border-radius: var(--radius);
+-  padding: 8px;
++  width: min(680px, var(--bar-max, 96vw));
+   animation: drop 220ms ease-out;
+ }
++.panel-controls { border-radius: var(--radius); padding: 9px 12px; }
+ [hidden] { display: none !important; }
+ /* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
+-.panel-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 8px 10px; }
++.panel-head { display: flex; align-items: center; gap: 7px; padding: 0 0 0 5px; }
+ .panel-head .status { flex: 1; font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
+ .panel-head .btn.icon { width: 26px; height: 26px; }
+-.panel-head .btn:not(.icon) { height: 26px; padding: 0 9px; font-size: 12px; color: var(--meta); background: transparent; border-color: transparent; }
+-.panel-head .btn:not(.icon):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
++.panel-head .btn.primary { height: 28px; padding: 0 13px; font-size: 12px; }
++.panel-head .btn.primary:hover { background: #dedede; }
+ .field:disabled { opacity: 0.55; }
+ 
+ .panel-body {
+   /* Set from the screen's height at start-up, so a long answer gets most of the screen. */
+   max-height: var(--body-max, 560px);
+   overflow-y: auto;
+-  margin-top: 8px;
+ }
+-.panel-body:has(> :not([hidden])) { border-top: 1px solid rgba(255, 255, 255, 0.14); }
++.panel-body:not(:has(> :not([hidden]))) { display: none; }
+ 
+ .turns { list-style: none; margin: 0; padding: 8px 0 0 10px; }
+ .turns li { display: flex; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+@@ -304,17 +360,22 @@ body {
+ .mic[aria-pressed="true"] { color: var(--red); border-color: rgba(255, 143, 134, 0.6); }
+ .mic[aria-pressed="false"] { color: var(--meta); }
+ 
+-.mode-row { gap: 12px; }
+-.mode-hint { font-size: 13px; color: var(--meta); }
++.panel .mode-row { flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; }
++.mode-hint { flex: 1 1 200px; font-size: 12px; line-height: 16px; color: var(--meta); }
+ .voice-note { margin: 0; font-size: 13px; color: var(--meta); }
+ .modes {
+   display: flex;
++  flex: none;
++  white-space: nowrap;
+   background: rgba(0, 0, 0, 0.16);
+   border-radius: 14px;
+   padding: 3px;
    width: max-content;
  }
  .segment {
@@ -915,7 +1087,7 @@ index f1bd79f..878776d 100644
    font: inherit;
    font-size: 12px;
    font-weight: 500;
-@@ -403,44 +450,45 @@ body {
+@@ -403,44 +464,45 @@ body {
  }
  
  /* ---- the settings window -------------------------------------------------- */
@@ -979,7 +1151,7 @@ index f1bd79f..878776d 100644
  
  @keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
  @keyframes breathe { 50% { opacity: 0.45; } }
-@@ -456,23 +504,23 @@ body {
+@@ -456,23 +518,23 @@ body {
  }
  
  /* ---- the welcome window --------------------------------------------------- */
@@ -1013,7 +1185,7 @@ index f1bd79f..878776d 100644
 +.welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #555; border-bottom-width: 2px; border-radius: 5px; background: #303030; }
  @keyframes spin { to { transform: rotate(360deg); } }
 diff --git a/src/ui/controller.ts b/src/ui/controller.ts
-index 980d471..b76fb56 100644
+index 980d471..622d46d 100644
 --- a/src/ui/controller.ts
 +++ b/src/ui/controller.ts
 @@ -45,6 +45,8 @@ export class Controller {
@@ -1025,9 +1197,39 @@ index 980d471..b76fb56 100644
        case "close":
          return this.apply({ type: "ui/close" });
        case "submit":
+@@ -105,22 +107,25 @@ export class Controller {
+     if (this.state === before) return;
+     // A request taken without a task is one Private mode held back until an app is picked.
+     if (task === null) return this.deps.openPane("privacy");
+-    if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode });
++    const wireMode = mode === "auto" ? "act" : mode;
++    const options = mode === "auto" ? { routine: true as const } : {};
++    if (followUp && wireMode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode: wireMode });
+     this.deps.transport.send(
+       driven
+-        ? { type: "drive", task, text: request, mode }
++        ? { type: "drive", task, text: request, mode: wireMode }
+         : followUp
+           ? {
+               type: "follow_up",
+               task,
+               text: request,
++              ...options,
+               previous_request: before.request,
+               previous_summary: before.message,
+               ui: [...OVERLAY_UI],
+             }
+-          : { type: "start", task, text: request, mode, ui: [...OVERLAY_UI] },
++          : { type: "start", task, text: request, mode: wireMode, ...options, ui: [...OVERLAY_UI] },
+     );
+-    this.agentMode = mode;
++    this.agentMode = wireMode;
+   }
+ 
+   private stop(): void {
 diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
 new file mode 100644
-index 0000000..1a81dd5
+index 0000000..a4528ba
 --- /dev/null
 +++ b/src/ui/floatingView.ts
 @@ -0,0 +1,113 @@
@@ -1103,12 +1305,12 @@ index 0000000..1a81dd5
 +  root.addEventListener("focusin", schedule);
 +  root.addEventListener("focusout", () => queueMicrotask(schedule));
 +  root.addEventListener("keydown", schedule);
-+  orb.onclick = () => {
++  orb.onclick = (event) => {
 +    compact(false);
 +    last = "";
 +    if (!isRunning(phase)) open();
 +    void shell.invoke("take_focus");
-+    root.querySelector<HTMLElement>("textarea, input:not([hidden])")?.focus();
++    if (event.detail === 0) root.querySelector<HTMLElement>("textarea, input:not([hidden])")?.focus();
 +    schedule();
 +  };
 +  pointer(false);
@@ -1166,10 +1368,19 @@ index 93cc1f3..f326780 100644
    collapse: "M2.5 7.5 6 4l3.5 3.5",
    dismiss: "M3 3l6 6M9 3 3 9",
 diff --git a/src/ui/view.ts b/src/ui/view.ts
-index fe70078..e6958bc 100644
+index fe70078..86799dc 100644
 --- a/src/ui/view.ts
 +++ b/src/ui/view.ts
-@@ -104,12 +104,12 @@ const MODES: { mode: Mode; label: string; hint: string; key: keyof KeyLabels }[]
+@@ -97,19 +97,20 @@ interface ButtonSpec {
+   key?: keyof KeyLabels;
+ }
+ 
+-const MODES: { mode: Mode; label: string; hint: string; key: keyof KeyLabels }[] = [
++const MODES: { mode: Mode; label: string; hint: string; key?: keyof KeyLabels }[] = [
+   { mode: "act", label: "Act", hint: "It clicks and types for you.", key: "modeAct" },
++  { mode: "auto", label: "Auto", hint: "Routine steps run automatically. Sensitive actions and input takeover still need approval." },
+   { mode: "dry", label: "Dry run", hint: "It plans every step and shows them, but touches nothing.", key: "modeDry" },
+   { mode: "guide", label: "Guide", hint: "It points at where to click, and you do the clicking.", key: "modeGuide" },
  ];
  
  const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
@@ -1187,7 +1398,7 @@ index fe70078..e6958bc 100644
  
  const TONES: Record<Phase, Tone> = {
    idle: "blue",
-@@ -165,6 +165,9 @@ function setHint(button: HTMLElement, hint: string): void {
+@@ -165,6 +166,9 @@ function setHint(button: HTMLElement, hint: string): void {
      button.append(cap);
    }
    setText(cap, hint);
@@ -1197,7 +1408,7 @@ index fe70078..e6958bc 100644
  }
  
  const hintOf = (spec: ButtonSpec, labels: KeyLabels): string => (spec.key === undefined ? "" : labels[spec.key]);
-@@ -174,6 +177,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
+@@ -174,6 +178,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
    if (spec.icon !== undefined) attrs["aria-label"] = spec.label;
    const button = el("button", attrs, [spec.icon === undefined ? spec.label : icon(spec.icon)]);
    if (spec.icon !== undefined) button.classList.add("icon");
@@ -1205,7 +1416,7 @@ index fe70078..e6958bc 100644
    setHint(button, hint);
    button.addEventListener("click", () => emit(spec.intent));
    return button;
-@@ -423,7 +427,7 @@ class AskBlock {
+@@ -423,7 +428,7 @@ class AskBlock {
    }
  }
  
@@ -1214,7 +1425,7 @@ index fe70078..e6958bc 100644
  
  function guideMeta(state: OverlayState): string {
    const guide = state.guide;
-@@ -486,6 +490,7 @@ function phaseLine(state: OverlayState): PillLine {
+@@ -486,6 +491,7 @@ function phaseLine(state: OverlayState): PillLine {
    switch (state.phase) {
      case "idle":
      case "prompt":
@@ -1222,7 +1433,7 @@ index fe70078..e6958bc 100644
      case "thinking":
        return { title: "Thinking", meta: "", tag: "", buttons: [EXPAND, STOP] };
      case "working":
-@@ -506,17 +511,19 @@ function phaseLine(state: OverlayState): PillLine {
+@@ -506,17 +512,19 @@ function phaseLine(state: OverlayState): PillLine {
      case "undone":
        return { title: state.message, meta: "Undone", tag: "", buttons: [EXPAND, STOP] };
      case "done":
@@ -1245,7 +1456,7 @@ index fe70078..e6958bc 100644
    private readonly title: HTMLElement;
    private readonly tag: Optional;
    private readonly meta: Optional;
-@@ -524,21 +531,30 @@ class Pill {
+@@ -524,21 +532,30 @@ class Pill {
  
    constructor(emit: Emit) {
      this.dot = el("span", { class: "dot" });
@@ -1255,14 +1466,15 @@ index fe70078..e6958bc 100644
      const grip = el("span", { class: "grip", "aria-hidden": "true" });
 -    this.row = el("div", { class: "pill-row" }, [grip, this.dot, this.title, this.buttons.node]);
 -    this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
-+    const copy = el("div", { class: "copy" }, [this.heading, this.title, this.input]);
++    const copy = el("label", { class: "copy" }, [this.heading, this.input]);
 +    this.input.addEventListener("keydown", (event) => {
 +      if (event.key === "Enter" && !event.isComposing) emit({ type: "submit", text: this.input.value });
 +    });
-+    this.row = el("div", { class: "pill-row" }, [grip, this.dot, copy, this.buttons.node]);
++    this.row = el("div", { class: "glass pill-row" }, [grip, this.dot, copy, this.buttons.node]);
 +    this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => copy);
      this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.buttons.node);
-     this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
+-    this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
++    this.node = el("div", { class: "pill", "data-part": "pill", role: "status" }, [this.row, this.title]);
    }
  
 -  /** The pill never has the keyboard, so it shows only the keys that work from any app. */
@@ -1271,16 +1483,16 @@ index fe70078..e6958bc 100644
      const line = withSharing(pillLine(state), state);
 +    setShown(this.input, TAKES_REQUEST.includes(state.phase));
 +    setAttr(this.input, "placeholder", state.phase === "prompt" ? "Ask Skydive" : "Follow up");
-+    setShown(this.heading, state.phase !== "prompt");
      setAttr(this.dot, "data-tone", TONES[state.phase]);
-+    setText(this.heading, state.phase === "confirm" ? "Approval needed" : STATUS[state.phase]);
++    const heading = state.phase === "confirm" ? "Approval needed" : STATUS[state.phase];
++    setText(this.heading, state.phase === "prompt" && state.mode === "auto" ? "Auto" : heading);
      setText(this.title, line.title);
      setAttr(this.title, "title", line.title);
-+    setShown(this.title, this.title.textContent !== this.heading.textContent);
++    setShown(this.title, !!line.title && line.title !== heading && state.phase !== "prompt");
      this.tag.update(line.tag);
      this.meta.update(line.meta);
      this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
-@@ -563,7 +579,7 @@ class Panel {
+@@ -563,7 +580,7 @@ class Panel {
    private readonly status: HTMLElement;
    /** Buttons built once, whose key caps follow the bindings. */
    private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
@@ -1289,20 +1501,67 @@ index fe70078..e6958bc 100644
    private readonly mic: HTMLButtonElement;
    private readonly run: HTMLButtonElement;
    private readonly modesRow: HTMLElement;
-@@ -624,9 +640,9 @@ class Panel {
+@@ -621,17 +638,17 @@ class Panel {
+       this.hinted.push([button, spec.key]);
+       return button;
+     };
++    this.input = el("input", { type: "text", class: "field", "aria-label": "Request", "data-part": "input", autocomplete: "off", spellcheck: "false" });
      const head = el("div", { class: "panel-head" }, [
        this.dot,
-       this.status,
+-      this.status,
 -      headButton({ label: "History", intent: { type: "openPane", pane: "history" }, key: "history" }),
 -      headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
 -      headButton({ label: "Collapse", intent: { type: "close" }, icon: "collapse", key: "toggle" }),
++      el("label", { class: "copy" }, [this.status, this.input]),
 +      headButton({ label: "History", icon: "book", intent: { type: "openPane", pane: "history" }, key: "history" }),
 +      headButton({ label: "Settings", icon: "gear", intent: { type: "openPane", pane: "models" }, key: "settings" }),
 +      headButton({ label: "Collapse", intent: { type: "collapse" }, icon: "collapse", key: "toggle" }),
      ]);
  
-     this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
-@@ -722,7 +738,7 @@ class Panel {
+-    this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
+     this.input.addEventListener("keydown", (event) => {
+-      if (event.key === "Enter") emit({ type: "submit", text: this.input.value });
++      if (event.key === "Enter" && !event.isComposing) emit({ type: "submit", text: this.input.value });
+       if (event.key === "Escape") emit({ type: "close" });
+     });
+     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
+@@ -640,11 +657,12 @@ class Panel {
+     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
+     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
+     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
++    head.append(this.mic, this.run);
+     const segments = MODES.map(({ mode, label, hint, key }) => {
+       const button = el("button", { type: "button", class: "segment", title: hint }, [label]);
+       button.addEventListener("click", () => emit({ type: "setMode", mode }));
+       this.modes.set(mode, button);
+-      this.hinted.push([button, key]);
++      if (key) this.hinted.push([button, key]);
+       return button;
+     });
+     this.modeHint = el("span", { class: "mode-hint", "data-part": "mode-hint" });
+@@ -700,7 +718,7 @@ class Panel {
+       this.ask,
+       this.result,
+     ]);
+-    const body = el("div", { class: "panel-body", "data-part": "panel-body" }, [this.turns, this.now]);
++    const body = el("div", { class: "glass panel-body", "data-part": "panel-body" }, [this.turns, this.now]);
+     this.body = body;
+     this.seenParts = new SeenParts(
+       body,
+@@ -711,18 +729,15 @@ class Panel {
+     );
+     body.addEventListener("scroll", () => this.updateScrollHint(), { passive: true });
+ 
+-    this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
+-      head,
+-      el("div", { class: "row" }, [this.mic, this.input, this.run]),
+-      this.voiceNote,
+-      this.modesRow,
++    this.node = el("div", { class: "panel", "data-part": "panel" }, [
++      el("div", { class: "glass panel-controls" }, [head, this.modesRow, this.voiceNote]),
+       body,
+     ]);
+   }
  
    update(state: OverlayState, labels: KeyLabels): void {
      setAttr(this.dot, "data-tone", TONES[state.phase]);
@@ -1311,7 +1570,17 @@ index fe70078..e6958bc 100644
      // A mic that cannot listen carries no key cap.
      for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
      this.last = state;
-@@ -1004,8 +1020,16 @@ export function createView(
+@@ -748,6 +763,9 @@ class Panel {
+     if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
+     const voice = this.voice.available;
+     setAttr(this.input, "placeholder", placeholder(state, voice));
++    setShown(this.input, takes);
++    setShown(this.mic, takes);
++    setShown(this.run, takes);
+     if (this.input.disabled === takes) this.input.disabled = !takes;
+     if (this.run.disabled === takes) this.run.disabled = !takes;
+     if (this.mic.disabled === voice) this.mic.disabled = !voice;
+@@ -1004,8 +1022,16 @@ export function createView(
    let pill: Pill | null = null;
    let panel: Panel | null = null;
    let focused = false;
@@ -1328,7 +1597,7 @@ index fe70078..e6958bc 100644
      if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
      if (state.phase === "idle") {
        if (root.firstChild !== null) root.replaceChildren();
-@@ -1013,15 +1037,17 @@ export function createView(
+@@ -1013,15 +1039,17 @@ export function createView(
        focused = false;
        return;
      }
@@ -1370,6 +1639,30 @@ index 90c43bd..cdbf890 100644
        let text = "";
        let final = false;
        for (let i = 0; i < event.results.length; i++) {
+diff --git a/tests/controller.test.ts b/tests/controller.test.ts
+index f052600..6695aeb 100644
+--- a/tests/controller.test.ts
++++ b/tests/controller.test.ts
+@@ -60,6 +60,19 @@ describe("Controller", () => {
+     expect(last().phase).toBe("idle");
+   });
+ 
++  it("applies Auto only to local requests and resets it on dismissal", () => {
++    controller.handle({ type: "open" });
++    controller.handle({ type: "setMode", mode: "auto" });
++    controller.handle({ type: "submit", text: "Open Calculator" });
++    expect(transport.sent[0]).toMatchObject({ mode: "act", routine: true });
++    expect(last().mode).toBe("auto");
++    controller.handle({ type: "stop" });
++    expect(last().mode).toBe("act");
++    controller.handle({ type: "setMode", mode: "auto" });
++    controller.handle({ type: "drive", text: "Read the display" });
++    expect(transport.sent.at(-1)).not.toHaveProperty("routine");
++  });
++
+   it("starts a task in the chosen mode", () => {
+     controller.handle({ type: "open" });
+     controller.handle({ type: "setMode", mode: "dry" });
 diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
 new file mode 100644
 index 0000000..60affdc
@@ -1463,7 +1756,7 @@ index 0000000..60affdc
 +  expect(orb.hidden).toBe(false);
 +});
 diff --git a/tests/view.test.ts b/tests/view.test.ts
-index e1da869..19f5d2b 100644
+index e1da869..2461d69 100644
 --- a/tests/view.test.ts
 +++ b/tests/view.test.ts
 @@ -38,6 +38,25 @@ describe("idle", () => {
@@ -1492,7 +1785,7 @@ index e1da869..19f5d2b 100644
  describe("prompt", () => {
    beforeEach(() => show(state([{ type: "ui/open" }])));
  
-@@ -206,9 +225,10 @@ describe("a steady pill, so it does not flicker", () => {
+@@ -206,9 +225,12 @@ describe("a steady pill, so it does not flicker", () => {
      }
    });
  
@@ -1501,11 +1794,13 @@ index e1da869..19f5d2b 100644
      show(state([...started, { type: "done", task: "t1", summary: "Saved the report.\nIt is on the Desktop.", steps: 1 }]));
 -    expect(text("[data-part=title]")).toBe("Saved the report.");
 +    expect(text(".headline")).toBe("Done");
++    expect(root.querySelector(".pill-row")?.nextElementSibling).toBe(root.querySelector("[data-part=title]"));
++    expect(root.querySelector(".copy input")).not.toBeNull();
 +    expect(text("[data-part=title]")).toBe("Saved the report.\nIt is on the Desktop.");
    });
  });
  
-@@ -308,7 +328,7 @@ describe("the panel", () => {
+@@ -308,7 +330,7 @@ describe("the panel", () => {
      show(opened([...started, step(1, "Reading the window")]));
      button("Collapse").click();
      root.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -1514,7 +1809,7 @@ index e1da869..19f5d2b 100644
    });
  
    it("goes back to the very same pill when collapsed", () => {
-@@ -475,7 +495,7 @@ describe("shortcut hints", () => {
+@@ -475,7 +497,7 @@ describe("shortcut hints", () => {
      expect(hint("History")).toBe("⌘Y");
      expect(hint("Settings")).toBe("⌘,");
      for (const name of ["History", "Settings"]) {
@@ -1523,7 +1818,7 @@ index e1da869..19f5d2b 100644
      }
      expect(intents).toEqual([
        { type: "openPane", pane: "history" },
-@@ -732,7 +752,8 @@ describe("a question's picture", () => {
+@@ -732,7 +754,8 @@ describe("a question's picture", () => {
          intents.push(intent);
          if (intent.type === "picture") handle({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
          if (intent.type === "seen") handle({ type: "ui/partSeen", id: intent.id, part: intent.part });
