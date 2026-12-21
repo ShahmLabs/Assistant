@@ -9,7 +9,7 @@ index d30c87c..47ff8a4 100644
 -windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 +windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
 diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
-index 9fbc456..2a9f94e 100644
+index 9fbc456..cfff553 100644
 --- a/src-tauri/src/app.rs
 +++ b/src-tauri/src/app.rs
 @@ -40,6 +40,23 @@ use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
@@ -90,7 +90,23 @@ index 9fbc456..2a9f94e 100644
      }
      if let Some(wanted) = change.ink {
          if let Some(ink) = app.get_webview_window(INK) {
-@@ -798,6 +831,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+@@ -765,6 +798,7 @@ fn show_welcome(app: &AppHandle) {
+     let url = WebviewUrl::App("index.html?view=welcome".into());
+     let _ = WebviewWindowBuilder::new(app, WELCOME, url)
+         .title("Welcome to openSkydive")
++        .theme(Some(tauri::Theme::Dark))
+         .inner_size(520.0, 440.0)
+         .resizable(false)
+         .center()
+@@ -790,6 +824,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+     let url = WebviewUrl::App(format!("index.html?view=settings&pane={pane}").into());
+     let _ = WebviewWindowBuilder::new(app, SETTINGS, url)
+         .title("openSkydive Settings")
++        .theme(Some(tauri::Theme::Dark))
+         .inner_size(860.0, 620.0)
+         .min_inner_size(720.0, 520.0)
+         .build()
+@@ -798,6 +833,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
  
  /// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
  /// The glass is square here; `round_corners` clips the whole window, anti-aliased.
@@ -98,7 +114,7 @@ index 9fbc456..2a9f94e 100644
  fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
      use tauri::window::{Effect, EffectState, EffectsBuilder};
      let effect = if cfg!(target_os = "macos") {
-@@ -822,8 +856,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+@@ -822,8 +858,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
          // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
          .content_protected(hidden_from_capture())
          .accept_first_mouse(true)
@@ -110,7 +126,7 @@ index 9fbc456..2a9f94e 100644
      // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
      // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
      // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
-@@ -1097,7 +1132,7 @@ const MASCOT_MARGIN: f64 = 16.0;
+@@ -1097,7 +1134,7 @@ const MASCOT_MARGIN: f64 = 16.0;
  /// Shows Beebou in the bottom-right corner of the screen, or hides it.
  fn show_mascot(app: &AppHandle, on: bool) {
      let Some(mascot) = window(app, MASCOT) else { return };
@@ -119,7 +135,7 @@ index 9fbc456..2a9f94e 100644
          let _ = mascot.hide();
          return;
      }
-@@ -1137,6 +1172,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
+@@ -1137,6 +1174,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
      };
      menu.separator()
          .text("open", "Open openSkydive")
@@ -127,7 +143,7 @@ index 9fbc456..2a9f94e 100644
          .text("history", "History")
          .text("settings", "Settings…")
          .text("welcome", "Permissions and key…")
-@@ -1181,6 +1217,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+@@ -1181,6 +1219,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                  eprintln!("openSkydive: {error}");
              }
          }
@@ -136,7 +152,7 @@ index 9fbc456..2a9f94e 100644
          "quit" => app.exit(0),
          _ => {}
      })
-@@ -1469,7 +1507,11 @@ pub fn run() {
+@@ -1469,7 +1509,11 @@ pub fn run() {
                      .unwrap_or(data.join("mcp.json")),
                  marks: Mutex::new(Marks::default()),
              });
@@ -148,7 +164,7 @@ index 9fbc456..2a9f94e 100644
              build_tray(&handle)?;
              let settings = handle.state::<Core>().store.load();
              bind_shortcuts(&handle, &settings);
-@@ -1491,6 +1533,8 @@ pub fn run() {
+@@ -1491,6 +1535,8 @@ pub fn run() {
          })
          .invoke_handler(tauri::generate_handler![
              send_command,
@@ -157,6 +173,27 @@ index 9fbc456..2a9f94e 100644
              place_bar,
              begin_bar_drag,
              drag_bar,
+diff --git a/src-tauri/src/doctor.rs b/src-tauri/src/doctor.rs
+index f025565..c9dddff 100644
+--- a/src-tauri/src/doctor.rs
++++ b/src-tauri/src/doctor.rs
+@@ -416,7 +416,15 @@ pub fn probe(bridge_dir: &Path, model: &ModelRef, key: Option<(&str, String)>, p
+     invocation.env.extend(model.env());
+     invocation.env.extend(key.map(|(variable, value)| (variable.to_string(), value)));
+     let missing = || format!("not found or not working at {}", invocation.program.display());
+-    let output = login_env::output_within(invocation.command(), PROBE_TIMEOUT).ok_or_else(missing)?;
++    let command = invocation.command();
++    #[cfg(windows)]
++    let command = {
++        use std::os::windows::process::CommandExt;
++        let mut command = command;
++        command.creation_flags(crate::backend::CREATE_NO_WINDOW);
++        command
++    };
++    let output = login_env::output_within(command, PROBE_TIMEOUT).ok_or_else(missing)?;
+     parse_probe(&output).ok_or_else(missing)
+ }
+ 
 diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
 new file mode 100644
 index 0000000..53df452
@@ -506,7 +543,7 @@ index 9193e5d..1c4a566 100644
    /** Start a task that another agent carries out step by step, through MCP. */
    | { type: "drive"; text: string }
 diff --git a/src/core/overlayState.ts b/src/core/overlayState.ts
-index 682ecb3..e79d11f 100644
+index 682ecb3..d1aa7e3 100644
 --- a/src/core/overlayState.ts
 +++ b/src/core/overlayState.ts
 @@ -168,7 +168,7 @@ export interface OverlayState {
@@ -518,17 +555,18 @@ index 682ecb3..e79d11f 100644
    | { type: "ui/submit"; task: string; text: string; at: number }
    | { type: "ui/stop" }
    | { type: "ui/dismiss" }
-@@ -289,7 +289,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
+@@ -289,7 +289,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
        if (state.phase === "idle") return { ...state, phase: "prompt", draft: "", view: "panel", focused: true };
        return { ...state, view: "panel", focused: true };
      case "ui/close":
 -      if (state.phase === "prompt") return toIdle(state);
++      if (state.phase === "idle" && action.compact) return { ...state, phase: "prompt", view: "pill" };
 +      if (state.phase === "prompt" && !action.compact) return toIdle(state);
        if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
        return { ...keepChosenView(state), view: "pill", focused: false };
      case "ui/setPreferences":
 diff --git a/src/main.ts b/src/main.ts
-index c4cd900..f44f68d 100644
+index c4cd900..d637359 100644
 --- a/src/main.ts
 +++ b/src/main.ts
 @@ -19,6 +19,7 @@ import { attachBarDrag } from "./ui/barDrag";
@@ -539,7 +577,7 @@ index c4cd900..f44f68d 100644
  import { createView } from "./ui/view";
  import { speechSourceFor, VoiceLink } from "./ui/voice";
  
-@@ -37,15 +38,22 @@ async function startBar(): Promise<void> {
+@@ -37,15 +38,24 @@ async function startBar(): Promise<void> {
    const tauri = inTauri();
    const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
    const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
@@ -560,20 +598,32 @@ index c4cd900..f44f68d 100644
 +  }, () => ({ quiet: appearance === "mascot" })) : () => {};
    let controller: Controller | null = null;
 -  const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
-+  const updateFloating = floating ? floatingView(root, tauriShell, () => controller?.handle({ type: "open" })) : null;
++  const updateFloating = floating ? floatingView(root, tauriShell, () => {
++    controller?.handle({ type: "collapse" });
++  }) : null;
 +  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, navigator.language);
    let voice: VoiceLink | null = null;
    const show = createView(
      root,
-@@ -76,6 +84,7 @@ async function startBar(): Promise<void> {
-     ended: redraw,
+@@ -77,6 +87,7 @@ async function startBar(): Promise<void> {
    });
    const render = (state: OverlayState): void => {
-+    updateFloating?.(state);
      show(state);
++    updateFloating?.(state);
      sync(state);
      voice.update(state);
-@@ -105,11 +114,16 @@ async function startBar(): Promise<void> {
+   };
+@@ -89,6 +100,9 @@ async function startBar(): Promise<void> {
+     preferences: preferencesIn(settings),
+   });
+   const active = controller;
++  if (floating && localStorage.getItem("pinOverlay") === "true" && active.current.phase === "idle") {
++    active.handle({ type: "collapse" });
++  }
+   if (tauri) {
+     listenJson<Settings>("settings-changed", (next) => {
+       appearance = next.appearance;
+@@ -105,11 +119,16 @@ async function startBar(): Promise<void> {
        for (const intent of routeRemote(request, active.current)) active.handle(intent);
      });
      tauriShell.listen("shortcut", (action) => {
@@ -590,7 +640,7 @@ index c4cd900..f44f68d 100644
      const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
      document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
      // One path sizes the window: the root's own box, at most once a frame, only when it changed.
-@@ -117,10 +131,16 @@ async function startBar(): Promise<void> {
+@@ -117,10 +136,16 @@ async function startBar(): Promise<void> {
        (width, height) => void tauriShell.invoke("place_bar", { width, height }),
        (run) => requestAnimationFrame(run),
      );
@@ -611,7 +661,7 @@ index c4cd900..f44f68d 100644
      window.addEventListener("keydown", (event) => {
        if (event.altKey && event.code === "Space") {
 diff --git a/src/styles/glass.css b/src/styles/glass.css
-index f1bd79f..3f447d9 100644
+index f1bd79f..878776d 100644
 --- a/src/styles/glass.css
 +++ b/src/styles/glass.css
 @@ -1,10 +1,10 @@
@@ -682,7 +732,7 @@ index f1bd79f..3f447d9 100644
    cursor: grab;
  }
  [data-movable="false"] .grip { display: none; }
-@@ -89,22 +82,65 @@ body {
+@@ -89,22 +82,67 @@ body {
    border-radius: 50%;
    flex: none;
    background: var(--blue);
@@ -718,6 +768,8 @@ index f1bd79f..3f447d9 100644
 +  scrollbar-color: #777 transparent;
 +}
 +.pill .meta { max-width: 25%; overflow: hidden; text-overflow: ellipsis; }
++.pill .field { width: 100%; box-sizing: border-box; background: transparent; padding: 4px 0; border: none; }
++.glass .btn.pin[aria-pressed="true"] { color: #121212; background: #fafafa; }
 +.pill .actions { gap: 6px; }
 +.pill .btn.icon { background: #303030; border-color: transparent; }
 +.pill .btn.icon:hover { background: #444; }
@@ -757,7 +809,7 @@ index f1bd79f..3f447d9 100644
  .actions { display: inline-flex; gap: 8px; flex: none; }
  .actions:empty { display: none; }
  
-@@ -156,6 +192,12 @@ body {
+@@ -156,6 +194,12 @@ body {
    border-radius: 5px;
    color: var(--meta);
  }
@@ -770,6 +822,113 @@ index f1bd79f..3f447d9 100644
  .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
  .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
  .segment .key-hint { font-size: 10px; margin-left: 5px; }
+@@ -315,6 +359,9 @@ body {
+   width: max-content;
+ }
+ .segment {
++  display: inline-flex;
++  align-items: center;
++  vertical-align: middle;
+   font: inherit;
+   font-size: 12px;
+   font-weight: 500;
+@@ -403,44 +450,45 @@ body {
+ }
+ 
+ /* ---- the settings window -------------------------------------------------- */
++[data-view="settings"], [data-view="welcome"] { color-scheme: dark; }
+ [data-view="settings"] body {
+   overflow: auto;
+-  background: #f5f6f8;
+-  color: #1c1e24;
++  background: #212121;
++  color: #f5f5f5;
+   user-select: text;
+   -webkit-user-select: text;
+ }
+-[data-view="settings"] { color: #1c1e24; }
++[data-view="settings"] { color: #f5f5f5; }
+ .settings { display: grid; grid-template-columns: 200px 1fr; min-height: 100vh; }
+-.settings nav { background: #eceef2; padding: 20px 10px; display: flex; flex-direction: column; gap: 2px; }
++.settings nav { background: #171717; padding: 20px 10px; display: flex; flex-direction: column; gap: 2px; }
+ .settings .brand { display: flex; align-items: center; gap: 9px; padding: 0 12px 16px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
+ .settings .brand img { width: 28px; height: 28px; border-radius: 7px; flex: none; }
+-.nav-item { font: inherit; font-size: 13px; text-align: left; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: #1c1e24; }
+-.nav-item[aria-current="page"] { background: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
++.nav-item { font: inherit; font-size: 13px; text-align: left; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: #f5f5f5; }
++.nav-item[aria-current="page"] { background: #303030; font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+ .pane { padding: 28px 36px; max-width: 620px; }
+ .pane h1 { font-size: 20px; margin: 0 0 18px; }
+ .pane p { font-size: 13px; line-height: 1.5; }
+-.field-row { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 4px 14px; padding: 9px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
++.field-row { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 4px 14px; padding: 9px 0; border-bottom: 1px solid #393939; font-size: 13px; }
+ .field-row .hint { grid-column: 2; }
+-.field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
++.field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #555; border-radius: 7px; background: #303030; }
+ .field-row input[type="checkbox"], .field-row input[type="radio"] { justify-self: start; }
+-.hint { font-size: 12px; color: #6b7080; }
+-.pane .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; margin-top: 16px; }
++.hint { font-size: 12px; color: #b4b4b4; }
++.pane .btn { color: #f5f5f5; background: #303030; border-color: #555; margin-top: 16px; }
+ .pane .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
+ .shortcut-row { grid-template-columns: 220px auto 1fr; }
+ .shortcut-row .btn { margin-top: 0; justify-self: start; min-width: 96px; }
+ .shortcut-row .hint { grid-column: 2 / -1; }
+-.pane .btn.link { border-color: transparent; background: none; color: #1f6feb; min-width: 0; }
+-.alert { color: #b42318; font-weight: 500; }
+-.ok { color: #1a7f37; }
+-.warn { color: #9a6700; }
++.pane .btn.link { border-color: transparent; background: none; color: #95bfff; min-width: 0; }
++.alert { color: #ff948e; font-weight: 500; }
++.ok { color: #71dfab; }
++.warn { color: #ffcf79; }
+ .checklist li { margin: 8px 0; font-size: 13px; }
+ .history { list-style: none; padding: 0; margin: 0; }
+-.history li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
+-.history .summary, .history .meta { color: #6b7080; grid-column: 1; }
++.history li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid #393939; font-size: 13px; }
++.history .summary, .history .meta { color: #b4b4b4; grid-column: 1; }
+ .history .meta { font-size: 12px; }
+-.history .when { color: #6b7080; grid-row: 1; grid-column: 2; font-size: 12px; }
+-.history li[data-outcome="failed"] .summary { color: #b42318; }
++.history .when { color: #b4b4b4; grid-row: 1; grid-column: 2; font-size: 12px; }
++.history li[data-outcome="failed"] .summary { color: #ff948e; }
+ 
+ @keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+ @keyframes breathe { 50% { opacity: 0.45; } }
+@@ -456,23 +504,23 @@ body {
+ }
+ 
+ /* ---- the welcome window --------------------------------------------------- */
+-[data-view="welcome"] body { overflow: hidden; background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
+-[data-view="welcome"] { color: #1c1e24; }
++[data-view="welcome"] body { overflow: hidden; background: #212121; color: #f5f5f5; user-select: text; -webkit-user-select: text; }
++[data-view="welcome"] { color: #f5f5f5; }
+ .welcome { padding: 32px 36px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
+ .welcome h1 { font-size: 22px; letter-spacing: -0.3px; margin: 10px 0 6px; }
+-.welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #3d4250; }
+-.welcome .progress { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #6b7080; }
++.welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #ddd; }
++.welcome .progress { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #b4b4b4; }
+ .welcome .dots { display: inline-flex; gap: 4px; }
+ .welcome .dot { width: 16px; height: 3px; border-radius: 2px; background: #d5d8de; }
+ .welcome .dot.past { background: rgba(31, 111, 235, 0.45); }
+ .welcome .dot.on { background: #1f6feb; }
+ .welcome .actions { display: flex; gap: 10px; margin: 14px 0 4px; }
+-.welcome .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; }
++.welcome .btn { color: #f5f5f5; background: #303030; border-color: #555; }
+ .welcome .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
+ .welcome .btn:disabled { opacity: 0.5; }
+-.welcome .status { display: flex; align-items: center; gap: 8px; color: #6b7080; }
+-.welcome .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #cfd3da; border-top-color: #1f6feb; animation: spin 0.9s linear infinite; }
++.welcome .status { display: flex; align-items: center; gap: 8px; color: #b4b4b4; }
++.welcome .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #555; border-top-color: #95bfff; animation: spin 0.9s linear infinite; }
+ .welcome .key-row { display: flex; gap: 8px; margin-top: 10px; }
+-.welcome .key-row input { flex: 1; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
+-.welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
++.welcome .key-row input { flex: 1; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #555; border-radius: 7px; background: #303030; }
++.welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #555; border-bottom-width: 2px; border-radius: 5px; background: #303030; }
+ @keyframes spin { to { transform: rotate(360deg); } }
 diff --git a/src/ui/controller.ts b/src/ui/controller.ts
 index 980d471..b76fb56 100644
 --- a/src/ui/controller.ts
@@ -785,11 +944,12 @@ index 980d471..b76fb56 100644
        case "submit":
 diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
 new file mode 100644
-index 0000000..77eae51
+index 0000000..e4c4a80
 --- /dev/null
 +++ b/src/ui/floatingView.ts
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,104 @@
 +import { isRunning, type OverlayState } from "../core/overlayState";
++import { icon } from "./icons";
 +import { el } from "./dom";
 +import type { Invoker } from "./shellSync";
 +
@@ -807,6 +967,20 @@ index 0000000..77eae51
 +  let outputTimer = 0;
 +  let idleTimer = 0;
 +  let showingOutput = false;
++  let pinned = localStorage.getItem("pinOverlay") === "true";
++  const pin = el("button", { type: "button", class: "btn icon pin", "aria-label": "Pin overlay" }, [icon("pin")]);
++  const displayPin = () => {
++    pin.setAttribute("aria-pressed", String(pinned));
++    pin.title = pinned ? "Unpin overlay" : "Pin overlay";
++  };
++  displayPin();
++  pin.onclick = () => {
++    pinned = !pinned;
++    localStorage.setItem("pinOverlay", String(pinned));
++    displayPin();
++    pin.blur();
++    schedule();
++  };
 +  const compact = (value: boolean): void => {
 +    host.dataset["orb"] = String(value);
 +    orb.hidden = !value;
@@ -814,7 +988,7 @@ index 0000000..77eae51
 +  };
 +  const schedule = (): void => {
 +    window.clearTimeout(idleTimer);
-+    if (showingOutput || isRunning(phase) || hovered || !orb.hidden) return;
++    if (pinned || showingOutput || isRunning(phase) || hovered || !orb.hidden) return;
 +    if (document.hasFocus() && root.contains(document.activeElement)) return;
 +    idleTimer = window.setTimeout(() => compact(true), 5000);
 +  };
@@ -840,11 +1014,11 @@ index 0000000..77eae51
 +  root.addEventListener("keydown", schedule);
 +  orb.onclick = () => {
 +    compact(false);
-+    delete root.dataset["quiet"];
 +    last = "";
-+    open();
++    if (!isRunning(phase)) open();
 +    void shell.invoke("take_focus");
-+    root.querySelector<HTMLElement>("textarea, input")?.focus();
++    root.querySelector<HTMLElement>("textarea, input:not([hidden])")?.focus();
++    schedule();
 +  };
 +  pointer(false);
 +  return (state: OverlayState): void => {
@@ -858,6 +1032,8 @@ index 0000000..77eae51
 +      compact(true);
 +      return;
 +    }
++    const row = root.querySelector(".panel-head, .pill-row");
++    if (row && pin.parentElement !== row) row.insertBefore(pin, row.querySelector(".actions, button"));
 +    const key = JSON.stringify([phase, state.view, state.message, state.step?.title, state.handsNotice]);
 +    if (key === last) return;
 +    last = key;
@@ -877,15 +1053,18 @@ index 0000000..77eae51
 +  };
 +}
 diff --git a/src/ui/icons.ts b/src/ui/icons.ts
-index 93cc1f3..4cd05bf 100644
+index 93cc1f3..f326780 100644
 --- a/src/ui/icons.ts
 +++ b/src/ui/icons.ts
-@@ -1,7 +1,12 @@
+@@ -1,7 +1,15 @@
  /** Button icons as SVG paths on a 12 px grid, so they sit centred where a font character would sit on its baseline. */
 -export type IconName = "expand" | "collapse" | "dismiss" | "mic";
-+export type IconName = "expand" | "collapse" | "dismiss" | "mic" | "reply" | "pause" | "stop" | "retry" | "play";
++export type IconName = "book" | "gear" | "pin" | "expand" | "collapse" | "dismiss" | "mic" | "reply" | "pause" | "stop" | "retry" | "play";
  
  const PATHS: Record<IconName, string> = {
++  book: "M6 3Q4 1 1 2v7q3-1 5 1 2-2 5-1V2Q8 1 6 3v7",
++  gear: "M6 1v1M6 10v1M1 6h1M10 6h1M2.5 2.5l.7.7m5.6 5.6.7.7M2.5 9.5l.7-.7m5.6-5.6.7-.7M10 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0M7 6a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
++  pin: "M5 1.5l5.5 5.5M6 2.5 3.5 5H2l5 5V8.5L9.5 6M4.5 7.5l-3 3",
 +  reply: "M4.5 2 1.5 5l3 3M2 5h5a3 3 0 0 1 3 3v2",
 +  pause: "M4 2.5v7M8 2.5v7",
 +  stop: "M3 3h6v6H3Z",
@@ -895,7 +1074,7 @@ index 93cc1f3..4cd05bf 100644
    collapse: "M2.5 7.5 6 4l3.5 3.5",
    dismiss: "M3 3l6 6M9 3 3 9",
 diff --git a/src/ui/view.ts b/src/ui/view.ts
-index fe70078..bbfee18 100644
+index fe70078..e6958bc 100644
 --- a/src/ui/view.ts
 +++ b/src/ui/view.ts
 @@ -104,12 +104,12 @@ const MODES: { mode: Mode; label: string; hint: string; key: keyof KeyLabels }[]
@@ -951,7 +1130,7 @@ index fe70078..bbfee18 100644
      case "thinking":
        return { title: "Thinking", meta: "", tag: "", buttons: [EXPAND, STOP] };
      case "working":
-@@ -506,17 +511,18 @@ function phaseLine(state: OverlayState): PillLine {
+@@ -506,17 +511,19 @@ function phaseLine(state: OverlayState): PillLine {
      case "undone":
        return { title: state.message, meta: "Undone", tag: "", buttons: [EXPAND, STOP] };
      case "done":
@@ -967,13 +1146,14 @@ index fe70078..bbfee18 100644
 +/** The status and its current message share one stable set of controls. */
  class Pill {
    readonly node: HTMLElement;
++  readonly input = el("input", { type: "text", class: "field", "aria-label": "Request", "data-part": "input", autocomplete: "off" });
    private readonly row: HTMLElement;
    private readonly dot: HTMLElement;
 +  private readonly heading = el("strong", { class: "headline" });
    private readonly title: HTMLElement;
    private readonly tag: Optional;
    private readonly meta: Optional;
-@@ -524,11 +530,12 @@ class Pill {
+@@ -524,21 +531,30 @@ class Pill {
  
    constructor(emit: Emit) {
      this.dot = el("span", { class: "dot" });
@@ -983,15 +1163,23 @@ index fe70078..bbfee18 100644
      const grip = el("span", { class: "grip", "aria-hidden": "true" });
 -    this.row = el("div", { class: "pill-row" }, [grip, this.dot, this.title, this.buttons.node]);
 -    this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
-+    const copy = el("div", { class: "copy" }, [this.heading, this.title]);
++    const copy = el("div", { class: "copy" }, [this.heading, this.title, this.input]);
++    this.input.addEventListener("keydown", (event) => {
++      if (event.key === "Enter" && !event.isComposing) emit({ type: "submit", text: this.input.value });
++    });
 +    this.row = el("div", { class: "pill-row" }, [grip, this.dot, copy, this.buttons.node]);
 +    this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => copy);
      this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.buttons.node);
      this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
    }
-@@ -537,8 +544,10 @@ class Pill {
+ 
+-  /** The pill never has the keyboard, so it shows only the keys that work from any app. */
++  /** Only advertise global shortcuts in the compact bar. */
    update(state: OverlayState, labels: KeyLabels): void {
      const line = withSharing(pillLine(state), state);
++    setShown(this.input, TAKES_REQUEST.includes(state.phase));
++    setAttr(this.input, "placeholder", state.phase === "prompt" ? "Ask Skydive" : "Follow up");
++    setShown(this.heading, state.phase !== "prompt");
      setAttr(this.dot, "data-tone", TONES[state.phase]);
 +    setText(this.heading, state.phase === "confirm" ? "Approval needed" : STATUS[state.phase]);
      setText(this.title, line.title);
@@ -1000,16 +1188,29 @@ index fe70078..bbfee18 100644
      this.tag.update(line.tag);
      this.meta.update(line.meta);
      this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
-@@ -626,7 +635,7 @@ class Panel {
+@@ -563,7 +579,7 @@ class Panel {
+   private readonly status: HTMLElement;
+   /** Buttons built once, whose key caps follow the bindings. */
+   private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
+-  private readonly input: HTMLInputElement;
++  readonly input: HTMLInputElement;
+   private readonly mic: HTMLButtonElement;
+   private readonly run: HTMLButtonElement;
+   private readonly modesRow: HTMLElement;
+@@ -624,9 +640,9 @@ class Panel {
+     const head = el("div", { class: "panel-head" }, [
+       this.dot,
        this.status,
-       headButton({ label: "History", intent: { type: "openPane", pane: "history" }, key: "history" }),
-       headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
+-      headButton({ label: "History", intent: { type: "openPane", pane: "history" }, key: "history" }),
+-      headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
 -      headButton({ label: "Collapse", intent: { type: "close" }, icon: "collapse", key: "toggle" }),
++      headButton({ label: "History", icon: "book", intent: { type: "openPane", pane: "history" }, key: "history" }),
++      headButton({ label: "Settings", icon: "gear", intent: { type: "openPane", pane: "models" }, key: "settings" }),
 +      headButton({ label: "Collapse", intent: { type: "collapse" }, icon: "collapse", key: "toggle" }),
      ]);
  
      this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
-@@ -722,7 +731,7 @@ class Panel {
+@@ -722,7 +738,7 @@ class Panel {
  
    update(state: OverlayState, labels: KeyLabels): void {
      setAttr(this.dot, "data-tone", TONES[state.phase]);
@@ -1018,7 +1219,24 @@ index fe70078..bbfee18 100644
      // A mic that cannot listen carries no key cap.
      for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
      this.last = state;
-@@ -1013,7 +1022,7 @@ export function createView(
+@@ -1004,8 +1020,16 @@ export function createView(
+   let pill: Pill | null = null;
+   let panel: Panel | null = null;
+   let focused = false;
++  let draft = "";
++  let sourceDraft = "";
+ 
+   return (state) => {
++    if (!TAKES_REQUEST.includes(state.phase) || state.draft !== sourceDraft) {
++      draft = state.draft;
++      sourceDraft = state.draft;
++    } else {
++      draft = root.querySelector<HTMLInputElement>('[data-part="input"]')?.value ?? draft;
++    }
+     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
+     if (state.phase === "idle") {
+       if (root.firstChild !== null) root.replaceChildren();
+@@ -1013,15 +1037,17 @@ export function createView(
        focused = false;
        return;
      }
@@ -1027,12 +1245,22 @@ index fe70078..bbfee18 100644
        panel ??= new Panel(emit, info, seeing);
        if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
        panel.update(state, keys());
++      if (panel.input.value !== draft) panel.input.value = draft;
+       if (state.focused && !focused) panel.focus();
+     } else {
+       pill ??= new Pill(emit);
+       if (root.firstChild !== pill.node) root.replaceChildren(pill.node);
+       pill.update(state, keys());
++      if (pill.input.value !== draft) pill.input.value = draft;
+       panel?.dropPreview();
+     }
+     focused = state.focused;
 diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
 new file mode 100644
-index 0000000..8ff69d4
+index 0000000..9801a9d
 --- /dev/null
 +++ b/tests/floatingView.test.ts
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,71 @@
 +import { afterEach, beforeEach, expect, it, vi } from "vitest";
 +import { initialState, type OverlayState } from "../src/core/overlayState";
 +import { floatingView } from "../src/ui/floatingView";
@@ -1089,11 +1317,26 @@ index 0000000..8ff69d4
 +  vi.advanceTimersByTime(5000);
 +  expect(orb.hidden).toBe(false);
 +});
++
++it("keeps a pinned prompt visible until unpinned and idle for five seconds", () => {
++  root.innerHTML = '<div class="pill-row"></div>';
++  render({ ...initialState(), phase: "prompt" });
++  const pin = root.querySelector<HTMLButtonElement>(".pin")!;
++  pin.click();
++  vi.advanceTimersByTime(10000);
++  expect(orb.hidden).toBe(true);
++  expect(pin.getAttribute("aria-pressed")).toBe("true");
++  pin.click();
++  vi.advanceTimersByTime(4999);
++  expect(orb.hidden).toBe(true);
++  vi.advanceTimersByTime(1);
++  expect(orb.hidden).toBe(false);
++});
 diff --git a/tests/view.test.ts b/tests/view.test.ts
-index e1da869..c5e6939 100644
+index e1da869..19f5d2b 100644
 --- a/tests/view.test.ts
 +++ b/tests/view.test.ts
-@@ -38,6 +38,13 @@ describe("idle", () => {
+@@ -38,6 +38,25 @@ describe("idle", () => {
    });
  });
  
@@ -1104,10 +1347,22 @@ index e1da869..c5e6939 100644
 +  expect(root.querySelector('[aria-label="Stop"]')).toBeNull();
 +});
 +
++it("keeps a compact request across expand and collapse and submits it once", () => {
++  const compact = state([{ type: "ui/close", compact: true }]);
++  show(compact);
++  root.querySelector("input")!.value = "Open calculator";
++  show(reduce(compact, { type: "ui/open" }));
++  expect(root.querySelector("input")!.value).toBe("Open calculator");
++  root.querySelector("input")!.value = "Read calculator";
++  show(compact);
++  root.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
++  expect(intents).toEqual([{ type: "submit", text: "Read calculator" }]);
++});
++
  describe("prompt", () => {
    beforeEach(() => show(state([{ type: "ui/open" }])));
  
-@@ -206,9 +213,10 @@ describe("a steady pill, so it does not flicker", () => {
+@@ -206,9 +225,10 @@ describe("a steady pill, so it does not flicker", () => {
      }
    });
  
@@ -1120,7 +1375,7 @@ index e1da869..c5e6939 100644
    });
  });
  
-@@ -308,7 +316,7 @@ describe("the panel", () => {
+@@ -308,7 +328,7 @@ describe("the panel", () => {
      show(opened([...started, step(1, "Reading the window")]));
      button("Collapse").click();
      root.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -1129,7 +1384,16 @@ index e1da869..c5e6939 100644
    });
  
    it("goes back to the very same pill when collapsed", () => {
-@@ -732,7 +740,8 @@ describe("a question's picture", () => {
+@@ -475,7 +495,7 @@ describe("shortcut hints", () => {
+     expect(hint("History")).toBe("⌘Y");
+     expect(hint("Settings")).toBe("⌘,");
+     for (const name of ["History", "Settings"]) {
+-      [...root.querySelectorAll("button")].find((b) => b.firstChild?.textContent === name)?.click();
++      button(name).click();
+     }
+     expect(intents).toEqual([
+       { type: "openPane", pane: "history" },
+@@ -732,7 +752,8 @@ describe("a question's picture", () => {
          intents.push(intent);
          if (intent.type === "picture") handle({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
          if (intent.type === "seen") handle({ type: "ui/partSeen", id: intent.id, part: intent.part });
