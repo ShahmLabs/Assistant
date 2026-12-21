@@ -37,11 +37,19 @@ def recognizer():
         num_threads=6, model_type="nemo_transducer", provider="cpu")
 
 
+@cache
+def prepare_playback():
+    # Initialize the phonemizer and ONNX buffers once. Discard the synthetic samples.
+    engine.create('Ready.', voice='af_heart', speed=1.03)
+
+
 def convert(mode, data):
     if mode == b'K':
         return b'ready'
-    if mode == b'W':
+    if mode in (b'W', b'B'):
         recognizer()
+        if mode == b'B':
+            prepare_playback()
         return b'ready'
     if mode in (b'T', b'P', b'I'):
         if mode != b'T':

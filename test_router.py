@@ -9,6 +9,27 @@ import router
 
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.capacity = {
+            'residency': {'rp_ram_reserve_mib': 3222},
+            'resources': {'host': {'available_ram_bytes': 8 << 30, 'commit_headroom_bytes': 10 << 30},
+                          'nvidia': {'gpu_utilization_pct': 0}}
+        }
+        self.addCleanup(setattr, router, 'speech_floor_mib', router.speech_floor_mib)
+
+    async def test_idle_speech_cache_adapts_to_pressure(self):
+        worker = Mock(returncode=None)
+        with patch.object(router, 'speech_worker', worker), patch.object(router, 'speech_expiry', None), \
+                patch.object(router, 'idle_headroom_mib', return_value=9000) as room:
+            router.check_speech_cache(router.time.monotonic() - 120)
+            self.assertFalse(worker.kill.called)
+            router.speech_expiry.cancel()
+            room.return_value = 4095
+            router.check_speech_cache(router.time.monotonic())
+            worker.stdin.close.assert_called_once()
+            worker.kill.assert_called_once()
+            self.assertIsNone(router.speech_worker)
+
     async def test_upstream_drop_before_first_chunk_and_partial_nonstream(self):
         class Dropped(httpx.AsyncByteStream):
             async def __aiter__(self):
@@ -49,7 +70,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             await finish.wait()
             return b'audio'
 
-        with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value={}), \
+        with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value=self.capacity), \
                 patch.object(router, 'admission_blocker', return_value=None), \
                 patch.object(router, 'convert_speech', side_effect=synthesize):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
@@ -67,8 +88,9 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_standby_skips_pressure_and_unrelated_load(self):
         app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
-        resources = {'host': {'available_ram_bytes': 8 * 1024**3}, 'nvidia': {'gpu_utilization_pct': 80}}
-        with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value={'resources': resources}), \
+        resources = self.capacity['resources']
+        resources['nvidia']['gpu_utilization_pct'] = 80
+        with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value=self.capacity), \
                 patch.object(router, 'admission_blocker', return_value=None) as guard, \
                 patch.object(router, 'convert_speech', return_value=b'ready') as convert:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
@@ -80,6 +102,15 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 resources['host']['available_ram_bytes'] = 5 * 1024**3
                 self.assertEqual(await standby(), 204)
                 resources['host']['available_ram_bytes'] = 8 * 1024**3
+                resources['host']['commit_headroom_bytes'] = 4 << 30
+                self.assertEqual(await standby(), 204)
+                resources['host']['commit_headroom_bytes'] = 10 << 30
+                self.capacity['residency']['rp_ram_reserve_mib'] = 6000
+                self.assertEqual(await standby(), 204)
+                self.capacity['residency']['rp_ram_reserve_mib'] = 3222
+                resources['host']['commit_headroom_bytes'] = 4200 << 20
+                self.assertEqual((await client.post('/v1/speech/audio', content=b'test')).status_code, 503)
+                resources['host']['commit_headroom_bytes'] = 10 << 30
                 guard.return_value = 'reserved'
                 self.assertEqual(await standby(), 204)
                 convert.assert_not_awaited()
@@ -95,14 +126,14 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         router.line.append(ticket)
         self.addCleanup(router.line.remove, ticket)
         with patch.object(router, 'assistant_stream', ticket), \
-                patch.object(router, 'log'), patch.object(router, 'awac_status', return_value={}), \
+                patch.object(router, 'log'), patch.object(router, 'awac_status', return_value=self.capacity), \
                 patch.object(router, 'admission_blocker', return_value=None) as guard, \
                 patch.object(router, 'convert_speech', return_value=b'Stop.'):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
                                          headers={'Authorization': router.keys['assistant']}) as client:
                 response = await asyncio.wait_for(client.post('/v1/speech/listen', content=bytes(48000)), 2)
             self.assertEqual(response.text, 'Stop.')
-            guard.assert_called_once_with({}, own_stream=True)
+            guard.assert_called_once_with(self.capacity, own_stream=True)
             self.assertEqual(list(router.line), [ticket])
 
     async def test_cancel_synthesis_drains_worker_before_reuse(self):
@@ -123,7 +154,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         request.stream = body
         request.is_disconnected = AsyncMock(side_effect=[False, False, True])
         with patch.object(router, 'log'), patch.object(router, 'speech_worker', worker), \
-                patch.object(router, 'awac_status', return_value={}), \
+                patch.object(router, 'awac_status', return_value=self.capacity), \
                 patch.object(router, 'admission_blocker', return_value=None), \
                 patch.object(router, 'convert_speech', side_effect=synthesize):
             response = await router.speech(request)

@@ -1,5 +1,6 @@
 """Local OpenAI chat adapter. Only AWAC owns inference and residency."""
 import asyncio
+import ctypes
 from collections import deque
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -303,12 +304,43 @@ async def chat(request):
 # The existing admission queue serializes access to a single, pipe-only CPU worker.
 speech_worker = None
 speech_expiry = None
-speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'W'}
+speech_floor_mib = 4096
+# Leave more than the measured ~1.3 GiB working set between eviction and preloading.
+PRELOAD_MARGIN_MIB = 2560
+speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'B'}
+
+
+class MemoryStatus(ctypes.Structure):
+    _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32)] + [
+        (name, ctypes.c_uint64) for name in (
+            'total', 'available', 'commit_limit', 'commit_available', 'virtual', 'virtual_available', 'extended')]
+
+
+def idle_headroom_mib():
+    memory = MemoryStatus(ctypes.sizeof(MemoryStatus))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory)):
+        return 0
+    return min(memory.available, memory.commit_available) >> 20
+
+
+def check_speech_cache(idle_since):
+    global speech_expiry
+    # This timer exists only between worker requests. A new conversion cancels it.
+    headroom = idle_headroom_mib()
+    ttl = 300 if headroom >= speech_floor_mib + 4096 else 90
+    if headroom < speech_floor_mib or time.monotonic() - idle_since >= ttl:
+        unload_speech()
+        return
+    speech_expiry = asyncio.get_running_loop().call_later(5, check_speech_cache, idle_since)
 
 
 def unload_speech():
-    global speech_worker
+    global speech_worker, speech_expiry
+    if speech_expiry:
+        speech_expiry.cancel()
+        speech_expiry = None
     if speech_worker and speech_worker.returncode is None:
+        speech_worker.stdin.close()  # Release the child interpreter behind the Windows venv launcher.
         with suppress(ProcessLookupError):
             speech_worker.kill()
     speech_worker = None
@@ -332,11 +364,12 @@ async def convert_speech(mode, data):
     except BaseException:
         unload_speech()
         raise
-    speech_expiry = asyncio.get_running_loop().call_later(90, unload_speech)
+    speech_expiry = asyncio.get_running_loop().call_later(5, check_speech_cache, time.monotonic())
     return output
 
 
 async def speech(request):
+    global speech_floor_mib
     if not hmac.compare_digest(request.headers.get('authorization', '').encode(), keys['assistant'].encode()):
         return Response(status_code=401)
     mode = request.path_params['mode']
@@ -373,11 +406,21 @@ async def speech(request):
         try:
             status = await asyncio.to_thread(awac_status, True)
             reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream)
-            if mode == 'standby':
-                resources = status['resources']
-                if (reason or resources['host']['available_ram_bytes'] < 6144 * 1048576
-                        or resources['nvidia']['gpu_utilization_pct'] >= 70):
-                    event['result'] = reason or 'standby deferred'
+            resources = status['resources']
+            host = resources['host']
+            available = min(host['available_ram_bytes'], host['commit_headroom_bytes']) >> 20
+            reserve = status['residency']['rp_ram_reserve_mib']
+            speech_floor_mib = max(4096, reserve + 768)
+            warm = speech_worker is not None and speech_worker.returncode is None
+            if available < max(3072, reserve) + (0 if warm else 1792):
+                reason = 'memory pressure'
+            if mode in ('standby', 'warm', 'prime'):
+                threshold = speech_floor_mib if warm else speech_floor_mib + PRELOAD_MARGIN_MIB
+                if available < speech_floor_mib:
+                    unload_speech()
+                if (reason or available < threshold
+                        or (mode == 'standby' and resources['nvidia']['gpu_utilization_pct'] >= 70)):
+                    event['result'] = reason or 'preload deferred'
                     return Response(status_code=204)
         finally:
             if gate:
@@ -386,7 +429,7 @@ async def speech(request):
             unload_speech()
             event['result'] = reason
             return Response(status_code=503)
-        event['warm'] = speech_worker is not None and speech_worker.returncode is None
+        event['warm'] = warm
         work = asyncio.create_task(convert_speech(mode, data))
         try:
             async with asyncio.timeout(50):
@@ -419,7 +462,9 @@ async def speech(request):
 
 async def health(request):
     return JSONResponse({'status': 'busy' if line else 'up', 'waiting': max(0, len(line)-1),
-                         'speech': 'busy' if speech_line else 'up', 'speechWaiting': max(0, len(speech_line)-1)})
+                         'speech': 'busy' if speech_line else 'up', 'speechWaiting': max(0, len(speech_line)-1),
+                         'speechCached': speech_worker is not None and speech_worker.returncode is None,
+                         'speechFloorMiB': speech_floor_mib})
 
 
 if __name__ == '__main__':
