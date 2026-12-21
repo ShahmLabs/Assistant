@@ -1,0 +1,184 @@
+"""Coordinated AWAC resident update for the migrated HomeLab tasks and WUD V19."""
+import argparse
+from contextlib import closing
+import ctypes
+import hashlib
+import json
+from pathlib import Path
+import sys
+from urllib.request import urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from awac_update import LIVE, STATE, launcher, pins, prepare_reviewed_controller_sources
+import activate_native_fenced as release
+from activate_native_fenced import installed as host, check, wait_for, InstanceLock
+from deploy_128k_checkpoint_limit import change_mode, require_mode
+
+code = STATE / 'code-direct-27b-v1'
+stage = Path(r'D:\AI\Assistant\packages\awac-128k')
+wud = Path(r'D:\Docker\Maintenance\WUD-Custom-Updates\V19-Automatic')
+manifest = '0EAC0D59947299289BEEB25C28ECE90C73778198A19B299F654692B85C4DB08C'
+candidate = '9F8191A6954E98BCD0972EC250C2CFC80A28FF97D22DE6B58DB3D1B4CD2B424E'
+task_path = r" -TaskPath '\HomeLab\Applications\AWAC\' -TaskName "
+backup = STATE / 'rollback' / 'assistant-128k-v1'
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest().upper()
+
+
+def project():
+    sources = [(code / name, (stage / name).read_bytes(), host.sha(code / name), pin, 1)
+               for name, pin in pins.items()]
+    prior, updated = prepare_reviewed_controller_sources(sources, launcher)
+    check(digest(updated[LIVE]) == candidate, 'Unexpected launcher projection')
+    package = wud / 'PackageHashes.json'
+    prior[package] = package.read_bytes()
+    check(digest(prior[package]) == '296D418172CDBF2030D929FE16D5C976BBED7828CC338CBEC7A3654B0D6F4947',
+          'WUD package changed')
+    hashes = prior[package]
+    for name, count in [('Invoke-WUDV19Automatic.ps1', 2), ('Assert-WUDV16Readiness.ps1', 1)]:
+        path = wud / name
+        prior[path] = path.read_bytes()
+        old = digest(prior[path]).encode()
+        check(hashes.count(old) == 1 and prior[path].count(launcher.encode()) == count, 'WUD pin drift')
+        updated[path] = prior[path].replace(launcher.encode(), candidate.encode())
+        hashes = hashes.replace(old, digest(updated[path]).encode())
+    updated[package] = hashes
+    for name, pin in json.loads(hashes).items():
+        path = wud / name
+        check((digest(updated[path]) if path in updated else host.sha(path)) == pin, name)
+    return prior, updated
+
+
+def tasks():
+    return json.loads(host.ps(f"Get-ScheduledTask{task_path}StartController,RecoverController | "
+                              "Select-Object TaskName,@{n='state';e={[string]$_.State}} | ConvertTo-Json"))
+
+
+def stop():
+    for name in ('RecoverController', 'StartController'):
+        host.ps(f"Disable-ScheduledTask{task_path}{name} | Out-Null; Stop-ScheduledTask{task_path}{name}")
+
+    def stopped():
+        check({t['state'] for t in tasks()} == {'Disabled'}, 'Task still enabled')
+        with closing(InstanceLock(host.state / 'boot.lock')):
+            pass
+    wait_for(stopped, 30)
+
+
+def start():
+    host.ps(f"Enable-ScheduledTask{task_path}StartController | Out-Null; "
+            f"Start-ScheduledTask{task_path}StartController")
+
+
+def fence():
+    require_mode('maintenance')
+    gates = dict(photoprism=True, hevc=False, whisper=(host.state / 'gaming-whispersubs-pause.json').is_file())
+    release.native_fence(immutable=True, manifest=manifest, storage_fenced=False, closed_gates=gates)
+
+
+def resident():
+    require_mode('normal')
+    with urlopen('http://127.0.0.1:11434/api/ps', timeout=5) as response:
+        return json.load(response)
+
+
+def verify_live():
+    result = resident()
+    check(result.get('awac_resident_epoch') and len(result['models']) == 1
+          and result['models'][0]['context_length'] == 131072, 'Waiting for 128K resident')
+
+
+def switch(before, after):
+    with host.wud_lock():
+        fence()
+        check(all(path.read_bytes() == data for path, data in before.items()), 'Release changed')
+        stop()
+        try:
+            for path, data in after.items():
+                host.atomic(path, data)
+                check(path.read_bytes() == data, 'Readback failed for ' + path.name)
+        except Exception:
+            for path, data in before.items():
+                if path.read_bytes() != data:
+                    host.atomic(path, data)
+            raise
+
+
+def restart():
+    start()
+    wait_for(fence, 150)
+    host.ps(f"Enable-ScheduledTask{task_path}RecoverController | Out-Null")
+
+
+def deploy(prior, updated):
+    check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
+    check({t['TaskName']: t['state'] for t in tasks()} ==
+          {'StartController': 'Running', 'RecoverController': 'Ready'}, 'Unexpected controller task state')
+    relay = (code / 'relay_projection_image.py').read_bytes()
+    check(digest(relay) == '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75',
+          'Unexpected relay verifier')
+    scope = {'__name__': 'relay_projection_image'}
+    exec(compile(relay, 'relay_projection_image.py', 'exec'), scope)
+    release.verify = scope['verify']
+    release.verify(manifest, native=True, immutable=True)
+    check(host.gateway()['active'] == 0, 'Inference busy')
+    models = resident()['models']
+    check(len(models) == 1 and models[0]['context_length'] == 32768
+          and models[0]['name'] == 'qwen3.5:4b-q4_K_M', 'Expected standalone 4B')
+    backup.mkdir(exist_ok=True)
+    for path, data in prior.items():
+        dest = backup / path.name
+        if not dest.exists():
+            host.create(dest, data)
+        check(dest.read_bytes() == data, 'Backup mismatch')
+    print('Verified tasks, relay, idle standalone model and backups', flush=True)
+    change_mode('maintenance')
+    try:
+        wait_for(fence, 90)
+        print('Maintenance drained', flush=True)
+        switch(prior, updated)
+        print('Installed release, restarting controller', flush=True)
+        restart()
+    except Exception:
+        states = {t['TaskName']: t['state'] for t in tasks()}
+        if LIVE.read_bytes() == updated[LIVE]:
+            with host.wud_lock():
+                host.coord()
+                stop()
+                check(all(p.read_bytes() == data for p, data in updated.items()), 'Rollback drift')
+                for path, data in prior.items():
+                    host.atomic(path, data)
+            restart()
+        elif states['StartController'] == 'Disabled':
+            restart()
+        elif states['RecoverController'] == 'Disabled':
+            host.ps(f"Enable-ScheduledTask{task_path}RecoverController | Out-Null")
+        raise
+    finally:
+        wait_for(lambda: require_mode('maintenance'), 150)
+        change_mode('normal')
+    try:
+        wait_for(verify_live, 150)
+    except Exception:
+        check(host.gateway()['active'] == 0, 'Busy after restart, defer rollback')
+        change_mode('maintenance')
+        try:
+            switch(updated, prior)
+        finally:
+            if any(t['state'] == 'Disabled' for t in tasks()):
+                restart()
+            change_mode('normal')
+        raise
+    print('Verified standalone 128K and guarded admission capability', flush=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--apply', action='store_true')
+    args = parser.parse_args()
+    prior, updated = project()
+    print('Verified AWAC and WUD release projection', flush=True)
+    if args.apply:
+        deploy(prior, updated)

@@ -1,4 +1,5 @@
 """Stage the resident-only AWAC update and check its pinned launcher before maintenance."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -20,6 +21,9 @@ pins = {
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--export', type=Path, help='Write verified modules to a new directory')
+    options = parser.parse_args()
     code = STATE / 'code-direct-27b-v1'
     patch = Path(__file__).resolve().with_name('awac-resident.patch')
     with tempfile.TemporaryDirectory(dir='D:/AI/Assistant/packages') as directory:
@@ -57,6 +61,10 @@ print('Staged 4B contexts', CONTEXT_4B)
                         suite + 'test_production_relay_uses_native_auth_and_fails_closed_without_fallback'],
                        cwd=stage, env=env,
                        check=True)
+        if options.export:
+            options.export.mkdir()
+            for name in pins:
+                (options.export / name).write_bytes(updated[code / name])
 
 
 if __name__ == '__main__':
