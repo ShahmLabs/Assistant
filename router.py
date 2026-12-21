@@ -29,18 +29,19 @@ log = logging.getLogger('requests')
 log.setLevel(logging.INFO)
 log.addHandler(RotatingFileHandler(ROOT / 'logs/router.jsonl', maxBytes=1048576, backupCount=4))
 line = deque()
+speech_line = deque()
 MAX_WAITERS = 2
 WAIT_SECONDS = 12
 REQUEST_SECONDS = 180
 
 
-def leave(ticket):
+def leave(ticket, line=line):
     line.remove(ticket)
     if line:
         line[0].set()
 
 
-async def admit(request):
+async def admit(request, line=line):
     # One event loop owns this FIFO. Only its head may query or submit to AWAC.
     if len(line) >= 1 + MAX_WAITERS:
         return None
@@ -57,7 +58,7 @@ async def admit(request):
                 raise ConnectionAbortedError
             return ticket
     except BaseException:
-        leave(ticket)
+        leave(ticket, line)
         raise
 
 
@@ -297,7 +298,7 @@ async def chat(request):
 # The existing admission queue serializes access to a single, pipe-only CPU worker.
 speech_worker = None
 speech_expiry = None
-speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'audio': b'A', 'warm': b'W'}
+speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'audio': b'A', 'warm': b'W', 'prime': b'K'}
 
 
 def unload_speech():
@@ -345,7 +346,7 @@ async def speech(request):
     if not data or (mode == 'transcribe' and not data.startswith(b'RIFF')):
         return Response(status_code=400)
     try:
-        ticket = await admit(request)
+        ticket = await admit(request, speech_line)
     except (TimeoutError, ConnectionAbortedError):
         return Response(status_code=429)
     if ticket is None:
@@ -353,7 +354,17 @@ async def speech(request):
     start = time.monotonic()
     event = dict(owner='speech', operation=mode, id=uuid.uuid4().hex, time=time.time(), result='failed')
     try:
-        reason = admission_blocker(await asyncio.to_thread(awac_status, True))
+        # Wait for active inference before admission, then let chat run during CPU synthesis.
+        try:
+            gate = await admit(request)
+        except (TimeoutError, ConnectionAbortedError):
+            return Response(status_code=429)
+        if gate is None:
+            return Response(status_code=429)
+        try:
+            reason = admission_blocker(await asyncio.to_thread(awac_status, True))
+        finally:
+            leave(gate)
         if reason:
             unload_speech()
             event['result'] = reason
@@ -380,13 +391,14 @@ async def speech(request):
     except (OSError, TimeoutError, asyncio.IncompleteReadError):
         return Response(status_code=503)
     finally:
-        leave(ticket)
+        leave(ticket, speech_line)
         event.update(ms=round((time.monotonic()-start)*1000))
         log.info(json.dumps(event))
 
 
 async def health(request):
-    return JSONResponse({'status': 'busy' if line else 'up', 'waiting': max(0, len(line)-1)})
+    return JSONResponse({'status': 'busy' if line else 'up', 'waiting': max(0, len(line)-1),
+                         'speech': 'busy' if speech_line else 'up', 'speechWaiting': max(0, len(speech_line)-1)})
 
 
 if __name__ == '__main__':

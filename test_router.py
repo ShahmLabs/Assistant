@@ -40,6 +40,31 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(ok.json(), {'done': True})
                     self.assertFalse(router.line)
 
+    async def test_speech_releases_inference_after_admission(self):
+        app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def synthesize(mode, data):
+            entered.set()
+            await finish.wait()
+            return b'audio'
+
+        with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value={}), \
+                patch.object(router, 'admission_blocker', return_value=None), \
+                patch.object(router, 'convert_speech', side_effect=synthesize):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
+                                         headers={'Authorization': router.keys['assistant']}) as client:
+                job = asyncio.create_task(client.post('/v1/speech/audio', content=b'example'))
+                try:
+                    await asyncio.wait_for(entered.wait(), 3)
+                    self.assertFalse(router.line)
+                    self.assertEqual(len(router.speech_line), 1)
+                finally:
+                    finish.set()
+                    response = await job
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(router.speech_line)
+
     async def test_fifo_limit_and_cancel(self):
         request = AsyncMock()
         request.is_disconnected.return_value = False

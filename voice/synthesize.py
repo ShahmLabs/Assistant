@@ -1,4 +1,5 @@
 """CPU speech worker. Only the AWAC adapter owns these pipes and the idle timeout."""
+from functools import cache
 import io
 from pathlib import Path
 import re
@@ -7,15 +8,10 @@ import sys
 
 import numpy as np
 import onnxruntime as ort
-import sherpa_onnx
 import soundfile
 from kokoro_onnx import Kokoro
 
 assets = Path("D:/AI/Assistant/packages/speech")
-model = assets / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
-recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-    *(str(model / name) for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
-    num_threads=6, model_type="nemo_transducer", provider="cpu")
 options = ort.SessionOptions()
 options.intra_op_num_threads = 6
 options.inter_op_num_threads = 1
@@ -24,8 +20,20 @@ session = ort.InferenceSession(str(assets / "kokoro-v1.0.onnx"), options,
 engine = Kokoro.from_session(session, str(assets / "voices-v1.0.bin"))
 
 
+@cache
+def recognizer():
+    import sherpa_onnx
+    model = assets / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+    return sherpa_onnx.OfflineRecognizer.from_transducer(
+        *(str(model / name) for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
+        num_threads=6, model_type="nemo_transducer", provider="cpu")
+
+
 def convert(mode, data):
+    if mode == b'K':
+        return b'ready'
     if mode == b'W':
+        recognizer()
         return b'ready'
     if mode in (b'T', b'P'):
         if mode == b'P':
@@ -37,9 +45,9 @@ def convert(mode, data):
         peak = np.max(np.abs(samples), initial=0)
         if 0.001 < peak < 0.5:
             samples = samples * min(32.0, 0.5 / float(peak))
-        stream = recognizer.create_stream()
+        stream = recognizer().create_stream()
         stream.accept_waveform(rate, samples)
-        recognizer.decode_stream(stream)
+        recognizer().decode_stream(stream)
         text = re.sub(r'\bOpen Code\b', 'OpenCode', stream.result.text.strip())
         return text.encode('utf-8')
     text = data.decode("utf-8").strip()
