@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
 import { latest } from './speaker.mjs';
 
@@ -83,12 +84,22 @@ test('only explicit stop commands interrupt playback', () => {
 });
 
 test('typed chat and Talk never qualify for background playback', () => {
-  const question = {id:1, ts:1, role:'user'};
-  const answer = {id:1, ts:2, role:'assistant', reason:'stop', content:'[{"type":"text","text":"hello"}]'};
-  const db = {prepare:()=>({all:()=>[answer,question]})};
+  const user = sourceTool => ({id:1,ts:1,role:'user',
+    event_json:JSON.stringify({message:{provenance:{sourceTool}}})});
+  const answer = {id:1,ts:2,role:'assistant',event_json:JSON.stringify({
+    message:{stopReason:'stop',content:[{type:'text',text:'hello'}]}})};
+  let rows = [answer,user()];
+  const db = {prepare:()=>({iterate:()=>rows})};
   assert.equal(latest(db,'phone'),undefined);
-  question.source = 'realtime_voice';
+  rows = [answer,user('realtime_voice')];
   assert.equal(latest(db,'phone'),undefined);
-  question.source = 'gateway.voice.transcript';
+  rows = [answer,user('gateway.voice.transcript')];
   assert.equal(latest(db,'phone').text,'hello');
+  const long = 'hello '.repeat(2000).trim();
+  const compressed = {...answer,event_json:null,
+    event_zstd:zstdCompressSync(Buffer.from(answer.event_json.replace('hello',long)))};
+  rows = [compressed,user('gateway.voice.transcript')];
+  assert.equal(latest(db,'phone').text,long);
+  rows = [compressed,user()];
+  assert.equal(latest(db,'phone'),undefined);
 });

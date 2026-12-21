@@ -3,23 +3,29 @@ import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { join } from 'node:path';
+import { zstdDecompressSync } from 'node:zlib';
 
 export function latest(db, session, onWake) {
   const rows = db.prepare(`SELECT t.session_id AS id, t.created_at AS ts, t.message_role AS role,
-    json_extract(event_json,'$.message.provenance.sourceTool') AS source,
-    json_extract(event_json,'$.message.stopReason') AS reason,
-    json_extract(event_json,'$.message.content') AS content
+    t.event_json, t.event_zstd
     FROM transcript_events t JOIN session_windows w USING(session_id)
-    WHERE session_key=? AND (message_role='user' OR (message_role='assistant'
-      AND coalesce(json_extract(event_json,'$.message.provider'),'') <> 'openclaw'
-      AND json_extract(event_json,'$.message.stopReason')='stop'))
-    ORDER BY t.created_at DESC,t.seq DESC LIMIT 2`).all(session);
-  const [reply, question] = rows;
-  if (reply?.role === 'user' && reply.source === 'gateway.voice.transcript') onWake?.(reply.ts,reply.id);
-  if (reply?.role !== 'assistant' || reply.reason !== 'stop' || question?.role !== 'user' ||
-      question.id !== reply.id || question.source !== 'gateway.voice.transcript') return;
-  const text = JSON.parse(reply.content).filter(c => c.type === 'text').map(c => c.text).join(' ').trim();
-  if (text && text !== 'NO_REPLY') return { text, ts:reply.ts, question:question.ts, id:question.id };
+    WHERE session_key=? AND message_role IN ('user','assistant')
+    ORDER BY t.created_at DESC,t.seq DESC`).iterate(session);
+  let reply;
+  for (const row of rows) {
+    const event = row.event_json ?? zstdDecompressSync(row.event_zstd, {maxOutputLength:8*1024*1024});
+    const {message} = JSON.parse(event);
+    if (row.role === 'user') {
+      if (message?.provenance?.sourceTool !== 'gateway.voice.transcript') return;
+      if (!reply) onWake?.(row.ts,row.id);
+      else if (reply.id === row.id) return {...reply,question:row.ts};
+      return;
+    }
+    if (reply || message?.provider === 'openclaw' || message?.stopReason !== 'stop') continue;
+    const text = message.content.filter(c => c.type === 'text').map(c => c.text).join(' ').trim();
+    if (!text || text === 'NO_REPLY') return;
+    reply = {text,ts:row.ts,id:row.id};
+  }
 }
 
 export function registerSpeaker(api, speech, phrases) {
