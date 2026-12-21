@@ -634,7 +634,7 @@ index 682ecb3..d1aa7e3 100644
        return { ...keepChosenView(state), view: "pill", focused: false };
      case "ui/setPreferences":
 diff --git a/src/main.ts b/src/main.ts
-index c4cd900..d637359 100644
+index c4cd900..1d827a1 100644
 --- a/src/main.ts
 +++ b/src/main.ts
 @@ -19,6 +19,7 @@ import { attachBarDrag } from "./ui/barDrag";
@@ -673,25 +673,40 @@ index c4cd900..d637359 100644
    let voice: VoiceLink | null = null;
    const show = createView(
      root,
-@@ -77,6 +87,7 @@ async function startBar(): Promise<void> {
+@@ -75,10 +85,14 @@ async function startBar(): Promise<void> {
+     held: redraw,
+     ended: redraw,
    });
++  const syncVoice = (state: OverlayState) => {
++    voice.update(state, !floating || (!root.hidden && !document.hidden && document.hasFocus()));
++  };
    const render = (state: OverlayState): void => {
      show(state);
 +    updateFloating?.(state);
      sync(state);
-     voice.update(state);
+-    voice.update(state);
++    syncVoice(state);
    };
-@@ -89,6 +100,9 @@ async function startBar(): Promise<void> {
+   controller = new Controller({
+     transport,
+@@ -89,6 +103,16 @@ async function startBar(): Promise<void> {
      preferences: preferencesIn(settings),
    });
    const active = controller;
++  if (floating) {
++    const refreshVoice = () => syncVoice(active.current);
++    window.addEventListener("focus", refreshVoice);
++    window.addEventListener("blur", refreshVoice);
++    document.addEventListener("visibilitychange", refreshVoice);
++    new MutationObserver(refreshVoice).observe(root, { attributes: true, attributeFilter: ["hidden"] });
++  }
 +  if (floating && localStorage.getItem("pinOverlay") === "true" && active.current.phase === "idle") {
 +    active.handle({ type: "collapse" });
 +  }
    if (tauri) {
      listenJson<Settings>("settings-changed", (next) => {
        appearance = next.appearance;
-@@ -105,11 +119,16 @@ async function startBar(): Promise<void> {
+@@ -105,11 +129,16 @@ async function startBar(): Promise<void> {
        for (const intent of routeRemote(request, active.current)) active.handle(intent);
      });
      tauriShell.listen("shortcut", (action) => {
@@ -708,7 +723,7 @@ index c4cd900..d637359 100644
      const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
      document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
      // One path sizes the window: the root's own box, at most once a frame, only when it changed.
-@@ -117,10 +136,16 @@ async function startBar(): Promise<void> {
+@@ -117,10 +146,16 @@ async function startBar(): Promise<void> {
        (width, height) => void tauriShell.invoke("place_bar", { width, height }),
        (run) => requestAnimationFrame(run),
      );
@@ -1332,6 +1347,29 @@ index fe70078..e6958bc 100644
        panel?.dropPreview();
      }
      focused = state.focused;
+diff --git a/src/ui/voice.ts b/src/ui/voice.ts
+index 90c43bd..cdbf890 100644
+--- a/src/ui/voice.ts
++++ b/src/ui/voice.ts
+@@ -76,8 +76,8 @@ export class VoiceLink {
+     return this.heldText === null ? null : heldNote(this.heldText);
+   }
+ 
+-  update(state: OverlayState): void {
+-    const wanted = this.source.available && state.phase === "prompt" && state.micOn;
++  update(state: OverlayState, visible = true): void {
++    const wanted = visible && state.view === "panel" && this.source.available && state.phase === "prompt" && state.micOn;
+     if (wanted === this.listening) return;
+     this.listening = wanted;
+     this.heldText = null;
+@@ -138,6 +138,7 @@ export class WebSpeechSource implements SpeechSource {
+     recognition.interimResults = true;
+     recognition.lang = navigator.language;
+     recognition.onresult = (event) => {
++      if (this.recognition !== recognition) return;
+       let text = "";
+       let final = false;
+       for (let i = 0; i < event.results.length; i++) {
 diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
 new file mode 100644
 index 0000000..60affdc
@@ -1495,3 +1533,26 @@ index e1da869..19f5d2b 100644
        },
        () => NO_KEY_LABELS,
        true,
+diff --git a/tests/voice.test.ts b/tests/voice.test.ts
+index df7c02e..304aeec 100644
+--- a/tests/voice.test.ts
++++ b/tests/voice.test.ts
+@@ -47,6 +47,18 @@ describe("VoiceLink", () => {
+     expect(source.listening).toBe(true);
+   });
+ 
++  it("stops when the mic control is collapsed or the window loses focus", () => {
++    const { source, voice, submitted } = link();
++    voice.update(prompt);
++    voice.update(reduce(prompt, { type: "ui/close", compact: true }));
++    expect(source.listening).toBe(false);
++    voice.update(prompt);
++    voice.update(prompt, false);
++    expect(source.listening).toBe(false);
++    source.say("Open Calculator", true);
++    expect(submitted).toEqual([]);
++  });
++
+   it("does not listen with the mic off", () => {
+     const { source, voice } = link();
+     voice.update(promptMicOff);
