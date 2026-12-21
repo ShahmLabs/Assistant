@@ -30,6 +30,10 @@ Partial deployment on Windows 11 Pro, RTX 3090 24 GiB. Local tests and a paired 
 
 The earlier openSkydive build (SHA-256 B49B9A05A2C3B2F1784CCE80F606CE9DF5EA61E422BF85FBAE7B54E3D7C3EB09) triggered Defender Trojan:Win32/Bearfoos.A!ml. The installed file matched the staged and compiled copies. The detection remains unresolved. The installed da1aeed build has SHA-256 E447A7154DF733DBD37A7A78489464ABB278AC6B1ED224A521BA4A562F438CF4. The owner requested no further Defender changes. An Allow rule for this threat ID was present at deployment, so the absence of alerts does not clear either build.
 
+## Recovery package verification
+
+The 06:47 private settings backup restored one configuration file identical to the live file. All eleven companion files matched their sources. Access rules on the snapshot were checked for grants outside the owner, Administrators and SYSTEM. The shared archive excludes the private snapshot. The runtime lockfile passed an offline npm installation dry run without executing scripts. Applying both source patches and the three vendor patches to temporary Git indexes recreated the exact overlay and driver trees. See evidence/config-restore.json and evidence/patch-restore.json. This did not build fresh binaries or test a Windows reboot.
+
 ## Dependency checks
 
 PyPI release metadata covered all 18 pinned speech packages, 13 selected desktop packages and 9 selected adapter packages. Only Pillow 12.3.0 and mcp 1.26.0 returned advisory records in that sample. See evidence/python-audit.json. The desktop driver requires Pillow below 13 and the shared AWAC project pins mcp 1.26.0. No shared packages were replaced. The [Pillow PDF advisory](https://github.com/advisories/GHSA-p4wg-p73j-c528) concerns PDF parsing, while the inspected desktop path decodes screenshots. The [MCP task advisory](https://github.com/advisories/GHSA-hvrp-rf83-w775) concerns experimental task handlers. The inspected Obsidian server uses stdio without those handlers. These examples do not establish whether every advisory is reachable.

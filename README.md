@@ -13,7 +13,7 @@ The dashboard command prints private access material. Keep its output local. Hea
 
     .\desktop.ps1
 
-Use the visible Allow or Skip controls. Press Esc twice to stop. Verify the model is custom/assistant, microphone off, history off, MCP enabled and confirmation required for every action. Stop if the app asks for cloud credentials. The desktop route uses its own local key and API base. Desktop settings and bridge endpoint live under D:\AI\Assistant\desktop. The setup EXE matched release SHA256SUMS. Its publisher does not sign the Windows installer. Release hash verification alone cannot establish publisher identity.
+Use the visible Allow or Skip controls. Press Esc twice to stop. Verify the model is custom/assistant, history is off, MCP is enabled and confirmations are on for normal Act mode. The private snapshot preserves the current microphone preference. The shared template defaults it to off. Stop if the app asks for cloud credentials. The desktop route uses its own local key and API base. Desktop settings and bridge endpoint live under D:\AI\Assistant\desktop. The setup EXE matched release SHA256SUMS. Its publisher does not sign the Windows installer. Release hash verification alone cannot establish publisher identity.
 
 ## Architecture and trust
 
@@ -118,6 +118,10 @@ D:\AI\Assistant contains packages, runtime, openSkydive, desktop, state, workspa
     .\claw.ps1 backup verify <archive>
     .\claw.ps1 backup restore <archive> --target D:\AI\Assistant\backups\restore-stage
 
+The verified settings snapshot is under `D:\AI\Assistant\backups\settings-20261221-064723`. Its archive restores only OpenClaw configuration. Its private `companion` directory mirrors the three desktop preferences, three workspace files, inbox account selector, phone reminder route and three service keys under their relative paths. Restore only needed files after comparing them with the current state. Keep current keys if credentials have since rotated. Do not restore an old MCP listener file. The app generates one when it starts. This settings snapshot excludes chat history, browser profiles and device enrollment.
+
+For a runtime rebuild use the handoff's configuration/package.json and package-lock.json together in a fresh runtime directory. Run `npm ci --ignore-scripts --no-audit` there. Verify the pinned version and CLI before switching. The offline dry run verified lockfile consistency only.
+
 Restore into a fresh directory, check the report and preserve the current state first. Stop only the assistant tasks before restoring state and workspace. Restore matching keys and desktop settings from the protected local copy. Do not overwrite the existing AWAC or home lab installations. For a full rollback quit the overlay, remove just the new Serve route and disable all three assistant tasks.
 
     tailscale serve --https=9446 off
@@ -142,6 +146,8 @@ The Windows microphone uses the WebView speech engine where available. Enable it
 For a multi-step desktop job, keep one MCP client and reuse the same app object that delivered the latest window read. A fresh object has no input context. Check both the step outcome and is_error, then verify changes with a new read. On a pause, the driver can reset the worker. Acquire a new reading after resuming. Stop only the owned task on timeout. The driver expires after 120 seconds between steps or 170 seconds for a step including approval. These timeouts apply to begin/act sessions after the bridge restarts. A disconnected client cannot reclaim the old task. Inspect the application before retrying anything that may have run.
 
 Right-click the bar or mascot for Hide once or Always hide. Hide once ends when you switch apps. Always hide stays active while the chosen app has any regular window on this desktop, even if minimized or covered. A background process alone does not count. While pinned or handling a task, including a pause or approval, the bar ignores per-app rules. Fullscreen suppression still takes priority. When idle and unpinned, the saved rules apply again until the last matching window closes. Persistent rules are in desktop\hidden-apps.json. Forget hidden apps is available from the overlay and tray. Fullscreen windows suppress overlay display. Hiding does not approve or cancel a task.
+
+To reconstruct the source in clean checkouts, apply overlay/openSkydive.patch to openSkydive revision 7312caf. In computer-use revision 8f79c0b apply the three numbered files in the openSkydive scripts/computer-use-patches directory in order, then overlay/driver.patch. Compare the resulting Git trees to evidence/patch-restore.json before building. The installer switches local build artifacts and requires the local stock and custom folders.
 
 Quit openSkydive before switching versions. Run .\overlay\install.ps1 -Restore for stock or .\overlay\install.ps1 for the local build, then .\desktop.ps1. The installer verifies the driver manifest and refuses unknown versions. Keep D:\AI\Assistant\backups\overlay-stock-0.2.0 and packages\overlay-ready. Review and rebuild the patches before upgrading.
 
