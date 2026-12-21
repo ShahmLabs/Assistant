@@ -67,6 +67,22 @@ function Stop-IdleInbox([datetime]$IdleBefore) {
     return 'stop failed'
 }
 
+function Send-AssistantHeartbeat([string]$Endpoint, [string]$Failed) {
+    # Only the host's loopback Kuma collector may receive the private push token.
+    if ($Endpoint -cnotmatch '^http://127\.0\.0\.1:4301/api/push/[A-Za-z0-9_-]+(?:\?[^\r\n]*)?$') {
+        return 'invalid endpoint'
+    }
+    $state = if ($Failed) { 'down' } else { 'up' }
+    $message = if ($Failed) { "Unavailable components — $Failed" } else { 'Assistant ready' }
+    $path = $Endpoint.Split('?')[0]
+    $uri = "${path}?status=$state&msg=$([uri]::EscapeDataString($message))"
+    try {
+        $reply = Invoke-RestMethod -Uri $uri -TimeoutSec 6 -NoProxy -MaximumRedirection 0
+        if ($reply.ok -eq $true) { return 'acknowledged' }
+        return 'rejected'
+    } catch { return 'unavailable' }
+}
+
 if ($Monitor) {
     if ($gateway.ready) {
         $report.inboxCleanup = try { Stop-IdleInbox ([datetime]::UtcNow.AddMinutes(-15)) } catch { 'unavailable' }
@@ -88,6 +104,12 @@ if ($Monitor) {
         if (!$awac -or !$capacity -or $capacity.fault) { 'AWAC' }
         if ($desktop -and !$connected) { 'Desktop bridge' }
     ) -join ', '
+    $push = "$root\state\kuma.url"
+    if (Test-Path -LiteralPath $push) {
+        $report.kuma = try {
+            Send-AssistantHeartbeat (Get-Content -LiteralPath $push -Raw).Trim() $failed
+        } catch { 'unavailable' }
+    }
     $file = "$root\logs\health.json"
     $last = if (Test-Path $file) { Get-Content $file -Raw | ConvertFrom-Json }
     $report.failed = $failed

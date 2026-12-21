@@ -71,6 +71,10 @@ For recovery, recreate D:/AI/Assistant/packages/speech/venv with Python 3.13 and
 
 Keep Forward Notification Events off under Settings → Notifications. Forwarding can submit phone alerts as agent requests in the main conversation. For the persistent connection indicator, long-press that notification and silence only its service category if Android offers it. Keep task and approval notifications enabled.
 
+## Uptime Kuma
+
+The existing CheckHealth task can send a local push every five minutes. Use a dedicated Push monitor with a heartbeat interval of at least 420 seconds. Keep the monitor in maintenance during setup. Store its complete loopback URL privately in D:/AI/Assistant/state/kuma.url. The task accepts only the local Kuma endpoint on 127.0.0.1 port 4301. It replaces query parameters with the current up or down status and failed component names. Proxies and redirects are disabled. Verify the kuma field in logs/health.json and a heartbeat in the Kuma dashboard before enabling alerts. An absent URL leaves local checks and Windows alerts running independently.
+
 ## AWAC maintenance
 
 The optional controller update targets the pinned Windows sources in code-direct-27b-v1. From this project, run `D:/Projects/AWAC/MCP/.venv/Scripts/python.exe -B awac_update.py` to check source pins and exercise the native gateway and relay tests in a temporary directory. No production changes occur during staging. Retain the matching AWAC maintenance repository.
