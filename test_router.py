@@ -39,6 +39,21 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_large_trees_preserve_instruction_and_recent_result(self):
+        user = 'open Outlook'
+        latest = 'current window ' * 1500
+        messages = [{'role': 'user', 'content': user},
+                    {'role': 'tool', 'tool_call_id': 'first', 'content': 'opened' + 'x' * 100000 + 'end'},
+                    {'role': 'tool', 'tool_call_id': 'last', 'content': latest}]
+        self.assertEqual(router.bound_desktop_results(messages), 1)
+        self.assertEqual(messages[0]['content'], user)
+        self.assertEqual(messages[2]['content'], latest)
+        self.assertEqual(messages[1]['tool_call_id'], 'first')
+        self.assertTrue(messages[1]['content'].startswith('opened'))
+        self.assertTrue(messages[1]['content'].endswith('end'))
+        self.assertIn('shortened', messages[1]['content'])
+        self.assertEqual(sum(len(m['content']) for m in messages[1:]), 32000)
+
     def setUp(self):
         self.status = {
             'controller': {'mode': 'normal', 'ready': True, 'fault': False},

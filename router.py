@@ -62,6 +62,24 @@ async def admit(request):
         raise
 
 
+def bound_desktop_results(messages):
+    # Repeated accessibility trees can exceed the resident 32K window. Keep
+    # call IDs and outcomes, giving the latest observation the most space.
+    results = [m for m in messages if m.get('role') == 'tool' and isinstance(m.get('content'), str)]
+    remaining = 32000
+    shortened = 0
+    for index, message in reversed(list(enumerate(results))):
+        text = message['content']
+        limit = max(512, remaining - 512 * index)
+        if len(text) > limit:
+            note = '\n[Desktop output shortened. Inspect the target window directly before acting on missing details.]\n'
+            tail = limit // 4
+            message['content'] = text[:limit - tail - len(note)] + note + text[-tail:]
+            shortened += 1
+        remaining -= len(message['content'])
+    return shortened
+
+
 def fits_context(body, context, vision):
     # OpenClaw budgets for 32K. In split profiles AWAC may offer only 16K
     # or 4K. Admit short text conservatively without loading a tokenizer.
@@ -115,7 +133,7 @@ def choose(body):
     if any(isinstance(m.get('content'), list) and any(p.get('type') == 'image_url'
            for p in m['content']) for m in body['messages']):
         need.add('vision')
-    with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=4) as client:
+    with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=httpx.Timeout(12, connect=4)) as client:
         def resident():
             return {m['name']: m for m in client.get('/api/ps').raise_for_status().json()['models']}
         models = resident()
@@ -152,8 +170,11 @@ async def chat(request):
         return JSONResponse({'error': {'message': msg, 'id': event['id']}}, code)
     try:
         body = await request.json()
-        if body.get('model') != 'assistant' or not isinstance(body.get('messages'), list):
+        if (body.get('model') != 'assistant' or not isinstance(body.get('messages'), list)
+                or not all(isinstance(m, dict) for m in body['messages'])):
             return fail('invalid request', 400)
+        if owner == 'desktop':
+            event['shortenedResults'] = bound_desktop_results(body['messages'])
     except (ValueError, AttributeError):
         return fail('invalid JSON', 400)
     try:
