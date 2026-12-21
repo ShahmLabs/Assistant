@@ -87,6 +87,8 @@ openclaw browser --browser-profile inbox open https://web.whatsapp.com/
 3. Leave the managed window open for verification. Keep the profile private. Signing out of the websites or unlinking the device revokes access.
 4. Ask for a search and a draft in chat. Check recipients and content yourself before approving a send.
 
+The agent opens the standard Gmail homepage through inbox-review. The plugin adds the account selector from D:/AI/Assistant/state/gmail-account.txt. Restore this private file with one email address, set the same Gmail preference in D:/AI/Assistant/workspace/USER.md and run `openclaw plugins reload inbox-review`. The browser CLI used for manual setup bypasses agent hooks and may show a different Google account. Check the account control after sign-in. Neither private file belongs in the handoff.
+
 The inbox-review plugin requests one-time approval for browser interactions such as clicks, typing and key presses. This includes some searches. The hook covers agent browser calls targeting the inbox profile. It does not police manual browser use, privileged gateway administration, approved shell commands or other desktop tools. Local openSkydive Auto skips step approvals. Never delegate inbox sends to Auto.
 
 ## Backups and rollback

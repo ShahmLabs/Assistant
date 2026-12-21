@@ -33,7 +33,7 @@ On one short prompt, native model time to visible text was 103–131 ms versus 9
 
 ## Inbox access
 
-The runtime inspection reported inbox-review loaded with the before_tool_call hook at priority 50. Direct policy checks passed for read access, guarded clicks, typing, Enter, blocking script execution, unrelated navigation and normal handling of the separate default profile. The visible profile loaded the WhatsApp chat list and Outlook message list. Search and compose controls were present on both. The selected Google account offered Gmail enrollment. An existing Gmail inbox still needs to be selected. A direct gateway browser click required approval and unrelated navigation was blocked. Live approval delivery remains unverified. No messages sent.
+The runtime inspection reported inbox-review loaded with the before_tool_call hook at priority 50. Direct policy checks passed for read access, guarded clicks, typing, Enter, blocking script execution, unrelated navigation and normal handling of the separate default profile. The visible profile loaded the WhatsApp chat list and Outlook message list. Search and compose controls were present on both. The generic Gmail homepage offered enrollment on another account. After sign-in, the configured account matched both the Gmail title and account control. Inbox, search and compose were present. After a plugin reload, a live gateway browser tool request for the generic homepage selected the intended mailbox. No message was opened for this test. A direct gateway browser click required approval and unrelated navigation was blocked. Live approval delivery remains unverified. No messages sent.
 
 ## Desktop request sizing
 
@@ -57,7 +57,7 @@ Point samples include unrelated activity. Working sets sum matching process RSS 
 | Idle | 25947 | 1186 | 9829 | 11% | 4% |
 | Generating | 26247 | 1305 | 9857 | 36% | 89% |
 
-Streaming first model token including reasoning took 0.780 s. The 512-token cap was reached in 4.961 s without a visible text delta, about 122 generated tokens/s after the first token. The later 900-token nonstreaming request took 8.061 s. Android tailnet ping took 10 ms. This is network latency only.
+Streaming first model token including reasoning took 0.780 s. The 512-token cap was reached in 4.961 s without a visible text delta, about 122 generated tokens/s after the first token. The later 900-token nonstreaming request took 8.061 s. Across 27 health samples from 03:02 to 05:05 on 21 December, 4B residency epoch 682 changed to 683 once. The last 21 samples shared epoch 683. Sampling cannot exclude intermediate loads or establish what caused the transition. Android tailnet ping took 10 ms. This is network latency only.
 
 ## Remaining dependencies
 
