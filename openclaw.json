@@ -7,6 +7,7 @@
   },
   "discovery": {"mdns": {"mode": "off"}},
   "update": {"checkOnStart": false, "auto": {"enabled": false}},
+  "skills": {"entries": {"coding-agent": {"enabled": true}}},
   "logging": {"maxFileBytes": 5242880},
   "models": {"providers": {"awac": {
     "baseUrl": "http://127.0.0.1:18791", "apiKey": "${AWAC_ASSISTANT_KEY}", "api": "ollama", "authHeader": true,

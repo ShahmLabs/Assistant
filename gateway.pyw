@@ -18,6 +18,11 @@ win32job.AssignProcessToJobObject(job, win32api.GetCurrentProcess())
 env = dict(os.environ, OPENCLAW_HOME=str(root), OPENCLAW_STATE_DIR=str(state),
            OPENCLAW_GATEWAY_TOKEN=(state / 'gateway.key').read_text().strip(),
            AWAC_ASSISTANT_KEY=(state / 'assistant.key').read_text().strip())
+skills = root / 'packages/skills'
+env['PATH'] = os.pathsep.join([str(skills / 'bin'), str(skills / 'python/Scripts'),
+                              env['PATH'], str(skills / 'node_modules/.bin'),
+                              r'D:\AI\OpenCode\Runtime\node_modules\.bin',
+                              str(Path(env['LOCALAPPDATA']) / 'Programs/Obsidian')])
 command = [r'C:\Program Files\nodejs\node.exe', root / 'runtime/node_modules/openclaw/openclaw.mjs',
            'gateway', 'run']
 # OpenClaw keeps its own rotating file logs.

@@ -77,6 +77,12 @@ The optional controller update targets the pinned Windows sources in code-direct
 
 The patch is staged only. The legacy installer targets root scheduled tasks. This machine runs StartController and RecoverController under HomeLab/Applications/AWAC. WUD V19 also checks the current launcher fingerprint. A coordinated release must account for both tasks, the protected relay manifest and WUD readiness and update policies. Never stop the controller through the legacy installer. Verify stale rejection, successful guarded inference and an unchanged model epoch after deployment.
 
+## Windows skills
+
+The gateway and CLI scope extra PATH entries to their process trees. Restore D:/AI/Assistant/packages/skills/bin with eightctl 0.2.12, gogcli 0.49.0 and gifgrep 0.4.6. The first two were checked against release SHA-256 digests. gifgrep was built with Go 1.27.5 using the versioned steipete/gifgrep module. Run npm ci --ignore-scripts in the skills directory with its saved lockfile for mcporter and @steipete/summarize. The python subdirectory is a Python 3.13 virtual environment with nano-pdf 0.2.1, debugpy 1.8.23 and a copy of its own Python launcher named python3.exe beside python.exe. The existing OpenCode and Obsidian paths are included.
+
+Check skills.status after recovery. Eligibility checks prerequisites. Eight Sleep needs its own credentials, gog needs separate OAuth, and nano-pdf uses Gemini. No external provider account was connected by these installs. Use local extraction for summaries and the scoped MCP tools for Obsidian. The official Obsidian CLI needs the app running with the CLI setting enabled. model-usage requires macOS or Linux and things-mac requires macOS.
+
 ## Inbox access
 
 Use the isolated inbox browser profile on port 18801. Outlook.com, Gmail and WhatsApp Web are browser sessions and will not appear as native OpenClaw channels. Start the visible managed browser from PowerShell 7. Use the same profile for sign-in and searches.
@@ -90,7 +96,7 @@ openclaw browser --browser-profile inbox open https://web.whatsapp.com/
 
 1. Sign into personal Outlook.com in the first tab and Gmail in the second. If Google offers to add Gmail, switch to an account with an existing inbox.
 2. On the Galaxy use WhatsApp → Linked devices → Link a device and scan the third tab's QR code.
-3. Leave the managed window open for verification. Keep the profile private. Signing out of the websites or unlinking the device revokes access.
+3. Leave the managed window open for verification. Keep the profile private. The profile persisted all three sessions across a full browser and gateway restart. If a provider expires or revokes a session, sign in again in this same profile. WhatsApp may require relinking. Signing out of the websites or unlinking the device revokes access.
 4. Ask for a search and a draft in chat. Check recipients and content yourself before approving a send.
 
 The agent opens the standard Gmail homepage through inbox-review. The plugin adds the account selector from D:/AI/Assistant/state/gmail-account.txt. Restore this private file with one email address, set the same Gmail preference in D:/AI/Assistant/workspace/USER.md and run `openclaw plugins reload inbox-review`. The browser CLI used for manual setup bypasses agent hooks and may show a different Google account. Check the account control after sign-in. Neither private file belongs in the handoff.

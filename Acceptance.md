@@ -41,6 +41,12 @@ A Talk reply was previously saved twice by agent consult and the relay. Three id
 
 The runtime inspection reported inbox-review loaded with the before_tool_call hook at priority 50. Direct policy checks passed for read access, guarded clicks, typing, Enter, blocking script execution, unrelated navigation and normal handling of the separate default profile. The visible profile loaded the WhatsApp chat list and Outlook message list. Search and compose controls were present on both. The generic Gmail homepage offered enrollment on another account. After sign-in, the configured account matched both the Gmail title and account control. Inbox, search and compose were present. After a plugin reload, a live gateway browser tool request for the generic homepage selected the intended mailbox. No message was opened for this test. A direct gateway browser click required approval and unrelated navigation was blocked. Live approval delivery remains unverified. No messages sent.
 
+The isolated browser stopped normally and the gateway restarted. Reopening all three homepages via the gateway browser tool restored Outlook, the configured Gmail account and WhatsApp Web with search and compose controls. No daily sign-in is scheduled. Long-term session lifetime depends on each provider.
+
+## Skill availability
+
+Nine of eleven missing entries passed the live gateway requirements check on Windows. Only model-usage and things-mac still had missing requirements. This did not verify provider credentials or a running Obsidian CLI.
+
 ## Desktop request sizing
 
 A desktop request failed with HTTP 400 after eight messages, three tools and 132155 bytes. A synthetic accessibility tree of similar size (132317 bytes upstream) reproduced HTTP 400. Smaller trees passed. The adapter now shortens large desktop tool outputs, preserving instructions, call IDs and the beginning and end of each result. The same synthetic request returned HTTP 200 with 12287 prompt tokens on the same model epoch. Discovery read timeout increased from four seconds to twelve. The original Outlook request was not retained or replayed.
