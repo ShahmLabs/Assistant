@@ -163,7 +163,8 @@ public class Speaker extends Service {
             rec.startRecording();
             short[] samples=new short[320];
             double floor=90;
-            int frames=0, window=0, peak=0, busyFrames=0, maxVoice=0;
+            int frames=0, window=0, peak=0, maxVoice=0, reads=0;
+            boolean muted=false;
             lastMic = "Listening";
             while (!closed && player==track && !silent.get()) {
                 int n=rec.read(samples,0,samples.length);
@@ -172,19 +173,28 @@ public class Speaker extends Service {
                     update("Microphone unavailable · tap Silence",true);
                     break;
                 }
-                if ((frames % 8)==0) {
+                // Android may restore this recording after the wake recognizer releases the mic.
+                if (reads++ % 8==0) {
+                    int mode=audio.getMode();
+                    if (mode==AudioManager.MODE_IN_CALL || mode==AudioManager.MODE_IN_COMMUNICATION) {
+                        lastMic="Microphone reserved by a call";
+                        update("Call in progress · tap Silence",true);
+                        break;
+                    }
                     AudioRecordingConfiguration config=rec.getActiveRecordingConfiguration();
                     if (config!=null && config.isClientSilenced()) {
-                        lastMic = "Android muted the microphone";
+                        muted=true;
+                        lastMic="Android muted the microphone";
                         update("Microphone busy · tap Silence",true);
-                        if (++busyFrames>=6) break;
-                        window=0;
-                        continue;
+                    } else if (muted && config!=null) {
+                        muted=false;
+                        frames=window=peak=maxVoice=0;
+                        floor=90;
+                        lastMic="Listening";
+                        update("Speaking · say stop to interrupt",true);
                     }
-                    if (busyFrames>0) update("Speaking · say stop to interrupt",true);
-                    busyFrames=0;
                 }
-                if (busyFrames>0) { frames++; continue; }
+                if (muted) continue;
                 double sum=0;
                 for (int i=0;i<n;i++) sum+=(double)samples[i]*samples[i];
                 double rms=Math.sqrt(sum/n);
