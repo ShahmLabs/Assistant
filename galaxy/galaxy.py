@@ -24,7 +24,7 @@ def port(label):
 def connect(pair, background):
     if pair:
         subprocess.run(["adb", "pair", port("Pairing dialog")], check=True)
-    devices = subprocess.check_output(["adb", "devices"], text=True)
+    devices = subprocess.check_output(["adb", "devices"], text=True, timeout=10)
     local = re.findall(r"^(127\.0\.0\.1:\d+)\s+device$", devices, re.M)
     if len(local) == 1 and not pair:
         return local[0]
@@ -102,8 +102,11 @@ def post(key, message):
         response = conn.getresponse()
         if response.status == 204:
             return None
-        if response.status == 409:
-            raise ConnectionError("Previous request still active")
+        if response.status == 410 and "id" in message:
+            # The gateway discarded an expired job. Never replay its action.
+            return None
+        if response.status in (408, 409, 429) or 500 <= response.status < 600:
+            raise ConnectionError(f"Temporary gateway response: {response.status}")
         if response.status != 200:
             raise SystemExit(f"Gateway returned {response.status}. Check the session before restarting.")
         return json.loads(response.read(4096))
