@@ -376,10 +376,10 @@ index f025565..c9dddff 100644
  
 diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
 new file mode 100644
-index 0000000..b6b05f5
+index 0000000..6313a0d
 --- /dev/null
 +++ b/src-tauri/src/floating.rs
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,441 @@
 +//! Windows foreground policy and motion for the single overlay window.
 +use super::*;
 +use std::{collections::BTreeSet, fs, time::Duration};
@@ -533,22 +533,17 @@ index 0000000..b6b05f5
 +    if style & WS_EX_TOOLWINDOW == 0 && (style & WS_EX_APPWINDOW != 0 || GetWindowTextLengthW(hwnd) != 0) {
 +        survey.record_window(pid, minimized);
 +    }
-+    // Untitled games and video windows are independent of the saved app rules.
-+    if minimized || (hwnd != GetForegroundWindow()
-+        && style & (WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW) != 0)
-+    {
-+        return 1;
-+    }
-+    survey.fullscreen = fullscreen(hwnd);
-+    i32::from(!survey.fullscreen)
++    1
 +}
 +
 +fn inspect(policy: &mut Policy, last_pid: &mut u32) {
 +    unsafe {
-+        let mut survey = Survey::default();
-+        EnumWindows(Some(visible_app), (&mut survey as *mut Survey) as isize);
-+        policy.update_windows(survey, executable);
 +        let hwnd = GetForegroundWindow();
++        let mut survey = Survey::default();
++        if !policy.active && !policy.saved.is_empty() {
++            EnumWindows(Some(visible_app), (&mut survey as *mut Survey) as isize);
++        }
++        policy.update_windows(survey, executable);
 +        if hwnd.is_null() {
 +            return;
 +        }
@@ -566,6 +561,9 @@ index 0000000..b6b05f5
 +            *last_pid = 0;
 +            return;
 +        }
++        // Only the focused window suppresses overlays for fullscreen. An
++        // unfocused game's window still counts for explicit saved app rules.
++        policy.fullscreen = IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && fullscreen(hwnd);
 +        if pid != *last_pid {
 +            policy.foreground(executable(pid).unwrap_or_default());
 +            *last_pid = pid;
@@ -764,6 +762,20 @@ index 0000000..b6b05f5
 +        p.update_windows(Survey { fullscreen: true, ..Survey::default() }, |_| None);
 +        assert!(p.hidden());
 +        p.update_windows(Survey::default(), |_| None);
++        assert!(!p.hidden());
++    }
++
++    #[test]
++    fn background_game_does_not_hide_a_foreground_mail_window() {
++        let mut p = Policy::default();
++        p.foreground("game".into());
++        p.fullscreen = true;
++        assert!(p.hidden());
++        let mut windows = Survey::default();
++        windows.record_window(1, false);
++        windows.record_window(2, false);
++        p.update_windows(windows, |_| Some("game".into()));
++        p.foreground("outlook".into());
 +        assert!(!p.hidden());
 +    }
 +
