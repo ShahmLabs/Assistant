@@ -1,0 +1,122 @@
+--- a/gateway.py
++++ b/gateway.py
+@@ -327,6 +327,8 @@
+                         if body:
+                             return self.error_json(400, 'INVALID_BODY', 'Process listing does not accept a body')
+                         payload = {'models': native.running_models()}
++                        if payload['models']:
++                            payload['awac_resident_epoch'] = True
+                         started = True
+                         return self.reply_json(200, payload)
+                     if native is not None and path.path in NATIVE_EMBEDDING_ROUTES:
+@@ -351,9 +353,10 @@
+                             effort = 'medium'
+                             if model == MODEL_27B and path.path in ('/v1/chat/completions', '/api/chat'):
+                                 effort = request.pop('reasoning_effort', 'medium')
+-                            waiting = native.pending_context(model)
++                            epoch = request.pop('awac_resident_epoch', None)
++                            waiting = native.pending_context(model) if epoch is None else None
+                             if waiting is None:
+-                                port, key, context = routes.enter_context(native.route(model))
++                                port, key, context = routes.enter_context(native.route(model, expected_epoch=epoch))
+                             else:
+                                 context = waiting
+                             raw = generate and request.get('raw') is True
+--- a/native_endpoint.py
++++ b/native_endpoint.py
+@@ -104,12 +104,12 @@
+             raise LookupError('RP changed during admission')
+
+     @contextmanager
+-    def route(self, model, *, require_open=False):
++    def route(self, model, *, require_open=False, expected_epoch=None):
+         cv = self.control.gate.cv
+         with cv:
+             if require_open and (self.control.gate.closed or not self.control.permits()):
+                 raise RuntimeError('Native admission closed while waiting for the model')
+-            backend = self.control.backend(model)
++            backend = self.control.backend(model, expected_epoch=expected_epoch)
+             if model == MODEL_RP:
+                 self._verify_rp(backend)
+             if model == MODEL_27B and (self.large_requested is None or not self.large_requested()):
+--- a/residency_control.py
++++ b/residency_control.py
+@@ -30,8 +30,10 @@
+     def permits(self):
+         return self._profile is not None and super().permits()
+
+-    def backend(self, model):
++    def backend(self, model, *, expected_epoch=None):
+         """Resolve during a gate request so a drain holds the profile stable."""
++        if expected_epoch is not None and (type(expected_epoch) is not int or expected_epoch != self._residency_epoch):
++            raise LookupError('Native residency changed before admission')
+         profile = self._profile
+         if profile is None:
+             raise RuntimeError('Native residency has not been committed')
+--- a/test_native_gateway.py
++++ b/test_native_gateway.py
+@@ -155,7 +155,12 @@
+             self.assertEqual(runner.requests, [('/v1/chat/completions', 'Bearer ' + token,
+                                                 {key: value for key, value in body.items() if key != 'options'})])
+             del body['options']
++            body['awac_resident_epoch'] = 2
++            self.assertEqual(request('/v1/chat/completions')[0], 503)
++            body['awac_resident_epoch'] = 1
+             self.assertEqual(request('/v1/chat/completions')[1]['model'], MODEL_4B)
++            self.assertNotIn('awac_resident_epoch', runner.requests[-1][2])
++            del body['awac_resident_epoch']
+             chat_body = dict(body)
+             del body['messages']
+             body.update(prompt='Reply ready.', system='Answer briefly.')
+@@ -193,7 +198,7 @@
+         token = 'e' * 64
+         active_large_lease = True
+         endpoint = NativeEndpoint(runtime.server_port, token, 32768)
+-        endpoints = NativeChatEndpoints(control, {'rtx-4b': endpoint, 'rtx-27b': endpoint, 'intel-4b': endpoint},
++        endpoints = NativeChatEndpoints(control, {'rtx-4b': endpoint, 'rtx-27b': endpoint, 'rtx-4b-small': endpoint},
+                                         large_requested=lambda: active_large_lease)
+         data_key = 'b' * 64
+         gateway = Gateway(control.gate, ('127.0.0.1', 1), native_chat=endpoints, data_key=data_key)
+@@ -205,11 +210,15 @@
+             body = {'model': MODEL_4B, 'messages': [{'role': 'user', 'content': 'Reply ready.'}],
+                     'stream': False}
+
+-            def chat(key=data_key):
++            def chat(key=data_key, epoch=None):
+                 conn = http.client.HTTPConnection(*gateway.server_address, timeout=5)
+                 try:
+-                    conn.request('POST', '/api/chat', json.dumps(body),
+-                                 {'Authorization': 'Bearer ' + key} if key else {})
++                    headers = {'Authorization': 'Bearer ' + key} if key else {}
++                    if epoch is not None:
++                        payload = dict(body, awac_resident_epoch=epoch)
++                    else:
++                        payload = body
++                    conn.request('POST', '/api/chat', json.dumps(payload), headers)
+                     result = conn.getresponse()
+                     return result.status, json.loads(result.read())
+                 finally:
+@@ -246,9 +255,9 @@
+             def load(profile, progress):
+                 nonlocal active_large_lease
+                 self.assertEqual(profile, 'large')
+-                command('handoff_residency', residency_epoch=4, profile='intel')
++                command('handoff_residency', residency_epoch=4, profile='compact')
+                 active_large_lease = True
+-                command('handoff_residency', residency_epoch=5, profile='large')
++                return command('handoff_residency', residency_epoch=5, profile='large')
+
+             requests = ResidencyRequests(load, control.permits)
+             self.addCleanup(requests.close)
+@@ -259,7 +268,11 @@
+             body['messages'] = messages
+             self.assertEqual(chat(None)[0], 401)
+             self.assertEqual(requests.status()['state'], 'unloaded')
++            self.assertEqual(chat(epoch=3)[1]['code'], 'MODEL_NOT_RESIDENT')
++            self.assertEqual(requests.status()['state'], 'unloaded')
+             self.assertEqual(chat()[0], 200)
++            self.assertEqual(chat(epoch=3)[1]['code'], 'MODEL_NOT_RESIDENT')
++            self.assertEqual(chat(epoch=5)[0], 200)
+             self.assertEqual(requests.status()['state'], 'loaded')
+             body['model'] = MODEL_4B
+             self.assertEqual(chat()[0], 200)

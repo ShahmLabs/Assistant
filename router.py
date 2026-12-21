@@ -134,8 +134,10 @@ def choose(body):
         need.add('vision')
     with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=httpx.Timeout(12, connect=4)) as client:
         def resident():
-            return {m['name']: m for m in client.get('/api/ps').raise_for_status().json()['models']}
-        models = resident()
+            status = client.get('/api/ps').raise_for_status().json()
+            return {m['name']: m for m in status['models']}, status.get('awac_resident_epoch') is True
+        body.pop('awac_resident_epoch', None)
+        models, guarded = resident()
         for size in ('27b', '4b'):
             name = MODELS[size]
             row = models.get(name)
@@ -149,7 +151,12 @@ def choose(body):
             if not fits_context(body, row['context_length'], 'vision' in need):
                 continue
             info = client.post('/api/show', json={'model': name}).raise_for_status().json()
-            if need.issubset(info['capabilities']) and resident().get(name) == row:
+            if not need.issubset(info['capabilities']):
+                continue
+            current, supported = resident()
+            if current.get(name) == row and supported == guarded:
+                if guarded:
+                    body['awac_resident_epoch'] = row['residency_epoch']
                 return row, None
     return None, 'no compatible resident model with sufficient context and lease time'
 
@@ -207,7 +214,7 @@ async def chat(request):
         if not row:
             return fail(reason)
         body['model'] = row['name']
-        event.update(model=row['name'], epoch=row['residency_epoch'])
+        event.update(model=row['name'], epoch=row['residency_epoch'], guarded='awac_resident_epoch' in body)
         for field in ('store', 'metadata', 'user', 'service_tier', 'reasoning_effort'):
             body.pop(field, None)
         if await request.is_disconnected():

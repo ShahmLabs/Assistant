@@ -70,10 +70,10 @@ class RoutingTests(unittest.TestCase):
         self.body = {'messages': [{'role': 'user', 'content': 'Test'}], 'max_tokens': 512}
         self.capabilities = ['completion', 'tools', 'vision']
 
-    def choose(self):
+    def choose(self, guarded=False):
         def handle(req):
             if req.url.path == '/api/ps':
-                return httpx.Response(200, json={'models': self.rows})
+                return httpx.Response(200, json={'models': self.rows, 'awac_resident_epoch': guarded})
             self.assertEqual(req.url.path, '/api/show')
             caps = self.capabilities if self.large['name'].encode() in req.content else ['completion', 'tools']
             return httpx.Response(200, json={'capabilities': caps})
@@ -86,6 +86,14 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.choose(), self.large)
         self.large['expires_at'] = '2000-01-01T00:00:00Z'
         self.assertEqual(self.choose(), self.small)
+
+    def test_epoch_is_selected_by_router_and_only_sent_to_supporting_gateways(self):
+        self.body['awac_resident_epoch'] = 1
+        self.large['residency_epoch'] = 42
+        self.assertEqual(self.choose(guarded=True), self.large)
+        self.assertEqual(self.body['awac_resident_epoch'], 42)
+        self.assertEqual(self.choose(), self.large)
+        self.assertNotIn('awac_resident_epoch', self.body)
 
     def test_split_profile_context(self):
         self.rows.remove(self.large)
