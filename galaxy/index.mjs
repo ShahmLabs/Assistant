@@ -51,11 +51,14 @@ export function bridge(api, binding, isConnected) {
   }});
   api.registerTool(ctx=>({
     name:'galaxy_control',
-    description:'Open apps by package or navigate the paired Galaxy through Termux. Use status before UI actions. Only plain non-sensitive text.',
+    description:'Read the live foreground Android package with status. Open apps or navigate the paired Galaxy. Check status before and after actions. Only plain non-sensitive text.',
     parameters,
     async execute(_id,params,signal) {
-      const direct=ctx.conversationReadOrigin==='direct-operator' || ctx.messageChannel==='webchat';
-      if (!direct || ctx.backgroundRun || ctx.conversationReadOrigin==='delegated' || ctx.memoryFlush)
+      // Gateway chat tools run as delegated reads even for authenticated, interactive owners.
+      const chat=ctx.messageChannel==='webchat' && ctx.senderIsOwner===true && !!ctx.requesterSenderId;
+      const direct=ctx.conversationReadOrigin==='direct-operator';
+      if (!(chat || direct) || ctx.backgroundRun || ctx.memoryFlush ||
+          (ctx.inputProvenance && ctx.inputProvenance.kind!=='external_user') || ctx.inputProvenance?.sourceTool==='sessions_send')
         throw Error('Use a signed-in OpenClaw chat.');
       if (!validate(params)) throw Error('Invalid Android parameters.');
       if (busy) throw Error('Another Android action is in progress.');

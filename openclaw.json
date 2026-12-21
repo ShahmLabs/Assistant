@@ -75,7 +75,7 @@
         "args": ["-NoProfile", "-NonInteractive", "-File", "D:/Projects/Assistant/speech.ps1", "Transcribe", "{{AttachmentPath}}"]
       }]
     },
-    "toolSearch": {"mode":"tools","exclude":[{"source":"openclaw","name":"get_goal"},{"source":"openclaw","name":"update_goal"},{"source":"openclaw","name":"memory_search"},{"source":"openclaw","name":"memory_get"},{"source":"openclaw","name":"session_status"}]},
+    "toolSearch": {"mode":"tools","exclude":[{"source":"openclaw","name":"galaxy_control"},{"source":"openclaw","name":"get_goal"},{"source":"openclaw","name":"update_goal"},{"source":"openclaw","name":"memory_search"},{"source":"openclaw","name":"memory_get"},{"source":"openclaw","name":"session_status"}]},
     "allow": ["group:fs","skills_search","skills_read","memory_search","memory_get","exec","process","browser","nodes","galaxy_control","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
     "fs": {"workspaceOnly": true}, "elevated": {"enabled": false},
     "exec": {"mode": "ask","timeoutSeconds": 90},
