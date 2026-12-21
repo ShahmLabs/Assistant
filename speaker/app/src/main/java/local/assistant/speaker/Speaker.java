@@ -10,7 +10,7 @@ import java.net.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class Speaker extends Service {
-    private static final String ENDPOINT = "https://pc.example.invalid:9446/plugins/awac-voice/reply";
+    static final String BASE = "https://pc.example.invalid:9446/plugins/awac-voice/";
     static volatile String status = "Disabled";
     static volatile boolean running;
     static volatile String lastMic = "";
@@ -58,7 +58,7 @@ public class Speaker extends Service {
         String key=getSharedPreferences("private",0).getString("key","");
         while (!closed) {
             try {
-                HttpURLConnection c=(HttpURLConnection)new URL(ENDPOINT).openConnection();
+                HttpURLConnection c=(HttpURLConnection)new URL(BASE+"reply").openConnection();
                 request=c;
                 c.setConnectTimeout(9000);
                 c.setReadTimeout(60000);
@@ -149,7 +149,7 @@ public class Speaker extends Service {
             HttpURLConnection c=null;
             try {
                 if (closed || player!=track || silent.get()) return;
-                c=(HttpURLConnection)new URL(ENDPOINT.replace("/reply","/interrupt")).openConnection();
+                c=(HttpURLConnection)new URL(BASE+"interrupt").openConnection();
                 c.setConnectTimeout(2000);
                 c.setReadTimeout(4500);
                 c.setInstanceFollowRedirects(false);

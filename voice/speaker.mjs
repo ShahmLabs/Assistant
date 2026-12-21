@@ -30,9 +30,14 @@ export function registerSpeaker(api, speech, phrases) {
   const apk = join(dir,'../packages/WakeSpeaker.apk');
   let delivered = Date.now(), primed = delivered, active = false, lastStandby = 0;
   api.registerHttpRoute({ path: path + '/app.apk', auth:'plugin', handler(req,res) {
-    if (req.method !== 'GET') return res.writeHead(405).end();
+    if (req.method === 'HEAD') {
+      const code = readFileSync(apk + '.version','utf8').trim();
+      res.writeHead(200, {'X-Version-Code':code,'Cache-Control':'no-store'}).end();
+      return true;
+    }
+    if (req.method !== 'GET') { res.writeHead(405).end(); return true; }
     res.writeHead(200, {'Content-Type':'application/vnd.android.package-archive',
-      'Content-Length':statSync(apk).size,'Content-Disposition':'attachment; filename="WakeSpeaker.apk"'});
+      'Cache-Control':'no-store','Content-Length':statSync(apk).size,'Content-Disposition':'attachment; filename="WakeSpeaker.apk"'});
     createReadStream(apk).on('error',()=>res.destroy()).pipe(res);
     return true;
   }});

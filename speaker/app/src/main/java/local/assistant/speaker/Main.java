@@ -6,7 +6,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import android.text.InputType;
 import android.view.View;
 import android.widget.*;
@@ -81,7 +84,58 @@ public class Main extends Activity {
         });
         add(levels,6);
         diagnostic=label("",14,0xff8be3c4,8);
+        Button update = new Button(this);
+        update.setAllCaps(false);
+        update.setText("Check for updates on PC");
+        update.setOnClickListener(v -> checkUpdate(update));
         label("During playback, say “stop” or tap Silence in the notification. During replies, short voice clips go to your PC over Tailscale to check for stop commands. Audio is not saved.",14,0xffaab1ba,24);
+        add(update,16);
+    }
+
+    private void checkUpdate(Button button) {
+        button.setEnabled(false);
+        button.setText("Checking PC…");
+        new Thread(() -> {
+            HttpURLConnection connection = null;
+            String url = Speaker.BASE + "app.apk";
+            try {
+                long installed = getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();
+                connection = (HttpURLConnection)new URL(url).openConnection();
+                connection.setRequestMethod("HEAD");
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(5000);
+                connection.setReadTimeout(5000);
+                connection.setUseCaches(false);
+                if (connection.getResponseCode()!=200) throw new java.io.IOException();
+                long latest = Long.parseLong(connection.getHeaderField("X-Version-Code"));
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    button.setEnabled(true);
+                    button.setText("Check for updates on PC");
+                    if (latest <= installed) {
+                        Toast.makeText(this,"Wake Speaker is up to date",Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    new android.app.AlertDialog.Builder(this).setTitle("Update Wake Speaker?")
+                        .setMessage("Download the APK from your PC. Confirm the update in Android, then enable the speaker again.")
+                        .setNegativeButton("Later",null)
+                        .setPositiveButton("Download",(d,w) -> {
+                            try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }
+                            catch (android.content.ActivityNotFoundException e) {
+                                Toast.makeText(this,"No browser available",Toast.LENGTH_SHORT).show();
+                            }
+                        }).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    button.setEnabled(true);
+                    button.setText("Check updates again");
+                    Toast.makeText(this,"Check Tailscale and the PC connection",Toast.LENGTH_LONG).show();
+                });
+            } finally {
+                if (connection!=null) connection.disconnect();
+            }
+        }).start();
     }
     private void begin() {
         String code = key.getText().toString().trim().replace(" ","").toLowerCase(java.util.Locale.ROOT);
