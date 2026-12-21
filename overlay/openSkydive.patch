@@ -376,10 +376,10 @@ index f025565..c9dddff 100644
  
 diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
 new file mode 100644
-index 0000000..6313a0d
+index 0000000..0e4561c
 --- /dev/null
 +++ b/src-tauri/src/floating.rs
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,439 @@
 +//! Windows foreground policy and motion for the single overlay window.
 +use super::*;
 +use std::{collections::BTreeSet, fs, time::Duration};
@@ -592,10 +592,10 @@ index 0000000..6313a0d
 +    motion.reduced = reduced;
 +}
 +
-+fn reveal(bar: &WebviewWindow) {
++fn set_visible(bar: &WebviewWindow, visible: bool) {
 +    if let Ok(handle) = bar.hwnd() {
 +        unsafe {
-+            ShowWindow(handle.0, SW_SHOWNOACTIVATE);
++            ShowWindow(handle.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
 +        }
 +    }
 +}
@@ -612,7 +612,7 @@ index 0000000..6313a0d
 +            let hide = p.hidden();
 +            drop(p);
 +            if state.hidden.swap(hide, Ordering::Relaxed) != hide
-+                || (hide && bar.is_visible().unwrap_or(false))
++                || (hide && bar.hwnd().is_ok_and(|h| unsafe { IsWindowVisible(h.0) != 0 }))
 +            {
 +                let handle = app.clone();
 +                let _ = app.run_on_main_thread(move || {
@@ -625,10 +625,8 @@ index 0000000..6313a0d
 +                            ink: Some(marks.ink),
 +                        },
 +                    );
-+                    if hide {
-+                        hide_bar(handle);
-+                    } else if let Some(win) = window(&handle, BAR) {
-+                        reveal(&win);
++                    if let Some(win) = window(&handle, BAR) {
++                        set_visible(&win, !hide);
 +                    }
 +                });
 +            }
@@ -657,7 +655,7 @@ index 0000000..6313a0d
 +            if position != Some(point) {
 +                let _ = bar.set_position(LogicalPosition::new(point.0.round(), point.1.round()));
 +                if position.is_none() {
-+                    reveal(&bar);
++                    set_visible(&bar, true);
 +                }
 +                position = Some(point);
 +            }
