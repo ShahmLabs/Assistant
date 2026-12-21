@@ -33,7 +33,7 @@ On one short prompt, native model time to visible text was 103–131 ms versus 9
 
 ## Inbox access
 
-The runtime inspection reported inbox-review loaded with the before_tool_call hook at priority 50. Direct policy checks passed for read access, guarded clicks, typing, Enter, blocking script execution, unrelated navigation and normal handling of the separate default profile. Verification of account sign-ins and live approval delivery remains separate. No messages sent.
+The runtime inspection reported inbox-review loaded with the before_tool_call hook at priority 50. Direct policy checks passed for read access, guarded clicks, typing, Enter, blocking script execution, unrelated navigation and normal handling of the separate default profile. The visible profile loaded the WhatsApp chat list and Outlook message list. Search and compose controls were present on both. The selected Google account offered Gmail enrollment. An existing Gmail inbox still needs to be selected. A direct gateway browser click required approval and unrelated navigation was blocked. Live approval delivery remains unverified. No messages sent.
 
 ## Desktop request sizing
 

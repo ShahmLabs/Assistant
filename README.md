@@ -73,15 +73,18 @@ Keep Forward Notification Events off under Settings → Notifications. Forwardin
 
 ## Inbox access
 
-Use the isolated inbox browser profile on port 18801. Outlook.com, Gmail and WhatsApp Web are browser sessions and will not appear as native OpenClaw channels. To authenticate, check that the profile is stopped with `openclaw browser --browser-profile inbox status`. Then run this in PowerShell 7.
+Use the isolated inbox browser profile on port 18801. Outlook.com, Gmail and WhatsApp Web are browser sessions and will not appear as native OpenClaw channels. Start the visible managed browser from PowerShell 7. Use the same profile for sign-in and searches.
 
 ```powershell
-& 'D:/AI/Assistant/packages/browser/chromium-1248/chrome-win64/chrome.exe' '--user-data-dir=D:/AI/Assistant/state/browser/inbox/user-data' --no-first-run --disable-sync https://outlook.live.com/mail/ https://mail.google.com/ https://web.whatsapp.com/
+openclaw browser --browser-profile inbox start
+openclaw browser --browser-profile inbox open https://outlook.live.com/mail/
+openclaw browser --browser-profile inbox open https://mail.google.com/
+openclaw browser --browser-profile inbox open https://web.whatsapp.com/
 ```
 
-1. Sign into personal Outlook.com in the first tab and Gmail in the second.
+1. Sign into personal Outlook.com in the first tab and Gmail in the second. If Google offers to add Gmail, switch to an account with an existing inbox.
 2. On the Galaxy use WhatsApp → Linked devices → Link a device and scan the third tab's QR code.
-3. Close the browser before asking OpenClaw to search. Keep the profile private. Signing out of the websites or unlinking the device revokes access.
+3. Leave the managed window open for verification. Keep the profile private. Signing out of the websites or unlinking the device revokes access.
 4. Ask for a search and a draft in chat. Check recipients and content yourself before approving a send.
 
 The inbox-review plugin requests one-time approval for browser interactions such as clicks, typing and key presses. This includes some searches. The hook covers agent browser calls targeting the inbox profile. It does not police manual browser use, privileged gateway administration, approved shell commands or other desktop tools. Local openSkydive Auto skips step approvals. Never delegate inbox sends to Auto.
