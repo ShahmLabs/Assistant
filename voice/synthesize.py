@@ -1,4 +1,5 @@
 """CPU speech worker. Only the AWAC adapter owns these pipes and the idle timeout."""
+from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 import io
 from pathlib import Path
@@ -15,8 +16,15 @@ assets = Path("D:/AI/Assistant/packages/speech")
 options = ort.SessionOptions()
 options.intra_op_num_threads = 6
 options.inter_op_num_threads = 1
-session = ort.InferenceSession(str(assets / "kokoro-v1.0.onnx"), options,
-                               providers=["CPUExecutionProvider"])
+
+
+class SpeechSession(ort.InferenceSession):
+    def run(self, output_names, input_feed, run_options=None):
+        return super().run(output_names, input_feed, run_options or self.phrase)
+
+
+session = SpeechSession(str(assets / "kokoro-v1.0.onnx"), options,
+                        providers=["CPUExecutionProvider"])
 engine = Kokoro.from_session(session, str(assets / "voices-v1.0.bin"))
 
 
@@ -68,9 +76,8 @@ def convert(mode, data):
         return wav.getvalue()
 
 
-while header := sys.stdin.buffer.read(5):
-    mode, size = struct.unpack('<cI', header)
-    data = sys.stdin.buffer.read(size)
+def reply(mode, data, phrase):
+    session.phrase = phrase
     try:
         output = convert(mode, data)
     except Exception:
@@ -78,3 +85,18 @@ while header := sys.stdin.buffer.read(5):
     sys.stdout.buffer.write(struct.pack('<I', len(output)))
     sys.stdout.buffer.write(output)
     sys.stdout.buffer.flush()
+
+
+# The router sends one request at a time. Keep the pipe responsive to cancellation
+# while ONNX runs, then acknowledge with the usual length-prefixed reply.
+with ThreadPoolExecutor(max_workers=1) as worker:
+    active = None
+    while header := sys.stdin.buffer.read(5):
+        mode, size = struct.unpack('<cI', header)
+        data = sys.stdin.buffer.read(size)
+        if mode == b'X':
+            if active is not None:
+                active.terminate = True
+            continue
+        active = ort.RunOptions()
+        worker.submit(reply, mode, data, active)

@@ -359,8 +359,9 @@ async def speech(request):
     start = time.monotonic()
     event = dict(owner='speech', operation=mode, id=uuid.uuid4().hex, time=time.time(), result='failed')
     try:
-        # CPU playback may overlap the assistant stream already holding the GPU queue.
-        stream = assistant_stream if mode in ('audio', 'prime') else None
+        # A spoken stop must be recognized before the ongoing answer finishes.
+        short_clip = mode == 'listen' and len(data) <= 2 * 24000 * 2
+        stream = assistant_stream if short_clip or mode in ('audio', 'prime') else None
         try:
             gate = None if stream else await admit(request)
         except (TimeoutError, ConnectionAbortedError):
@@ -385,12 +386,16 @@ async def speech(request):
                     await asyncio.wait([work], timeout=0.25)
                     if await request.is_disconnected():
                         event['result'] = 'cancelled'
+                        if mode in ('audio', 'speak') and not work.done() and speech_worker:
+                            # Consume this phrase's reply before releasing the pipe to the next turn.
+                            speech_worker.stdin.write(b'X' + bytes(4))
+                            await asyncio.wait([work], timeout=0.65)
                         return Response(status_code=499)
                 output = work.result()
         finally:
             if not work.done():
                 work.cancel()
-                await asyncio.gather(work, return_exceptions=True)
+            await asyncio.gather(work, return_exceptions=True)
         if not output or (mode == 'speak' and not output.startswith(b'RIFF')):
             return Response(status_code=502)
         event['result'] = 'ok'

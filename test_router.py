@@ -1,7 +1,7 @@
 """Policy checks using recorded AWAC response shapes without loading weights."""
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
@@ -64,6 +64,49 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                     response = await job
                 self.assertEqual(response.status_code, 200)
                 self.assertFalse(router.speech_line)
+
+    async def test_short_voice_interrupt_during_native_stream(self):
+        app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
+        ticket = asyncio.Event()
+        router.line.append(ticket)
+        self.addCleanup(router.line.remove, ticket)
+        with patch.object(router, 'assistant_stream', ticket), \
+                patch.object(router, 'log'), patch.object(router, 'awac_status', return_value={}), \
+                patch.object(router, 'admission_blocker', return_value=None) as guard, \
+                patch.object(router, 'convert_speech', return_value=b'Stop.'):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
+                                         headers={'Authorization': router.keys['assistant']}) as client:
+                response = await asyncio.wait_for(client.post('/v1/speech/listen', content=bytes(48000)), 2)
+            self.assertEqual(response.text, 'Stop.')
+            guard.assert_called_once_with({}, own_stream=True)
+            self.assertEqual(list(router.line), [ticket])
+
+    async def test_cancel_synthesis_drains_worker_before_reuse(self):
+        worker = Mock(returncode=None)
+        cancelled = asyncio.Event()
+        drained = []
+        worker.stdin.write.side_effect = lambda _: cancelled.set()
+
+        async def synthesize(mode, data):
+            await cancelled.wait()
+            drained.append(len(router.speech_line))
+            return b''
+
+        async def body():
+            yield b'cancel this phrase'
+
+        request = Mock(path_params={'mode': 'audio'}, headers={'authorization': router.keys['assistant']})
+        request.stream = body
+        request.is_disconnected = AsyncMock(side_effect=[False, False, True])
+        with patch.object(router, 'log'), patch.object(router, 'speech_worker', worker), \
+                patch.object(router, 'awac_status', return_value={}), \
+                patch.object(router, 'admission_blocker', return_value=None), \
+                patch.object(router, 'convert_speech', side_effect=synthesize):
+            response = await router.speech(request)
+        self.assertEqual(response.status_code, 499)
+        self.assertEqual(drained, [1])
+        worker.stdin.write.assert_called_once_with(b'X' + bytes(4))
+        self.assertFalse(router.speech_line)
 
     async def test_fifo_limit_and_cancel(self):
         request = AsyncMock()
