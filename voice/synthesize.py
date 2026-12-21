@@ -1,21 +1,60 @@
-"""One CPU-only Kokoro synthesis job owned by the AWAC adapter."""
+"""CPU speech worker. Only the AWAC adapter owns these pipes and the idle timeout."""
 import io
 from pathlib import Path
+import re
+import struct
 import sys
 
+import numpy as np
 import onnxruntime as ort
+import sherpa_onnx
 import soundfile
 from kokoro_onnx import Kokoro
 
 assets = Path("D:/AI/Assistant/packages/speech")
+model = assets / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+    *(str(model / name) for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
+    num_threads=6, model_type="nemo_transducer", provider="cpu")
 options = ort.SessionOptions()
-options.intra_op_num_threads = 4
+options.intra_op_num_threads = 6
 options.inter_op_num_threads = 1
 session = ort.InferenceSession(str(assets / "kokoro-v1.0.onnx"), options,
                                providers=["CPUExecutionProvider"])
 engine = Kokoro.from_session(session, str(assets / "voices-v1.0.bin"))
-text = sys.stdin.buffer.read().decode("utf-8").strip()
-samples, rate = engine.create(text, voice="af_heart", speed=1.03)
-with io.BytesIO() as wav:
-    soundfile.write(wav, samples, rate, format="WAV", subtype="PCM_16")
-    sys.stdout.buffer.write(wav.getvalue())
+
+
+def convert(mode, data):
+    if mode == b'W':
+        return b'ready'
+    if mode in (b'T', b'P'):
+        if mode == b'P':
+            samples = np.frombuffer(data, dtype='<i2').astype('float32') / 32768
+            rate = 24000
+        else:
+            samples, rate = soundfile.read(io.BytesIO(data), dtype='float32')
+        stream = recognizer.create_stream()
+        stream.accept_waveform(rate, samples)
+        recognizer.decode_stream(stream)
+        text = re.sub(r'\bOpen Code\b', 'OpenCode', stream.result.text.strip())
+        return text.encode('utf-8')
+    text = data.decode("utf-8").strip()
+    samples, rate = engine.create(text, voice="af_heart", speed=1.03)
+    if mode == b'A':
+        assert rate == 24000
+        return (np.clip(samples, -1, 1) * 32767).astype('<i2').tobytes()
+    with io.BytesIO() as wav:
+        soundfile.write(wav, samples, rate, format="WAV", subtype="PCM_16")
+        return wav.getvalue()
+
+
+while header := sys.stdin.buffer.read(5):
+    mode, size = struct.unpack('<cI', header)
+    data = sys.stdin.buffer.read(size)
+    try:
+        output = convert(mode, data)
+    except Exception:
+        output = b''
+    sys.stdout.buffer.write(struct.pack('<I', len(output)))
+    sys.stdout.buffer.write(output)
+    sys.stdout.buffer.flush()

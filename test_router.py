@@ -100,6 +100,18 @@ class RoutingTests(unittest.TestCase):
         self.body['messages'][0]['content'] = [{'type': 'image_url'}]
         self.assertIsNone(self.choose())
 
+    def test_native_images_require_vision_and_native_output_counts_toward_context(self):
+        self.body = {'messages': [{'role': 'user', 'content': 'Test', 'images': ['image']}],
+                     'options': {'num_predict': 512}}
+        self.assertEqual(self.choose(), self.large)
+        self.capabilities = ['completion']
+        self.assertIsNone(self.choose())
+        del self.body['messages'][0]['images']
+        self.rows.remove(self.large)
+        self.assertEqual(self.choose(), self.small)
+        self.body['options']['num_predict'] = 16384
+        self.assertIsNone(self.choose())
+
     def test_contention(self):
         self.status['storage']['gateway']['active'] = 1
         self.assertIsNone(self.choose())

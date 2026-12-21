@@ -1,50 +1,41 @@
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const speech = 'D:/Projects/Assistant/speech.ps1';
-const pwsh = 'C:/Program Files/PowerShell/7/pwsh.exe';
-const ffmpeg = join(process.env.LOCALAPPDATA, 'Microsoft/WinGet/Links/ffmpeg.exe');
 const format = { encoding: 'pcm16', sampleRateHz: 24000, channels: 1 };
-const ready = () => [speech, pwsh, ffmpeg].every(existsSync);
+const ready = () => !!process.env.AWAC_ASSISTANT_KEY;
 
-function pipe(program, args, input, signal) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { windowsHide: true, signal, timeout: 60000,
-      stdio: ['pipe', 'pipe', 'ignore'] });
-    const data = [];
-    child.stdout.on('data', chunk => data.push(chunk));
-    child.once('error', reject);
-    child.stdin.on('error', reject);
-    child.once('close', code => code === 0 ? resolve(Buffer.concat(data)) : reject(new Error('Local speech conversion failed')));
-    child.stdin.end(input);
+async function speech(mode, body, signal) {
+  const response = await fetch('http://127.0.0.1:18791/v1/speech/' + mode, {
+    method: 'POST', body, signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+    headers: { Authorization: 'Bearer ' + process.env.AWAC_ASSISTANT_KEY },
   });
+  if (!response.ok) throw new Error('Local speech unavailable');
+  return mode === 'listen' ? (await response.text()).trim() : Buffer.from(await response.arrayBuffer());
 }
 
-async function convert(mode, input, signal) {
-  const folder = await mkdtemp('D:/AI/Assistant/state/tmp/voice-');
-  const wav = join(folder, 'turn.wav');
-  const command = ['-NoProfile', '-NonInteractive', '-File', speech, mode, wav];
-  const pcm = ['-f', 's16le', '-ar', '24000', '-ac', '1'];
-  try {
-    if (mode === 'Transcribe') {
-      await pipe(ffmpeg, ['-v', 'error', ...pcm, '-i', 'pipe:0', wav], input, signal);
-      return (await pipe(pwsh, command, null, signal)).toString('utf8').trim();
-    }
-    await pipe(pwsh, command, input, signal);
-    return await pipe(ffmpeg, ['-v', 'error', '-i', wav, ...pcm, 'pipe:1'], null, signal);
-  } finally {
-    await rm(folder, { recursive: true, force: true });
+// Generate the next phrase while the current one plays.
+function phrases(text) {
+  const parts = [];
+  while (text.length > 68) {
+    const limit = parts.length ? 78 : 62;
+    if (text.length <= limit) break;
+    const prefix = text.slice(0, limit);
+    const end = prefix.search(/(?<=[.!?])\s/);
+    const cut = end >= 34 ? end : prefix.lastIndexOf(' ');
+    if (cut < 1) break;
+    parts.push(text.slice(0, cut));
+    text = text.slice(cut).trimStart();
   }
+  parts.push(text);
+  return parts;
 }
 
 export function createBridge(req) {
   let connected = false;
   let turn;
   let speaking = false;
+  let noise = 100, started = 0;
+  const lifetime = new AbortController();
   function interrupt() {
     if (!speaking) return;
     speaking = false;
@@ -63,7 +54,7 @@ export function createBridge(req) {
     const signal = current.signal;
     const responseId = randomUUID();
     try {
-      const prompt = typeof input === 'string' ? input : await convert('Transcribe', input, signal);
+      const prompt = typeof input === 'string' ? input : await speech('listen', input, signal);
       if (!prompt || signal.aborted) return;
       req.onTranscript?.('user', prompt, true);
       req.onEvent?.({ direction: 'server', type: 'response.created', responseId });
@@ -71,14 +62,32 @@ export function createBridge(req) {
       signal.throwIfAborted();
       if (text) {
         req.onTranscript?.('assistant', text, true);
-        const audio = await convert('Speak', text.slice(0, 1600), signal);
-        signal.throwIfAborted();
-        speaking = true;
-        for (let i = 0; i < audio.length; i += 2400) {
-          const chunk = audio.subarray(i, i + 2400);
-          req.onAudio(chunk, { itemId: responseId });
-          await wait(chunk.length / 48, undefined, { signal });
+        const parts = phrases(text.slice(0, 1600));
+        let next = speech('audio', parts[0], signal);
+        let deadline = 0;
+        for (const [index] of parts.entries()) {
+          const audio = await next;
+          signal.throwIfAborted();
+          if (index + 1 < parts.length) {
+            next = speech('audio', parts[index + 1], signal);
+            next.catch(() => {}); // Cancellation may happen before the next await.
+          }
+          if (!speaking) {
+            speaking = true;
+            started = performance.now();
+            deadline = started;
+          }
+          // 240 ms of jitter headroom. Pace against elapsed time, not timer count.
+          deadline = Math.max(deadline, performance.now());
+          for (let i = 0; i < audio.length; i += 2400) {
+            const chunk = audio.subarray(i, i + 2400);
+            req.onAudio(chunk, { itemId: responseId });
+            deadline += chunk.length / 48;
+            const delay = deadline - performance.now() - 240;
+            if (delay > 0) await wait(delay, undefined, { signal });
+          }
         }
+        await wait(Math.max(0, deadline - performance.now()), undefined, { signal });
         speaking = false;
       }
       req.onResponseDone?.({ status: 'completed', responseId });
@@ -98,37 +107,49 @@ export function createBridge(req) {
       if (typeof req.runAgentConsult !== 'function') throw new Error('AWAC Talk requires the gateway agent-consult brain');
       if (req.audioFormat && req.audioFormat.encoding !== 'pcm16') throw new Error('AWAC Talk requires PCM16');
       connected = true;
+      void speech('warm', '1', lifetime.signal).catch(() => {});
       req.onReady?.();
     },
     isConnected: () => connected,
     handlesInputAudioBargeIn: true,
-    handleBargeIn: interrupt,
+    handleBargeIn(options) {
+      if (options?.force) interrupt();
+    },
     sendUserMessage: text => void respond(text),
     sendAudio(audio) {
       if (!connected || (turn && !speaking) || audio.length < 2) return;
-      let energy = 0;
-      for (let i = 0; i + 1 < audio.length; i += 2) energy += audio.readInt16LE(i) ** 2;
-      const loud = energy * 2 > audio.length * 380 ** 2;
-      frames.push(Buffer.from(audio));
-      total += audio.length;
-      if (loud) {
-        voiced += audio.length;
-        silence = 0;
-        if (speaking && voiced >= 8640) interrupt();
-      } else {
-        silence += audio.length;
-        if (speaking && silence >= 4800) voiced = 0;
-      }
-      // 48 bytes per ms. Keep a short lead-in and allow one bounded utterance.
-      if (!voiced) {
-        while (total > 12000 && frames.length > 1) total -= frames.shift().length;
-      } else if (silence >= 57600 || total >= 1440000) {
-        if (voiced >= 7680) void respond(Buffer.concat(frames));
-        reset();
+      // Evaluate at most 20 ms at a time, regardless of network packet size.
+      for (let i = 0; i < audio.length; i += 960) {
+        const frame = audio.subarray(i, i + 960);
+        let energy = 0;
+        for (let j = 0; j + 1 < frame.length; j += 2) energy += frame.readInt16LE(j) ** 2;
+        const rms = Math.sqrt(energy * 2 / frame.length);
+        if (!speaking && !voiced && rms < 900) noise += 0.05 * (rms - noise);
+        const loud = speaking
+          ? performance.now() - started >= 320 && rms > Math.max(1100, noise * 4)
+          : rms > Math.max(320, noise * 2.5);
+        frames.push(Buffer.from(frame));
+        total += frame.length;
+        if (loud) {
+          voiced += frame.length;
+          silence = 0;
+          if (speaking && voiced >= 480 * 48) interrupt();
+        } else {
+          silence += frame.length;
+          if (speaking && silence >= 100 * 48) voiced = 0;
+        }
+        if (!voiced) {
+          while (total > 12000 && frames.length > 1) total -= frames.shift().length;
+        } else if (silence >= 640 * 48 || total >= 1440000) {
+          if (!speaking && voiced >= 7680) void respond(Buffer.concat(frames));
+          reset();
+          if (turn && !speaking) return;
+        }
       }
     },
     close() {
       connected = false;
+      lifetime.abort();
       speaking = false;
       turn?.abort();
       reset();

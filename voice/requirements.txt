@@ -12,5 +12,7 @@ packaging==26.4
 phonemizer==3.6.0
 protobuf==7.37.1
 pycparser==3.12
+sherpa-onnx==2.0.4
+sherpa-onnx-core==2.0.4
 soundfile==0.14.0
 typing-extensions==4.16.0

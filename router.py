@@ -10,7 +10,6 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
 import subprocess
-import tempfile
 import time
 import uuid
 
@@ -85,7 +84,7 @@ def fits_context(body, context, vision):
     # or 4K. Admit short text conservatively without loading a tokenizer.
     if context >= 32768:
         return True
-    output = body.get('max_completion_tokens') or body.get('max_tokens')
+    output = body.get('max_completion_tokens') or body.get('max_tokens') or body.get('options', {}).get('num_predict')
     if vision or not isinstance(output, int) or output <= 0:
         return False
     size = len(json.dumps(body, ensure_ascii=False).encode())
@@ -130,8 +129,8 @@ def choose(body):
     need = {'completion'}
     if body.get('tools'):
         need.add('tools')
-    if any(isinstance(m.get('content'), list) and any(p.get('type') == 'image_url'
-           for p in m['content']) for m in body['messages']):
+    if any(m.get('images') or (isinstance(m.get('content'), list) and any(
+            p.get('type') == 'image_url' for p in m['content'])) for m in body['messages']):
         need.add('vision')
     with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=httpx.Timeout(12, connect=4)) as client:
         def resident():
@@ -158,7 +157,8 @@ def choose(body):
 async def chat(request):
     owner = next((k for k, v in keys.items()
                   if hmac.compare_digest(request.headers.get('authorization', '').encode(), v.encode())), None)
-    if not owner:
+    native = request.url.path == '/api/chat'
+    if not owner or (native and owner != 'assistant'):
         return JSONResponse({'error': {'message': 'unauthorized'}}, 401)
     start = time.monotonic()
     event = dict(id=uuid.uuid4().hex, owner=owner, time=time.time())
@@ -173,6 +173,15 @@ async def chat(request):
         if (body.get('model') != 'assistant' or not isinstance(body.get('messages'), list)
                 or not all(isinstance(m, dict) for m in body['messages'])):
             return fail('invalid request', 400)
+        if native:
+            body.pop('keep_alive', None)  # Runner lifetime belongs to AWAC.
+            body.pop('truncate', None)
+            body.pop('shift', None)
+            if not isinstance(body.get('think'), bool):
+                body['think'] = False
+            if not isinstance(body.get('options', {}), dict):
+                return fail('invalid options', 400)
+            event['native'] = True
         if owner == 'desktop':
             event['shortenedResults'] = bound_desktop_results(body['messages'])
     except (ValueError, AttributeError):
@@ -203,7 +212,7 @@ async def chat(request):
             body.pop(field, None)
         if await request.is_disconnected():
             return fail('cancelled', 499)
-        upstream = client.build_request('POST', OLLAMA_LOOPBACK + '/v1/chat/completions',
+        upstream = client.build_request('POST', OLLAMA_LOOPBACK + request.url.path,
             json=body, headers={'X-Request-ID': event['id'], 'X-Owner': owner})
         # Non-streaming clients may disconnect before AWAC sends the first byte.
         pending = asyncio.create_task(client.send(upstream, stream=True))
@@ -260,20 +269,55 @@ async def chat(request):
             await release()
 
 
+# The existing admission queue serializes access to a single, pipe-only CPU worker.
+speech_worker = None
+speech_expiry = None
+speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'audio': b'A', 'warm': b'W'}
+
+
+def unload_speech():
+    global speech_worker
+    if speech_worker and speech_worker.returncode is None:
+        with suppress(ProcessLookupError):
+            speech_worker.kill()
+    speech_worker = None
+
+
+async def convert_speech(mode, data):
+    global speech_worker, speech_expiry
+    if speech_expiry:
+        speech_expiry.cancel()
+    if not speech_worker or speech_worker.returncode is not None:
+        speech_worker = await asyncio.create_subprocess_exec(
+            ROOT / 'packages/speech/venv/Scripts/python.exe', '-B', Path(__file__).parent / 'voice/synthesize.py',
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+    worker = speech_worker
+    try:
+        worker.stdin.write(speech_modes[mode] + len(data).to_bytes(4, 'little') + data)
+        await worker.stdin.drain()
+        size = int.from_bytes(await worker.stdout.readexactly(4), 'little')
+        output = await worker.stdout.readexactly(size)
+    except BaseException:
+        unload_speech()
+        raise
+    speech_expiry = asyncio.get_running_loop().call_later(90, unload_speech)
+    return output
+
+
 async def speech(request):
     if not hmac.compare_digest(request.headers.get('authorization', '').encode(), keys['assistant'].encode()):
         return Response(status_code=401)
     mode = request.path_params['mode']
-    if mode not in ('speak', 'transcribe'):
+    if mode not in speech_modes:
         return Response(status_code=404)
-    speak = mode == 'speak'
-    limit = 16000 if speak else 3841024
+    limit = {'transcribe': 3841024, 'listen': 1440960}.get(mode, 16000)
     data = bytearray()
     async for part in request.stream():
         if len(data) + len(part) > limit:
             return Response(status_code=413)
         data.extend(part)
-    if not data or (not speak and not data.startswith(b'RIFF')):
+    if not data or (mode == 'transcribe' and not data.startswith(b'RIFF')):
         return Response(status_code=400)
     try:
         ticket = await admit(request)
@@ -286,40 +330,29 @@ async def speech(request):
     try:
         reason = admission_blocker(await asyncio.to_thread(awac_status, True))
         if reason:
+            unload_speech()
             event['result'] = reason
             return Response(status_code=503)
-        assets = ROOT / 'packages/speech'
-        with tempfile.TemporaryDirectory(dir=ROOT / 'state/tmp') as folder:
-            if speak:
-                command = [assets / 'venv/Scripts/python.exe', '-B', Path(__file__).parent / 'voice/synthesize.py']
-            else:
-                wav = Path(folder) / 'input.wav'
-                wav.write_bytes(data)
-                command = [r'D:\AI\Whisper\CLI\Release\whisper-cli.exe', '-ng', '-nt', '-t', '4',
-                           '-m', assets / 'ggml-small.en-q5_1.bin', '--prompt',
-                           'OpenCode, OpenClaw, Skydive, Obsidian, AWAC.', '-f', wav]
-            child = await asyncio.create_subprocess_exec(
-                *command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
-            work = asyncio.create_task(child.communicate(bytes(data) if speak else b''))
-            try:
-                async with asyncio.timeout(50):
-                    while not work.done():
-                        await asyncio.wait([work], timeout=0.25)
-                        if await request.is_disconnected():
-                            event['result'] = 'cancelled'
-                            return Response(status_code=499)
-                    output, _ = work.result()
-            finally:
-                if child.returncode is None:
-                    with suppress(ProcessLookupError):
-                        child.kill()
+        event['warm'] = speech_worker is not None and speech_worker.returncode is None
+        work = asyncio.create_task(convert_speech(mode, data))
+        try:
+            async with asyncio.timeout(50):
+                while not work.done():
+                    await asyncio.wait([work], timeout=0.25)
+                    if await request.is_disconnected():
+                        event['result'] = 'cancelled'
+                        return Response(status_code=499)
+                output = work.result()
+        finally:
+            if not work.done():
+                work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
-        if child.returncode or not output.strip() or (speak and not output.startswith(b'RIFF')):
+        if not output or (mode == 'speak' and not output.startswith(b'RIFF')):
             return Response(status_code=502)
         event['result'] = 'ok'
-        return Response(output, media_type='audio/wav' if speak else 'text/plain')
-    except (OSError, TimeoutError):
+        mime = {'speak': 'audio/wav', 'audio': 'application/octet-stream'}.get(mode, 'text/plain')
+        return Response(output, media_type=mime)
+    except (OSError, TimeoutError, asyncio.IncompleteReadError):
         return Response(status_code=503)
     finally:
         leave(ticket)
@@ -336,5 +369,6 @@ if __name__ == '__main__':
         print(json.dumps(capacity()))
         sys.exit(0)
     app = Starlette(routes=[Route('/v1/chat/completions', chat, methods=['POST']),
+                            Route('/api/chat', chat, methods=['POST']),
                             Route('/v1/speech/{mode}', speech, methods=['POST']), Route('/health', health)])
     uvicorn.run(app, host='127.0.0.1', port=18791, access_log=False, proxy_headers=False, log_config=None)
