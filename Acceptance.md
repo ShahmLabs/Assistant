@@ -54,7 +54,7 @@ The isolated browser stopped normally and the gateway restarted. Reopening all t
 
 A second test used the headless inbox profile. WhatsApp initially returned an update screen. With the managed Chromium Windows user agent, the gateway opened all three services headlessly. Each returned search and compose controls. Gmail matched the selected account. The browser process had no visible main window. See evidence/background-inbox.json.
 
-An idle headless inbox used 1641 MiB of private memory across 21 processes. The normal idle check preserved a recently active session. A shortened 20-second cutoff exercised the stop path. The browser exited and port 18801 closed. The next gateway calls started it headlessly and all three services still had authenticated controls. See inbox-memory.json, inbox-cleanup.json and inbox-reopened.json. The normal 15-minute interval was not shortened in the scheduled task.
+An idle headless inbox used 1641 MiB of private memory across 21 processes. The normal idle check preserved a recently active session. A shortened 20-second cutoff exercised the stop path. The browser exited and port 18801 closed. The next gateway calls started it headlessly and all three services still had authenticated controls. See inbox-memory.json, inbox-cleanup.json and inbox-reopened.json. The regular five-minute monitor then closed the profile at 17 minutes 2 seconds idle, after its 15-minute threshold. A prior sample counted 21 processes, 1709 MiB of private memory and no visible windows. The scheduled task returned 0. The profile process and port 18801 were gone. See evidence/inbox-scheduled.json.
 
 ## Skill availability
 
