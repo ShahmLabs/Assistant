@@ -77,6 +77,8 @@ Keep Forward Notification Events off under Settings → Notifications. Forwardin
 
 ## Uptime Kuma
 
+For one-time setup, run kuma_setup.py interactively with the existing Notification-ServiceAPI kuma-v2-venv Python. It requests a local Kuma login with hidden password and optional authenticator input, creates a single Push monitor with no external notification destinations, verifies the local endpoint and checks heartbeat receipt. It does not edit other monitors or store the password. The push URL is private and excluded from the shared handoff.
+
 The existing CheckHealth task can send a local push every five minutes. Use a dedicated Push monitor with a heartbeat interval of at least 420 seconds. Keep the monitor in maintenance during setup. Store its complete loopback URL privately in D:/AI/Assistant/state/kuma.url. The task accepts only the local Kuma endpoint on 127.0.0.1 port 4301. It replaces query parameters with the current up or down status and failed component names. Proxies and redirects are disabled. Verify the kuma field in logs/health.json and a heartbeat in the Kuma dashboard before enabling alerts. An absent URL leaves local checks and Windows alerts running independently.
 
 ## AWAC maintenance
