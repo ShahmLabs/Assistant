@@ -52,7 +52,25 @@ $report = [ordered]@{
     resident = @($awac.models | Select-Object name,context_length,residency_epoch)
     desktopListener = $connected
 }
+function Stop-IdleInbox([datetime]$IdleBefore) {
+    $marker = "$root\state\inbox.activity"
+    $last = (Get-Item -LiteralPath $marker -ErrorAction SilentlyContinue).LastWriteTimeUtc
+    if (!$last -or $last -gt $IdleBefore) { return }
+    if (!(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 18801 -State Listen -ErrorAction SilentlyContinue)) { return }
+    $browser = & "$PSScriptRoot\claw.ps1" browser --browser-profile inbox status --json 2>$null | ConvertFrom-Json
+    if (!$browser.running -or !$browser.headless -or $browser.profile -ne 'inbox' -or !$browser.pid) { return }
+    $process = Get-Process -Id $browser.pid -ErrorAction SilentlyContinue
+    if (!$process -or $process.StartTime.ToUniversalTime() -gt $last -or
+        (Get-Item -LiteralPath $marker).LastWriteTimeUtc -ne $last) { return }
+    $result = & "$PSScriptRoot\claw.ps1" browser --browser-profile inbox stop --json 2>$null | ConvertFrom-Json
+    if ($result.running -eq $false) { return 'closed' }
+    return 'stop failed'
+}
+
 if ($Monitor) {
+    if ($gateway.ready) {
+        $report.inboxCleanup = try { Stop-IdleInbox ([datetime]::UtcNow.AddMinutes(-15)) } catch { 'unavailable' }
+    }
     $route = "$root\state\phone-reminders.json"
     if ($android.connected -and (Test-Path $route)) {
         $report.reminders = try {

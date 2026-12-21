@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const gmailHome = 'https://mail.google.com/';
@@ -58,6 +58,16 @@ export default {
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
-    api.on('before_tool_call', event => review(event, account), { matcher: ['browser'], priority: 50 });
+    const touch = ({ params }) => {
+      if (state && params.profile === 'inbox' && !['status', 'stop'].includes(params.action)) {
+        writeFileSync(join(state, 'inbox.activity'), '');
+      }
+    };
+    api.on('before_tool_call', event => {
+      const decision = review(event, account);
+      if (!decision?.block) touch(event);
+      return decision;
+    }, { matcher: ['browser'], priority: 50 });
+    api.on('after_tool_call', touch, { matcher: ['browser'] });
   },
 };

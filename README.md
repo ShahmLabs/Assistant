@@ -85,7 +85,7 @@ Check skills.status after recovery. Eligibility checks prerequisites. Eight Slee
 
 ## Inbox access
 
-Use the isolated inbox browser profile on port 18801. Outlook.com, Gmail and WhatsApp Web are browser sessions and will not appear as native OpenClaw channels. OpenClaw starts the managed browser headless. No terminal or browser window is needed. Both managed profiles use Chromium 156's Windows user agent because WhatsApp Web showed an update screen with the headless version string. Recheck browser.extraArgs when upgrading Chromium.
+Use the isolated inbox browser profile on port 18801. Outlook.com, Gmail and WhatsApp Web are browser sessions and will not appear as native OpenClaw channels. OpenClaw starts the managed browser headless. No terminal or browser window is needed. The five-minute health task stops only the managed headless inbox after 15 minutes without inbox tool activity. It checks the process start time and rechecks the activity marker before shutdown. The next request reopens the same profile. Keep drafts in chat. Both managed profiles use Chromium 156's Windows user agent because WhatsApp Web showed an update screen with the headless version string. Recheck browser.extraArgs when upgrading Chromium.
 
 ```powershell
 openclaw browser --browser-profile inbox status
