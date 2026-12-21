@@ -13,6 +13,7 @@
     "models": [{"id": "assistant", "name": "AWAC resident", "reasoning": true, "contextWindow": 32768,
       "maxTokens": 2048, "input": ["text","image"], "compat": {"supportsDeveloperRole": false, "supportsStore": false}}]
   }}},
+  "memory": {"search": {"provider": "none"}},
   "agents": {"defaults": {
     "workspace": "D:/AI/Assistant/workspace", "model": {"primary": "awac/assistant"},
     "models": {"awac/assistant": {}}, "maxConcurrent": 1, "thinkingDefault": "off",
@@ -41,7 +42,7 @@
         "args": ["-NoProfile", "-NonInteractive", "-File", "D:/Projects/Assistant/speech.ps1", "Transcribe", "{{AttachmentPath}}"]
       }]
     },
-    "allow": ["group:fs","exec","process","browser","nodes","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
+    "allow": ["group:fs","memory_search","memory_get","exec","process","browser","nodes","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
     "fs": {"workspaceOnly": true}, "elevated": {"enabled": false},
     "exec": {"mode": "ask","timeoutSeconds": 90},
     "loopDetection": {"enabled": true}

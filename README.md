@@ -30,6 +30,10 @@ The two-hour idle check runs only with nonempty scratch. CheckHealth polls the c
     .\claw.ps1 cron scratch <id> --set 'Review the pending reminder'
     .\claw.ps1 cron scratch <id> --set ''
 
+## Saved memory
+
+The built-in memory_search and memory_get tools use workspace Markdown. Search uses local full-text indexing with the provider set to none. This avoids loading an embedding model. Save durable preferences under workspace/memory. Clearing threads leaves those files intact. Standard thread deletion can retain archived transcripts and backups.
+
 ## Local voice
 
 OpenClaw uses Windows System.Speech on demand. The local CLI converts inbound English audio attachments using FFmpeg and the installed en-US dictation engine. Voice replies use the default Windows voice. The online Microsoft TTS provider and model-selected voice overrides are disabled. No always-on microphone is enabled. Recordings are limited to two minutes. The launcher uses the verified Windows short path to PowerShell 7 because the bundled speech plugin splits the long path at spaces. Check that path and the WinGet FFmpeg link after moving this setup.
