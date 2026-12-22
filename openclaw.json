@@ -82,7 +82,9 @@
     "exec": {"mode": "allowlist","timeoutSeconds": 90},
     "loopDetection": {"enabled": true}
   },
-  "mcp": {"sessionIdleTtlMs": 120000, "servers": {"obsidian": {
+  "mcp": {"sessionIdleTtlMs": 120000, "servers": {
+      "flipper": {"command":"C:/Users/LabUser/AppData/Local/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe/uv.exe","args":["run","--script","D:/AI/OpenCode/Workspace/FlipperMcp/server.py"]},
+      "obsidian": {
     "command": "D:/AI/Assistant/packages/obsidian/Scripts/python.exe",
     "args": ["-B", "D:/Projects/Assistant/obsidian.py"]
   }, "skydive": {
