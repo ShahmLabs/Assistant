@@ -62,12 +62,9 @@ def execute(shell, p, expires):
     if action == "open":
         if not re.fullmatch(r"[A-Za-z]\w*(?:\.\w+)+", package, re.ASCII):
             return {"state": "failed"}
-        component = shell("cmd", "package", "resolve-activity", "--brief", "--user", "0",
-                          "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
-                          "-p", package).strip().splitlines()[-1]
-        if not re.fullmatch(re.escape(package) + r"/[\w.]+", component, re.ASCII):
-            return {"state": "unavailable"}
-        cmd = ["am", "start", "-W", "--user", "0", "-n", component]
+        # Let Android resolve launcher aliases, including nested activity classes.
+        cmd = ["am", "start", "-W", "--user", "0", "-a", "android.intent.action.MAIN",
+               "-c", "android.intent.category.LAUNCHER", "-p", package]
     elif action in ("home", "recents"):
         cmd = ["input", "keyevent", "HOME" if action == "home" else "APP_SWITCH"]
     elif package != app or app.startswith(BLOCKED):
