@@ -389,6 +389,20 @@ class RoutingTests(unittest.TestCase):
         self.status['residency']['pressure_hold'] = True
         self.assertEqual(router.admission_blocker(self.status, requested_speech=True), 'memory pressure')
 
+    def test_loaded_non_rp_profile_can_share_two_gib_floor(self):
+        profile = self.status['residency']
+        profile.update(target='large', pocketrisu=False)
+        host = self.status['resources']['host']
+        for field in ('available_ram_bytes', 'commit_headroom_bytes'):
+            with patch.dict(host, {field: 2048 << 20}):
+                self.assertEqual(self.choose(), self.large)
+                for changed in [dict(pocketrisu=True), dict(pocketrisu=None), dict(state='loading'),
+                                dict(desired=False), dict(target='small'), dict(pressure_hold=True)]:
+                    with patch.dict(profile, changed):
+                        self.assertIsNone(self.choose())
+                host[field] -= 1
+                self.assertIsNone(self.choose())
+
     def test_contention(self):
         self.status['storage']['gateway']['active'] = 1
         self.assertIsNone(self.choose())

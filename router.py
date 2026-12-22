@@ -34,6 +34,7 @@ line = deque()
 speech_line = deque()
 assistant_stream = None
 MAX_WAITERS = 2
+MIN_HEADROOM_MIB = 2048
 WAIT_SECONDS = 12
 REQUEST_SECONDS = 180
 
@@ -110,7 +111,9 @@ def admission_blocker(status, *, own_stream=False, requested_speech=False):
     host = resources['host']
     if host is None or resources['nvidia'] is None or residency is None:
         return 'AWAC telemetry unavailable'
-    floor = SPEECH_FLOOR_MIB if requested_speech else max(3072, residency['rp_ram_reserve_mib'])
+    loaded_non_rp = (residency.get('target') == 'large' and residency.get('state') == 'loaded'
+                     and residency.get('desired') is True and residency.get('pocketrisu') is False)
+    floor = MIN_HEADROOM_MIB if requested_speech or loaded_non_rp else max(3072, residency['rp_ram_reserve_mib'])
     if (min(host['available_ram_bytes'], host['commit_headroom_bytes']) < floor * 1048576
             or resources['nvidia']['free_bytes'] < 512 * 1048576 or residency.get('pressure_hold')):
         return 'memory pressure'
@@ -402,7 +405,6 @@ async def chat(request):
 # The existing admission queue serializes access to a single, pipe-only CPU worker.
 speech_worker = None
 speech_expiry = None
-SPEECH_FLOOR_MIB = 2048
 # Leave more than the measured ~1.3 GiB working set between eviction and preloading.
 PRELOAD_MARGIN_MIB = 2560
 speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'B'}
@@ -425,8 +427,8 @@ def check_speech_cache(idle_since):
     global speech_expiry
     # This timer exists only between worker requests. A new conversion cancels it.
     headroom = idle_headroom_mib()
-    ttl = 300 if headroom >= SPEECH_FLOOR_MIB + 4096 else 90
-    if headroom < SPEECH_FLOOR_MIB or time.monotonic() - idle_since >= ttl:
+    ttl = 300 if headroom >= MIN_HEADROOM_MIB + 4096 else 90
+    if headroom < MIN_HEADROOM_MIB or time.monotonic() - idle_since >= ttl:
         unload_speech()
         return
     speech_expiry = asyncio.get_running_loop().call_later(5, check_speech_cache, idle_since)
@@ -525,7 +527,7 @@ async def speech(request):
                 threshold = max(4096, status['residency']['rp_ram_reserve_mib'] + 768)
                 if not warm:
                     threshold += PRELOAD_MARGIN_MIB
-                if available < SPEECH_FLOOR_MIB:
+                if available < MIN_HEADROOM_MIB:
                     unload_speech()
                 if (reason or available < threshold
                         or (mode == 'standby' and (utilization is None or utilization >= 70))):
@@ -576,7 +578,7 @@ async def health(request):
     return JSONResponse({'status': 'busy' if line else 'up', 'waiting': max(0, len(line)-1),
                          'speech': 'busy' if speech_line else 'up', 'speechWaiting': max(0, len(speech_line)-1),
                          'speechCached': speech_worker is not None and speech_worker.returncode is None,
-                         'speechFloorMiB': SPEECH_FLOOR_MIB})
+                         'speechFloorMiB': MIN_HEADROOM_MIB})
 
 
 if __name__ == '__main__':
