@@ -127,7 +127,14 @@ if ($Monitor) {
         } catch { 'unavailable' }
     }
     $file = "$root\logs\health.json"
-    $last = if (Test-Path $file) { Get-Content $file -Raw | ConvertFrom-Json }
+    $last = if (Test-Path $file) {
+        try { Get-Content $file -Raw | ConvertFrom-Json } catch [ArgumentException] { $null }
+    }
+    # Track delivery locally after publishing the independent service result.
+    if (!$report.kuma -and $last.kuma) { $report.kuma = 'missing endpoint' }
+    if ($report.kuma -and $report.kuma -ne 'acknowledged') {
+        $failed = if ($failed) { "$failed, Kuma heartbeat" } else { 'Kuma heartbeat' }
+    }
     $report.failed = $failed
     $report | ConvertTo-Json -Depth 4 | Set-Content "$file.tmp"
     Move-Item -LiteralPath "$file.tmp" -Destination $file -Force
