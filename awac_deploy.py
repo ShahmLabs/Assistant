@@ -31,8 +31,24 @@ collector = Path(r'D:\Docker\Maintenance\Kuma-Collectors\Collect-KumaHealth.ps1'
 reviewed = '4722B68E7AA1E4AF3BE272CD96B4A55E55FF5765B849C17E79447AB592C3233F'
 
 
-def project(context, gaming=False, monitor=False, storage=False):
-    if storage:
+host_module = LIVE.parent / 'state' / 'production_host_memory.py'
+
+
+def project(context, gaming=False, monitor=False, storage=False, recovery=False):
+    if recovery:
+        check(context == 262144 and not (gaming or monitor or storage), 'Expected installed storage release')
+        # A scheduled WUD integrity pass can outlast the old 15-second startup budget.
+        # Only the initial bridge handshake may wait longer. Never bypass the interlock.
+        startup = b'with WudLock(timeout=15):\n                                    return original_startup(timeout)'
+        current = host_module.read_bytes()
+        check(current.count(startup) == 1, 'Startup lock changed')
+        data = current.replace(startup, startup.replace(b'=15', b'=60'))
+        sources = [(host_module, data, 'F6A7D3EB30AED4BAE21BE0CD0338437E75D2FC02A9AE46B301584D9883A22CCA',
+                    '64F208DF9724BE369CC8CFE22A0ED884FB818B1638DC5FFC51E8B48D3940D36F', 2)]
+        original = '8E160FC02555C353CCA57BDC631221B628BCB311B54C6CB30CC86EC4F0ED5E54'
+        target = '668CC5722D26C9DB497A90DA5EA461511AE5C9BABD27FE21F7962CE64B46F44B'
+        package_pin = 'FAE216FA062BEEC6F4B31064D28F61F2AE3CDF94AAACEC1DAAC3FED35B74825B'
+    elif storage:
         check(context == 262144 and not (gaming or monitor), 'Expected installed monitoring release')
         old_probe = collector.read_bytes()
         check(digest(old_probe) == reviewed, 'Collector changed')
@@ -101,8 +117,8 @@ def project(context, gaming=False, monitor=False, storage=False):
         old = digest(prior[path]).encode()
         check(hashes.count(old) == 1 and prior[path].count(original.encode()) == count, 'WUD pin drift')
         updated[path] = prior[path].replace(original.encode(), target.encode())
-        if gaming:
-            runtime = code / 'residency_runtime.py'
+        if gaming or recovery:
+            runtime = host_module if recovery else code / 'residency_runtime.py'
             check(updated[path].count(digest(prior[runtime]).encode()) == 1, 'Runtime pin drift')
             updated[path] = updated[path].replace(digest(prior[runtime]).encode(), digest(updated[runtime]).encode())
         hashes = hashes.replace(old, digest(updated[path]).encode())
@@ -184,6 +200,9 @@ def deploy(prior, updated, context):
     gaming = code / 'residency_runtime.py' in updated
     backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
     previous = 262144 if gaming else 131072 if context == 262144 else 32768
+    if host_module in updated:
+        backup = STATE / 'rollback' / 'assistant-recovery-v1'
+        previous = 262144
     if gate in updated:
         backup = STATE / 'rollback' / ('assistant-storage-v1' if collector in updated else 'assistant-monitor-v1')
         previous = 262144
@@ -255,8 +274,9 @@ if __name__ == '__main__':
     parser.add_argument('--gaming', action='store_true')
     parser.add_argument('--monitor', action='store_true')
     parser.add_argument('--storage', action='store_true')
+    parser.add_argument('--recovery', action='store_true')
     args = parser.parse_args()
-    prior, updated = project(args.context, args.gaming, args.monitor, args.storage)
+    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
         deploy(prior, updated, args.context)
