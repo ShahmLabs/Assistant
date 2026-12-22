@@ -34,7 +34,7 @@ The two-hour idle check runs only with nonempty scratch. CheckHealth polls the c
 
 ### Provider retries
 
-The main agent uses two provider retries for transient failures, including an AWAC refusal before dispatch. The router still never replays a submitted action. To restore the setting in a fresh installation, copy runtime/main-settings.json to D:/AI/Assistant/state/agents/main/agent/settings.json. The handoff stores it under configuration/main-settings.json. If a settings file exists, merge only retry.provider.maxRetries. To restore the previous default, remove that field. Existing sessions can keep their cached settings until their next refresh.
+The main agent uses two provider retries for transient failures, including an AWAC refusal before dispatch. The router still never replays a submitted action. To restore the setting in a fresh installation, copy runtime/main-settings.json to D:/AI/Assistant/state/agents/main/agent/settings.json. The handoff stores it under configuration/runtime/main-settings.json. If a settings file exists, merge only retry.provider.maxRetries. To restore the previous default, remove that field. Existing sessions can keep their cached settings until their next refresh.
 
 ## Session goals
 
@@ -152,7 +152,7 @@ D:\AI\Assistant contains packages, runtime, openSkydive, desktop, state, workspa
 
 The verified settings snapshot is under `D:\AI\Assistant\backups\settings-20261221-163956`. Its archive restores only OpenClaw configuration. Its private `companion` directory mirrors the desktop preferences and Auto credential, workspace files, phone reminder route, service keys, monitor URL, Wake Speaker binding and signing credentials under their relative paths. The separate voicewake.json stores the trigger list for voicewake.set. Restore only needed files after comparing them with the current state. Keep current keys if credentials have since rotated. Do not restore an old MCP listener file. The app generates one when it starts. This settings snapshot excludes chat history, browser profiles and device enrollment.
 
-For a runtime rebuild use the handoff's configuration/package.json and package-lock.json together in a fresh runtime directory. Run `npm ci --ignore-scripts --no-audit` there. Verify the pinned version and CLI before switching. The verified configuration pins OpenClaw 2026.12.16 with npm 12.2.3 and parse5 8.1.1 overrides. A clean offline install succeeded with the populated npm cache. Recheck both overrides on each OpenClaw upgrade.
+For a runtime rebuild use the handoff's configuration/runtime/package.json and its adjacent package-lock.json together in a fresh runtime directory. Run `npm ci --ignore-scripts --no-audit` there. Verify the pinned version and CLI before switching. The verified configuration pins OpenClaw 2026.12.16 with npm 12.2.3, parse5 8.1.1 and minimatch 11.0.21 overrides. A clean offline install succeeded with the populated npm cache. Recheck all three overrides on each OpenClaw upgrade.
 
 For rollback of the 22 December dependency change, stop StartGateway, wait until its listener closes, and save the current npm and parse5 directories outside runtime/node_modules. Restore the matching node_modules/npm, node_modules/parse5, node_modules/.package-lock.json, package.json and package-lock.json from D:/AI/Assistant/backups/runtime-before-parser-20261222. Start StartGateway and check health.ps1, npm ls npm parse5 and the security audit. Rolling back reinstates the older advisories.
 
