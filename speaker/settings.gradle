@@ -3,3 +3,4 @@ dependencyResolutionManagement { repositories { google(); mavenCentral() } }
 rootProject.name = 'WakeSpeaker'
 include ':app'
 include ':talk'
+include ':recovery'
