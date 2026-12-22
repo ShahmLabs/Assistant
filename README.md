@@ -58,7 +58,7 @@ For recovery, recreate D:/AI/Assistant/packages/speech/venv with Python 3.13 and
 
 ## Android
 
-Wake Speaker 1.23 reduces failed background connections during outages. The retry delay doubles from 5 to 60 seconds. A Side button request wakes the retry wait immediately. Without a request, recovery can take up to a minute after service returns, plus network time. To roll back the server download, restore the matching WakeSpeaker-before-123.apk and .version files from backups as packages/WakeSpeaker.apk and packages/WakeSpeaker.apk.version. This leaves installed copies unchanged.
+Wake Speaker 1.24 preserves one completed interruption candidate while another is being checked. It waits for 200 ms of quiet and overlaps adjacent clips by 240 ms. The phone clears pending audio on microphone loss or playback end. Version 1.23 introduced slower retries during outages. The retry delay doubles from 5 to 60 seconds. A Side button request wakes the retry wait immediately. Without a request, recovery can take up to a minute after service returns, plus network time. To roll back the server download, restore the matching WakeSpeaker-before-124.apk and .version files from backups as packages/WakeSpeaker.apk and packages/WakeSpeaker.apk.version. This leaves installed copies unchanged.
 
 Wake Speaker shows Listening while recording, Thinking while submitting the request and Generating while waiting for reply audio. Double-press the Side button again for a replacement request. The gateway uses interrupt mode within a conversation. Cancellation cannot undo an action already performed.
 

@@ -411,6 +411,7 @@ public class Speaker extends Service {
             boolean muted=false;
             // 360 ms of pre-roll catches initial consonants. Never send over 1.6 s.
             byte[] clip=new byte[51200];
+            byte[] pending=null;
             int used=0, quiet=0;
             boolean candidate=false;
             lastMic = "Listening";
@@ -438,6 +439,7 @@ public class Speaker extends Service {
                         muted=false;
                         frames=window=peak=maxVoice=used=quiet=0;
                         candidate=false;
+                        pending=null;
                         floor=90;
                         lastMic="Listening";
                         update("Speaking · say stop to interrupt",true);
@@ -464,20 +466,27 @@ public class Speaker extends Service {
                     System.arraycopy(clip,used-11520,clip,0,11520);
                     used=11520;
                 }
-                if (used==clip.length) {
-                    System.arraycopy(clip,640,clip,0,used-640);
-                    used-=640;
-                }
                 for (int i=0;i<n && used+1<clip.length;i++) {
                     clip[used++]=(byte)samples[i];
                     clip[used++]=(byte)(samples[i]>>8);
                 }
                 if (voice>=(level==0 ? 9 : level==1 ? 3 : 2)) candidate=true;
                 quiet=rms>threshold ? 0 : quiet+1;
-                if (candidate && (quiet>=5 || used==clip.length) && !checking.get()) {
-                    checkCommand(track,java.util.Arrays.copyOf(clip,used));
+                // Preserve a completed word while the previous check is in flight.
+                if (pending!=null && !checking.get()) {
+                    checkCommand(track,pending);
+                    pending=null;
+                }
+                if (candidate && (quiet>=10 || used==clip.length)) {
+                    byte[] word=java.util.Arrays.copyOf(clip,used);
+                    if (!checking.get()) checkCommand(track,word);
+                    else if (pending==null) pending=word;
+                    // Overlap 240 ms so a boundary cannot drop the next onset.
+                    int keep=Math.min(used,7680);
+                    System.arraycopy(clip,used-keep,clip,0,keep);
+                    used=keep;
                     candidate=false;
-                    used=window=quiet=0;
+                    window=quiet=0;
                 }
                 if (frames%10==0) lastMic=peak==0 ? "No microphone signal"
                     : "Mic peak "+peak+" · longest burst "+(maxVoice*20)+" ms";
