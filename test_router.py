@@ -214,6 +214,30 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         worker.stdin.write.assert_called_once_with(b'X' + bytes(4))
         self.assertFalse(router.speech_line)
 
+    async def test_active_cpu_playback_preserves_stop_during_model_contention(self):
+        app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
+        with patch.object(router, 'log'), patch.object(router, 'speech_worker', Mock(returncode=None)), \
+                patch.object(router, 'playback_until', 0, create=True), patch.object(router, 'unload_speech'), \
+                patch.object(router, 'idle_headroom_mib', return_value=2400) as headroom, \
+                patch.object(router, 'awac_status', return_value=self.capacity) as status, \
+                patch.object(router, 'admission_blocker', return_value=None) as guard, \
+                patch.object(router, 'convert_speech', return_value=b'ok'):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
+                                         headers={'Authorization': router.keys['assistant']}) as client:
+                async def send(mode):
+                    return (await client.post('/v1/speech/'+mode, content=b'clip')).status_code
+                self.assertEqual(await send('audio'), 200)
+                guard.return_value = 'AWAC busy or reserved'
+                self.assertEqual(await send('interrupt'), 200)
+                self.assertEqual(await send('audio'), 200)
+                self.assertEqual(status.call_count, 1)
+                headroom.return_value = 2047
+                self.assertEqual(await send('interrupt'), 503)
+                router.playback_until = 0
+                headroom.return_value = 2400
+                self.assertEqual(await send('interrupt'), 503)
+                self.assertGreater(status.call_count, 1)
+
     async def test_stop_precedes_next_phrase_but_not_active_audio(self):
         line = router.speech_line
         audio = AsyncMock(path_params={'mode': 'audio'})

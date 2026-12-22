@@ -405,6 +405,7 @@ async def chat(request):
 # The existing admission queue serializes access to a single, pipe-only CPU worker.
 speech_worker = None
 speech_expiry = None
+playback_until = 0
 # Leave more than the measured ~1.3 GiB working set between eviction and preloading.
 PRELOAD_MARGIN_MIB = 2560
 speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'B'}
@@ -435,7 +436,8 @@ def check_speech_cache(idle_since):
 
 
 def unload_speech():
-    global speech_worker, speech_expiry
+    global speech_worker, speech_expiry, playback_until
+    playback_until = 0
     if speech_expiry:
         speech_expiry.cancel()
         speech_expiry = None
@@ -446,11 +448,13 @@ def unload_speech():
     speech_worker = None
 
 
-async def convert_speech(mode, data):
+async def convert_speech(mode, data, *, reuse_only=False):
     global speech_worker, speech_expiry
     if speech_expiry:
         speech_expiry.cancel()
     if not speech_worker or speech_worker.returncode is not None:
+        if reuse_only:
+            raise ConnectionAbortedError('Speech worker exited')
         speech_worker = await asyncio.create_subprocess_exec(
             ROOT / 'packages/speech/venv/Scripts/python.exe', '-B', Path(__file__).parent / 'voice/synthesize.py',
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -468,7 +472,37 @@ async def convert_speech(mode, data):
     return output
 
 
+async def speech_response(request, mode, data, event):
+    task = convert_speech(mode, data, reuse_only=True) if event.get('playback') else convert_speech(mode, data)
+    work = asyncio.create_task(task)
+    try:
+        async with asyncio.timeout(50):
+            while not work.done():
+                await asyncio.wait([work], timeout=0.25)
+                if await request.is_disconnected():
+                    event['result'] = 'cancelled'
+                    if mode in ('audio', 'speak') and not work.done() and speech_worker:
+                        # Consume this phrase's reply before releasing the pipe to the next turn.
+                        speech_worker.stdin.write(b'X' + bytes(4))
+                        await asyncio.wait([work], timeout=0.65)
+                    elif mode == 'interrupt' and not work.done():
+                        # Drain the stale recognition frame instead of killing both speech engines.
+                        await asyncio.wait([work], timeout=1.0)
+                    return Response(status_code=499)
+            output = work.result()
+    finally:
+        if not work.done():
+            work.cancel()
+        await asyncio.gather(work, return_exceptions=True)
+    if not output or (mode == 'speak' and not output.startswith(b'RIFF')):
+        return Response(status_code=502)
+    event['result'] = 'ok'
+    mime = {'speak': 'audio/wav', 'audio': 'application/octet-stream'}.get(mode, 'text/plain')
+    return Response(output, media_type=mime)
+
+
 async def speech(request):
+    global playback_until
     if not hmac.compare_digest(request.headers.get('authorization', '').encode(), keys['assistant'].encode()):
         return Response(status_code=401)
     mode = request.path_params['mode']
@@ -494,6 +528,16 @@ async def speech(request):
     start = time.monotonic()
     event = dict(owner='speech', operation=mode, id=uuid.uuid4().hex, time=time.time(), result='failed')
     try:
+        # Continue a recently admitted CPU reply without queuing behind the next GPU request.
+        # This window never renews itself and cannot start a worker.
+        if (mode in ('audio', 'interrupt') and start < playback_until
+                and speech_worker is not None and speech_worker.returncode is None):
+            if idle_headroom_mib() < MIN_HEADROOM_MIB:
+                unload_speech()
+                event['result'] = 'memory pressure'
+                return Response(status_code=503)
+            event.update(warm=True, playback=True)
+            return await speech_response(request, mode, data, event)
         # A spoken stop must be recognized before the ongoing answer finishes.
         stream = assistant_stream if mode in ('listen', 'interrupt', 'audio', 'prime') else None
         try:
@@ -541,31 +585,10 @@ async def speech(request):
             event['result'] = reason
             return Response(status_code=503)
         event['warm'] = warm
-        work = asyncio.create_task(convert_speech(mode, data))
-        try:
-            async with asyncio.timeout(50):
-                while not work.done():
-                    await asyncio.wait([work], timeout=0.25)
-                    if await request.is_disconnected():
-                        event['result'] = 'cancelled'
-                        if mode in ('audio', 'speak') and not work.done() and speech_worker:
-                            # Consume this phrase's reply before releasing the pipe to the next turn.
-                            speech_worker.stdin.write(b'X' + bytes(4))
-                            await asyncio.wait([work], timeout=0.65)
-                        elif mode == 'interrupt' and not work.done():
-                            # Drain the stale recognition frame instead of killing both speech engines.
-                            await asyncio.wait([work], timeout=1.0)
-                        return Response(status_code=499)
-                output = work.result()
-        finally:
-            if not work.done():
-                work.cancel()
-            await asyncio.gather(work, return_exceptions=True)
-        if not output or (mode == 'speak' and not output.startswith(b'RIFF')):
-            return Response(status_code=502)
-        event['result'] = 'ok'
-        mime = {'speak': 'audio/wav', 'audio': 'application/octet-stream'}.get(mode, 'text/plain')
-        return Response(output, media_type=mime)
+        result = await speech_response(request, mode, data, event)
+        if mode == 'audio' and result.status_code == 200:
+            playback_until = time.monotonic() + 12
+        return result
     except (OSError, TimeoutError, asyncio.IncompleteReadError):
         return Response(status_code=503)
     finally:
