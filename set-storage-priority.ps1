@@ -6,6 +6,8 @@ if ($Apply -and $Restore) {throw 'Choose Apply or Restore'}
 $report='D:\AI\Assistant\evidence\storage-priorities.log'
 $critical=@{
     StartController='\HomeLab\Applications\AWAC\'
+    StartGateway='\HomeLab\Applications\Assistant\'
+    StartRouter='\HomeLab\Applications\Assistant\'
     CheckHealth='\HomeLab\Applications\Assistant\'
     CollectHealth='\HomeLab\Monitoring\Kuma\'
 }
