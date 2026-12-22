@@ -54,7 +54,7 @@ For recovery, recreate D:/AI/Assistant/packages/speech/venv with Python 3.13 and
 
 ## Android
 
-Wake Speaker 1.14 shows Listening while recording, Thinking while submitting the request and Generating while waiting for reply audio. Double-press the Side button again for a replacement request. The gateway uses interrupt mode within a conversation. Cancellation cannot undo an action already performed.
+Wake Speaker 1.15 shows Listening while recording, Thinking while submitting the request and Generating while waiting for reply audio. Double-press the Side button again for a replacement request. The gateway uses interrupt mode within a conversation. Cancellation cannot undo an action already performed.
 
 For a single voice launch the gateway checks the paired node, caches its launcher catalog for one minute, and passes only matching labels to AWAC. Termux opens the selected package and checks the foreground app. Multi-step tasks stay with the agent. New apps can take a minute to appear. Disabled skills are listed separately from missing requirements.
 
