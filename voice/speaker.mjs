@@ -1,4 +1,4 @@
-import { reader, wakeRun, stopCommand } from './turns.mjs';
+import { post, reader, wakeRun, stopCommand } from './turns.mjs';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -75,7 +75,7 @@ export function registerSpeaker(api, speech, phrases) {
     const auth = Buffer.from('Bearer ' + key);
     if (req.method === 'POST' && input.length === auth.length && timingSafeEqual(input,auth)) return session;
   }
-  let listening=false;
+  let listening=false, announcement;
   api.registerHttpRoute({path:path+'/button',auth:'plugin',async handler(req,res) {
     const session=authorize(req);
     if (!session) { res.writeHead(403).end(); return true; }
@@ -92,7 +92,8 @@ export function registerSpeaker(api, speech, phrases) {
       if (size<9600 || size%2) { res.writeHead(400).end(); return true; }
       const audio=Buffer.concat(chunks);
       const primary=await speech('listen',audio,AbortSignal.timeout(16000));
-      const words=appCommand(primary) ?? primary;
+      const command=appCommand(primary);
+      const words=command ?? primary;
       if (!words || res.destroyed) { res.writeHead(204).end(); return true; }
       const {callGatewayFromCli}=await import('file:///D:/AI/Assistant/runtime/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js');
       const options={url:'ws://127.0.0.1:18789',token:process.env.OPENCLAW_GATEWAY_TOKEN,timeout:'6000',json:true};
@@ -100,6 +101,16 @@ export function registerSpeaker(api, speech, phrases) {
       const {nodes}=await callGatewayFromCli('node.list',options,{},{progress:false,scopes:['operator.read']});
       if (!nodes.some(n=>n.nodeId===binding.nodeId && n.connected && n.paired) || res.destroyed) {
         res.writeHead(409).end(); return true;
+      }
+      if (command) {
+        const launch=globalThis[Symbol.for('assistant.galaxy.launch')];
+        const name=command.split(' ')[1];
+        const text=await launch?.(name,AbortSignal.timeout(9000)).catch(()=>undefined)
+          ?? 'Galaxy control is unavailable. Check Termux and Wireless debugging.';
+        announcement={text,until:Date.now()+15000};
+        void post(session,text).catch(()=>{});
+        res.writeHead(202).end();
+        return true;
       }
       const id=randomUUID();
       button={session,id,words,start:Date.now(),until:Date.now()+90000};
@@ -159,6 +170,14 @@ export function registerSpeaker(api, speech, phrases) {
         pending.push(...phrases(piece,pause));
       });
       while (Date.now() < until && !signal.aborted) {
+        if (announcement && announcement.until>Date.now()) {
+          const {text}=announcement;
+          announcement=undefined;
+          const pcm=await speech('audio',text,signal);
+          if (!res.headersSent) res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/octet-stream'});
+          res.write(pcm);
+          break;
+        }
         const stamp = revision.get().data_version;
         if (stamp !== version) {
           version = stamp;

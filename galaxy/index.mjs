@@ -69,6 +69,56 @@ export function bridge(api, binding, isConnected) {
     pending.finish(result);
     return reply(204);
   }});
+  async function dispatch(params,signal) {
+    if (!validate(params)) throw Error('Invalid Android parameters.');
+    if (busy) throw Error('Another Android action is in progress.');
+    if (!listener) throw Error('No live Termux session. Ask the owner to start galaxy.');
+    const active=listener;
+    busy=true;
+    try {
+      if (!await isConnected()) throw Error('Paired Galaxy disconnected.');
+      signal?.throwIfAborted();
+      if (listener!==active) throw Error('Termux connection changed. No action sent.');
+      const details=await new Promise((resolve,reject)=>{
+        const id=randomUUID();
+        function finish(result) {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort',abort);
+          pending=undefined;
+          if (result) resolve(result);
+          else reject(Error('Android result unknown. Do not repeat the action.'));
+        }
+        const abort=()=>finish();
+        const timer=setTimeout(abort,15000);
+        signal?.addEventListener('abort',abort,{once:true});
+        pending={id,finish};
+        listener({id,params,expires:Date.now()+10000});
+      });
+      return {content:[{type:'text',text:JSON.stringify(details)}],details};
+    } finally {busy=false;}
+  }
+  // The authenticated Side button can only launch these four apps, never arbitrary tool calls.
+  const apps = new Map([['whatsapp','com.whatsapp'],['gmail','com.google.android.gm'],
+    ['outlook','com.microsoft.office.outlook'],['calculator','com.sec.android.app.popupcalculator']]);
+  async function launch(name,signal) {
+    const pkg=apps.get(name.toLowerCase());
+    if (!pkg) throw Error('Unsupported voice launch');
+    const {details}=await dispatch({action:'open',package:pkg},signal);
+    if (details.state==='locked') return 'Unlock your Galaxy first.';
+    if (details.state!=='dispatched') return 'I couldn’t open '+name+' on your Galaxy.';
+    for (let i=0;i<5;i++) {
+      await new Promise(resolve=>setTimeout(resolve,250));
+      if (!listener) continue;
+      const result=await dispatch({action:'status'},signal);
+      if (result.details.foreground===pkg) return 'Opened '+name+' on your Galaxy.';
+    }
+    return 'I couldn’t verify that '+name+' opened on your Galaxy.';
+  }
+  const key=Symbol.for('assistant.galaxy.launch');
+  if (api.lifecycle) {
+    globalThis[key]=launch;
+    api.lifecycle.onDispose(()=>{if(globalThis[key]===launch) delete globalThis[key];});
+  }
   api.registerTool(ctx=>({
     name:'galaxy_control',
     description:'Read the live foreground Android package with status. Open apps or navigate the paired Galaxy. Check status before and after actions. Only plain non-sensitive text.',
@@ -80,32 +130,7 @@ export function bridge(api, binding, isConnected) {
       if (!(chat || direct) || ctx.backgroundRun || ctx.memoryFlush ||
           (ctx.inputProvenance && ctx.inputProvenance.kind!=='external_user') || ctx.inputProvenance?.sourceTool==='sessions_send')
         throw Error('Use a signed-in OpenClaw chat.');
-      if (!validate(params)) throw Error('Invalid Android parameters.');
-      if (busy) throw Error('Another Android action is in progress.');
-      if (!listener) throw Error('No live Termux session. Ask the owner to start galaxy.');
-      const active=listener;
-      busy=true;
-      try {
-        if (!await isConnected()) throw Error('Paired Galaxy disconnected.');
-        signal?.throwIfAborted();
-        if (listener!==active) throw Error('Termux connection changed. No action sent.');
-        const details=await new Promise((resolve,reject)=>{
-          const id=randomUUID();
-          function finish(result) {
-            clearTimeout(timer);
-            signal?.removeEventListener('abort',abort);
-            pending=undefined;
-            if (result) resolve(result);
-            else reject(Error('Android result unknown. Do not repeat the action.'));
-          }
-          const abort=()=>finish();
-          const timer=setTimeout(abort,15000);
-          signal?.addEventListener('abort',abort,{once:true});
-          pending={id,finish};
-          listener({id,params,expires:Date.now()+10000});
-        });
-        return {content:[{type:'text',text:JSON.stringify(details)}],details};
-      } finally {busy=false;}
+      return dispatch(params,signal);
     },
   }),{name:'galaxy_control',optional:true});
 }

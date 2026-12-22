@@ -235,6 +235,7 @@ def record_inference_metrics(event, tail):
 
 
 async def chat(request):
+    global assistant_stream
     owner = next((k for k, v in keys.items()
                   if hmac.compare_digest(request.headers.get('authorization', '').encode(), v.encode())), None)
     native = request.url.path == '/api/chat'
@@ -314,6 +315,8 @@ async def chat(request):
                 event['firstByteMs'] = round((time.monotonic()-start)*1000)
                 return response, chunks, first
 
+        if native:
+            assistant_stream = ticket
         pending = asyncio.create_task(receive_start())
         try:
             while not pending.done():
@@ -362,8 +365,6 @@ async def chat(request):
             async def __call__(self, scope, receive, send):
                 global assistant_stream
                 result = 'cancelled'
-                if native:
-                    assistant_stream = ticket
                 try:
                     await super().__call__(scope, receive, send)
                     if response.is_closed:
@@ -384,6 +385,8 @@ async def chat(request):
         return fail(type(exc).__name__)
     finally:
         if not streaming:
+            if assistant_stream is ticket:
+                assistant_stream = None
             await release()
 
 
@@ -481,8 +484,7 @@ async def speech(request):
     event = dict(owner='speech', operation=mode, id=uuid.uuid4().hex, time=time.time(), result='failed')
     try:
         # A spoken stop must be recognized before the ongoing answer finishes.
-        short_clip = mode in ('listen', 'interrupt') and len(data) <= 2 * 24000 * 2
-        stream = assistant_stream if short_clip or mode in ('audio', 'prime') else None
+        stream = assistant_stream if mode in ('listen', 'interrupt', 'audio', 'prime') else None
         try:
             gate = None if stream else await admit(request)
         except (TimeoutError, ConnectionAbortedError):

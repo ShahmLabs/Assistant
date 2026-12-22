@@ -163,7 +163,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.post('/v1/speech/audio', content=b'next')).status_code, 503)
                 convert.assert_awaited_once_with('audio', b'phrase')
 
-    async def test_short_voice_interrupt_during_native_stream(self):
+    async def test_side_button_speech_during_native_stream(self):
         app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
         ticket = asyncio.Event()
         router.line.append(ticket)
@@ -174,7 +174,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(router, 'convert_speech', return_value=b'Stop.'):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
                                          headers={'Authorization': router.keys['assistant']}) as client:
-                response = await asyncio.wait_for(client.post('/v1/speech/listen', content=bytes(48000)), 2)
+                response = await asyncio.wait_for(client.post('/v1/speech/listen', content=bytes(2860 * 48)), 2)
             self.assertEqual(response.text, 'Stop.')
             guard.assert_called_once_with(self.capacity, own_stream=True)
             self.assertEqual(list(router.line), [ticket])

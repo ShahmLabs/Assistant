@@ -216,7 +216,7 @@ function stage(data) {
   if (/exec|process|nodes|cron|create_goal/.test(name)) return 'work';
 }
 
-async function post(sessionKey, message) {
+export async function post(sessionKey, message) {
   const {callGatewayFromCli} = await import('file:///D:/AI/Assistant/runtime/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js');
   await callGatewayFromCli('chat.inject', {
     url:'ws://127.0.0.1:18789', token:process.env.OPENCLAW_GATEWAY_TOKEN, timeout:'5000', json:true,
