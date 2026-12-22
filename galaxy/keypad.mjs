@@ -117,7 +117,9 @@ async function visualLookup(bar,label,capture,signal) {
 export async function screenAction({package:pkg,action,expression,label},binding,discover,send,signal) {
   const check=async()=>{
     const status=await send({action:'status'});
-    if (status.state!=='ready' || status.foreground!==pkg) throw Error('Unlock the phone and bring the requested app to the foreground.');
+    if (status.state==='locked') throw Error('Galaxy is locked. Unlock it first.');
+    if (status.state!=='ready') throw Error('Android foreground status unavailable. No action sent.');
+    if (status.foreground!==pkg) throw Error('Wrong foreground app. Android reports '+status.foreground+'. No action sent.');
     return status.size;
   };
   const size=await check();

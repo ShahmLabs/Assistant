@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import {EventEmitter} from 'node:events';
-import {keypad,locate,toolbar,iconCell} from './keypad.mjs';
+import {keypad,locate,toolbar,iconCell,screenAction} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
-import {advertisedPort,bridge,launchApp} from './index.mjs';
+import {advertisedPort,bridge,launchApp,openApp,swipeSteps} from './index.mjs';
 
 test('launch verifies the actual foreground and never replays an ambiguous action',async()=>{
   const app={label:'Example',packageName:'example.app',launchable:true,enabled:true};
@@ -26,6 +26,39 @@ test('launch verifies the actual foreground and never replays an ambiguous actio
     assert.match(result,expected);
     assert.equal(count,opens);
   }
+});
+
+test('compound launch waits for focus and never reports a launcher as locked',async()=>{
+  const command={action:'open',package:'example.player'};
+  const home={state:'ready',foreground:'example.home'};
+  const visible={state:'ready',foreground:command.package};
+  const replies=[home,{state:'unavailable'},home,{state:'dispatched'},visible];
+  const calls=[];
+  assert.deepEqual(await openApp(command,async p=>{
+    calls.push(p.action);
+    return replies.shift();
+  }),{state:'verified',foreground:command.package});
+  assert.deepEqual(calls,['status','open','status','open','status']);
+  for (const [value,reason] of [[home,/Wrong foreground app/],[{state:'locked'},/Galaxy is locked/],[{state:'unavailable'},/status unavailable/]]) {
+    await assert.rejects(screenAction({action:'find',package:command.package},null,null,async()=>value),reason);
+  }
+});
+
+test('counted swipes send individual gestures and stop on focus loss or cancellation',async()=>{
+  const gesture={action:'swipe',package:'example.player',direction:'up'};
+  const params={...gesture,count:3};
+  assert.ok(validate(params));
+  for (const count of [0,11,1.5,'3']) assert.ok(!validate({...params,count}));
+  assert.ok(!validate({action:'open',package:gesture.package,count:2}));
+  const calls=[];
+  const result=await swipeSteps(params,async p=>{
+    calls.push(p);
+    return {state:calls.length===1?'dispatched':'wrong_app'};
+  });
+  assert.deepEqual(calls,[gesture,gesture]);
+  assert.deepEqual(result,{state:'wrong_app',completed:1,retry:false});
+  const stop=new AbortController();
+  await assert.rejects(swipeSteps(params,async()=>{stop.abort();return {state:'dispatched'};},stop.signal),{name:'AbortError'});
 });
 
 test('voice launch is restricted to launcher entries and requires a live connection',async ()=>{

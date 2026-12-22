@@ -35,29 +35,45 @@ export async function launchApp(app,send) {
   const {packageName:pkg,label:name}=app;
   const open={action:'open',package:pkg};
   if (!app.enabled || !app.launchable || !name || !validate(open)) throw Error('Invalid launcher app');
-  const status={action:'status'};
-  const before=await send(status);
-  if (before.state==='locked') return 'Unlock your Galaxy first.';
-  if (before.foreground===pkg) return name+' is already open on your Galaxy.';
-  let result=await send(open);
-  // Termux returns unavailable only before am start, including transient loss of focus.
-  if (result.state==='unavailable') {
-    await wait(300);
-    const current=await send(status);
-    if (current.state==='locked') return 'Unlock your Galaxy first.';
-    if (current.foreground===pkg) return name+' is already open on your Galaxy.';
-    if (current.state==='ready') result=await send(open);
-  }
+  const result=await openApp(open,send);
   if (result.state==='locked') return 'Unlock your Galaxy first.';
-  // Never replay a dispatched or ambiguous activity-manager result.
-  for (let i=0;i<3;i++) {
-    const after=await send(status);
-    if (after.foreground===pkg) return 'Opened '+name+' on your Galaxy.';
-    if (after.state==='locked') return 'Your Galaxy locked during the launch.';
-  }
+  if (result.state==='verified') return result.alreadyOpen ? name+' is already open on your Galaxy.' : 'Opened '+name+' on your Galaxy.';
   if (result.state==='unavailable') return 'Android reported the launch of '+name+' as unavailable. I couldn’t verify it opened.';
   if (result.state==='failed') return 'ADB reported a launch error for '+name+'. I couldn’t verify it opened.';
   return 'Android accepted the launch, but I couldn’t confirm '+name+' was in front.';
+}
+
+export async function openApp(open,send) {
+  const pkg=open.package;
+  const status={action:'status'};
+  for (let attempt=0;attempt<2;attempt++) {
+    if (attempt) await wait(300);
+    const before=await send(status);
+    if (before.state==='locked') return before;
+    if (before.state!=='ready') continue;
+    if (before.foreground===pkg) return {state:'verified',foreground:pkg,alreadyOpen:true};
+    const result=await send(open);
+    // Only unavailable guarantees that Termux never called am start.
+    if (result.state==='unavailable') continue;
+    if (result.state==='locked') return result;
+    for (let i=0;i<3;i++) {
+      const after=await send(status);
+      if (after.state==='locked') return after;
+      if (after.state==='ready' && after.foreground===pkg) return {state:'verified',foreground:pkg};
+    }
+    return {state:result.state==='failed'?'failed':'unconfirmed',retry:false};
+  }
+  return {state:'unavailable',retry:false};
+}
+
+export async function swipeSteps({count,...gesture},send,signal) {
+  for (let completed=0;completed<count;completed++) {
+    if (completed) await wait(400,undefined,{signal});
+    signal?.throwIfAborted();
+    const result=await send(gesture);
+    if (result.state!=='dispatched') return {...result,completed,retry:false};
+  }
+  return {state:'dispatched',completed:count};
 }
 
 export function bridge(api, binding, isConnected) {
@@ -115,7 +131,7 @@ export function bridge(api, binding, isConnected) {
     pending.finish(result);
     return reply(204);
   }});
-  async function dispatch(params,signal) {
+  async function dispatch(params,signal,verifyOpen=true) {
     if (!validate(params)) {
       if (typeof params?.action==='string' && Object.hasOwn(fields,params.action))
         throw Error('No action sent. Required fields: '+['action',...fields[params.action]].join(', ')+'. Check the tool schema before retrying.');
@@ -124,9 +140,14 @@ export function bridge(api, binding, isConnected) {
     if (busy) throw Error('Another Android action is in progress.');
     busy=true;
     try {
-      if (!['find','calculate'].includes(params.action) && !(params.action==='tap' && params.label)) return await step(params,signal);
+      const opening=verifyOpen && params.action==='open';
       const send=async command=>(await step(command,signal)).details;
-      const details=await screenAction(params,binding,advertisedPort,send,signal);
+      let details;
+      if (opening) details=await openApp(params,send);
+      else if (params.action==='swipe' && params.count) details=await swipeSteps(params,send,signal);
+      else if (['find','calculate'].includes(params.action) || (params.action==='tap' && params.label))
+        details=await screenAction(params,binding,advertisedPort,send,signal);
+      else return await step(params,signal);
       return {content:[{type:'text',text:JSON.stringify(details)}],details};
     } finally {busy=false;}
   }
@@ -165,7 +186,7 @@ export function bridge(api, binding, isConnected) {
         while (!listener && Date.now()<deadline) await wait(100,undefined,{signal});
         if (!listener) throw Error('Termux offline');
         if (params.action==='open') submitted=true;
-        return (await dispatch(params,signal)).details;
+        return (await dispatch(params,signal,false)).details;
       });
     } catch (error) {
       if (error.message==='Invalid launcher app') throw error;
