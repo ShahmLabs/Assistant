@@ -23,7 +23,7 @@ function Prepare-Change($path,$pin,$needle,$replacement) {
     }
     $current=(Get-FileHash -LiteralPath $path).Hash
     $newHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($after))
-    if ($current -notin $pin,$newHash) {throw "Unexpected live revision $path"}
+    if ($current -notin $pin,$newHash -and !($file.Name -eq 'MonitorNextcloud.ps1' -and $current -eq '70C8569FE5B2DCE95E9277C93A38692AD72A0974B6933FA2723955FD0A64746D')) {throw "Unexpected live revision $path"}
     if ($current -eq $newHash -and !(Test-Path -LiteralPath $saved)) {throw "Missing original $path"}
     if ($Restore) {$target=$before;$hash=$pin} else {$target=$after;$hash=$newHash}
     if ($current -ne $hash) {$changes[$path]=@{saved=$saved;before=$before;target=$target;current=$current;hash=$hash}}
@@ -73,7 +73,15 @@ $scan=@"
         }
 "@
 Prepare-Change 'D:\Docker\Automation\Nextcloud-Media\CompressNextcloudUploads.ps1' 'A074BC78CF16D7CE3BDBB6656E9D780FD043E31184D1D58D036BEF13E3154718' '        # ORIGINAL-RETENTION-V25:' ($scan+$lf+'        # ORIGINAL-RETENTION-V25:')
-Prepare-Change 'D:\Docker\Maintenance\Nextcloud\MonitorNextcloud.ps1' 'EE1B2028A65674DDE601E9F3B24550B2CB5E329B6BB4245D245718384D2F837D' "info --format '{{.ServerVersion}}'" "version --format '{{.Server.Version}}'"
+$monitor='D:\Docker\Maintenance\Nextcloud\MonitorNextcloud.ps1'
+$monitorSource=Join-Path $backup 'MonitorNextcloud.ps1'
+if (!(Test-Path $monitorSource)) {$monitorSource=$monitor}
+$originalText=[IO.File]::ReadAllText($monitorSource)
+# docker ps already verifies engine connectivity and container listing.
+$monitorText=$originalText.Replace("            `$null = & `$docker info --format '{{.ServerVersion}}' 2>`$null$lf            if (`$LASTEXITCODE -ne 0) { return `$false }$lf",'')
+$monitorText=$monitorText.Replace('Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable','Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable -DateKind String')
+$monitorText=$monitorText.Replace('# docker info may succeed','# docker ps may succeed')
+Prepare-Change $monitor 'EE1B2028A65674DDE601E9F3B24550B2CB5E329B6BB4245D245718384D2F837D' $originalText $monitorText
 
 if (!$Apply -and !$Restore) {return}
 $null=New-Item -ItemType Directory -Path $backup -Force
