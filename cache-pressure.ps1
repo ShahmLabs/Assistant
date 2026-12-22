@@ -46,7 +46,7 @@ if ($LASTEXITCODE -or !$paths) {return}
 
 function Read-Usage {
     $usage=@{}
-    $rows=& wsl.exe -d docker-desktop -u root --exec grep -HE '^(usage_usec|inactive_file|file_dirty|file_writeback) ' @paths
+    $rows=& wsl.exe -d docker-desktop -u root --exec grep -HE '^(usage_usec|inactive_file|file_dirty|file_writeback|workingset_refault_file|pgmajfault) ' @paths
     if ($LASTEXITCODE) {return $usage}
     foreach ($row in $rows) {
         if ($row -cmatch '^/sys/fs/cgroup/docker/([a-f0-9]{64})/(cpu|memory)\.stat:(\w+) (\d+)$') {
@@ -58,6 +58,18 @@ function Read-Usage {
     return $usage
 }
 
+function Get-IdleCacheMiB($before,$after) {
+    if ($before.Count -ne 6 -or $after.Count -ne 6 -or
+        $before.file_dirty -or $before.file_writeback -or $after.file_dirty -or $after.file_writeback) {return 0}
+    # Low CPU can mean waiting for disk. Leave recently faulted pages alone.
+    if ($after.workingset_refault_file -ne $before.workingset_refault_file -or
+        $after.pgmajfault -ne $before.pgmajfault) {return 0}
+    $cpu=$after.usage_usec-$before.usage_usec
+    if ($cpu -lt 0 -or $cpu -gt 50000) {return 0}
+    $cold=[Math]::Min([long]$after.inactive_file,[long]$before.inactive_file)
+    return [int][Math]::Floor($cold/2MB)
+}
+
 $first=Read-Usage
 Start-Sleep -Seconds 1
 $last=Read-Usage
@@ -67,12 +79,7 @@ $available=[Math]::Max($current.Available,$pressure.Available)
 $budget=Get-ReclaimMiB $available $gaming ($current.Busy -or $pressure.Busy)
 $plan=[ordered]@{}
 foreach ($id in ($names.Keys | Sort-Object {$last[$_].inactive_file} -Descending)) {
-    $m=$last[$id]
-    if ($m.Count -ne 4 -or $first[$id].Count -ne 4 -or $m.file_dirty -or $m.file_writeback) {continue}
-    $cpu=$m.usage_usec-$first[$id].usage_usec
-    if ($cpu -lt 0 -or $cpu -gt 50000) {continue}
-    $cold=[Math]::Min([long]$m.inactive_file,[long]$first[$id].inactive_file)
-    $size=[Math]::Min($budget,[int][Math]::Floor($cold/2MB))
+    $size=[Math]::Min($budget,(Get-IdleCacheMiB $first[$id] $last[$id]))
     if ($size -lt 8) {continue}
     $plan[$names[$id]]=$size
     $budget-=$size
@@ -83,11 +90,15 @@ if ($Inspect) {return [pscustomobject]$result}
 if (!$amount) {return}
 $result|ConvertTo-Json|Set-Content -LiteralPath $state
 $result.ExitCode=0
+$result.AttemptedMiB=0
 foreach ($id in $names.Keys) {
     $size=$plan[$names[$id]]
     if (!$size) {continue}
     $now=Get-Pressure
-    if ($now.Busy -or $now.Available -ge 4096) {break}
+    $remaining=Get-ReclaimMiB $now.Available $gaming $now.Busy
+    if (!$remaining) {break}
+    $size=[Math]::Min($size,$remaining)
+    $result.AttemptedMiB+=$size
     & wsl.exe -d docker-desktop -u root --exec sh -c "echo $($size*1MB) swappiness=0 > /sys/fs/cgroup/docker/$id/memory.reclaim"
     if ($LASTEXITCODE) {$result.ExitCode=$LASTEXITCODE;break}
 }
