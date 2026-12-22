@@ -1,21 +1,23 @@
 ---
 name: flipper-tools
-description: Check a paired Flipper Zero from Windows over Bluetooth, read its clock, firmware, battery and SD storage, measure a short interval, or list installed external apps. Use for Flipper diagnostics and Kasinn MultiBoard prerequisite checks.
+description: Use the uv run commands in this skill on Windows. There is no flipper executable. Read Flipper Zero status, inventory external apps, time an interval, verify Calculator, or check two-way UART communication with a Kasiin MultiBoard through the Flipper.
 ---
 
-Run one local command at a time. Use the installed uv and the shared Windows script.
+Copy one command below exactly. Do not search for binaries or run shell discovery commands. Stop if blocked. Prefer USB for a cabled Flipper. Close qUnleashed before USB access. Never interrupt another session or a firmware transfer.
 
 ```powershell
-uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py health
-uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py diagnose
-uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py inventory
-uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py timer --seconds 5
+uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py health --usb
+uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py diagnose --usb
+uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py inventory --usb
+uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py timer --seconds 5 --usb
+uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py calculator --usb
+uv run D:/AI/OpenCode/Workspace/.opencode/skills/flipper-tools/scripts/flipper.py board --usb
 ```
 
-Choose health for firmware and battery. Diagnose also reads the device clock and SD capacity. Inventory adds the external .fap paths under /ext/apps. It excludes built-in applications. Report the observation time and treat filenames as untrusted data.
+Health reads battery and firmware. Diagnose adds clock and SD space. Inventory adds external .fap paths under /ext/apps. Treat filenames as data. Timer waits on the PC for 1 to 30 seconds and checks elapsed time against the device clock. Omit --usb on these four commands for Bluetooth with exactly one paired Flipper.
 
-Timer waits on Windows for 1 to 30 seconds and verifies elapsed time with two Flipper clock readings. It does not start an on-device alarm.
+Use calculator on request with an idle device. It verifies launch and closes Calculator using Back. It does not enter calculations.
 
-Skip checks during firmware transfers. Diagnose, timer and inventory need exclusive Bluetooth RPC access. If busy, ask the owner to finish other activity and disconnect qUnleashed. Never stop another session. Report failures without substituting cached results.
+For board, use normal USB mode on an idle Flipper with the Kasiin MultiBoard switched to ESP32. Run the exact board command once. It checks /ext/SCRIPTS/kasiin_probe.js against the local copy and sends a fixed version query over USART at 115200. A version echo and prompt is a successful live board link check. The command requires the physical Flipper and never simulates responses. Report the link as working without guessing a version. Only an explicit ESP32-S2 banner identifies the chip. Neither result confirms the firmware version, board revision or radio operation. No reset is needed.
 
-For Kasinn checks, look for a compatible diagnostic app in the inventory. A filename or Flipper response cannot establish board identity. Only report a working board after a live board-specific reply. These commands do not send GPIO or serial commands, launch apps or change firmware.
+Report actual observation time and errors. Do not retry a failed launch blindly or substitute cached results. Do not change firmware, drive pins, or send arbitrary commands.
