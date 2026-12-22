@@ -239,3 +239,9 @@ For a Side button launch, the gateway waits up to 6.5 seconds for the Termux pol
 The next run in the same phone session can use the direct request and its observed result for five minutes. A later action replaces it. The pending exchange is held in memory and clears on gateway restart. For brief questions about that action the adapter omits tools and unrelated history. This is separate from the ordinary chat transcript.
 
 For PC tools, run `node D:/Projects/Assistant/galaxy/endpoint.mjs` each time a new ADB connection is needed. It returns the current Galaxy Tailscale IP and verified TLS port as one endpoint, or exits nonzero if discovery is inconclusive. Do not cache the port. This only resolves the endpoint. A tool still needs Android pairing. Termux uses the same resolver through the gateway and connects locally.
+
+### Standalone CUDA cache release
+
+From the reviewed recovery release, run the AWAC MCP Python interpreter with `-B awac_deploy.py --context 262144 --cache` to verify the projected release. Adding `--apply` requires an approved maintenance window and an elevated console. The existing release procedure checks the idle standalone 4B, pins the launcher and WUD package, saves originals under the protected rollback/assistant-cache-v1 directory and verifies admission after restart.
+
+Only the standalone NVIDIA 4B process gains a dedicated CUDA cache under AWAC's protected native-residency state. Its 1 GiB limit matches the 27B setting. Measure the first real prompt on a new process twice, once with an empty cache and again after a model reload. Avoid drawing conclusions from a second prompt on the same runner. For rollback restore the matched runner, controller launcher, both WUD scripts and package manifest from the backup together under maintenance and the WUD lock. Validate the restored pins, context and idle inference before returning service. Do not change the Intel or 27B cache directories.

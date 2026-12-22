@@ -34,8 +34,18 @@ reviewed = '4722B68E7AA1E4AF3BE272CD96B4A55E55FF5765B849C17E79447AB592C3233F'
 host_module = LIVE.parent / 'state' / 'production_host_memory.py'
 
 
-def project(context, gaming=False, monitor=False, storage=False, recovery=False):
-    if recovery:
+def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False):
+    if cache:
+        check(context == 262144 and not (gaming or monitor or storage or recovery), 'Expected installed recovery release')
+        runner = code / 'native_runner.py'
+        data = runner.read_bytes().replace(b"if backend in ('rtx-27b', 'rtx-rp'):",
+                                           b"if backend in ('rtx-4b', 'rtx-27b', 'rtx-rp'):")
+        sources = [(runner, data, '9423A79DCE4C546E21C02EAEE817BAEFD851F02D23F5B18265642F9C062BB074',
+                    'AD4AD04F72B05311620E02EFD2DF6AD0A03B8708F477EAC93BA709BAA3311D14', 1)]
+        original = '668CC5722D26C9DB497A90DA5EA461511AE5C9BABD27FE21F7962CE64B46F44B'
+        target = 'CFE98800DEB41767D1B5C34D75E55202C39F908321ACD69FEDC2C8A39CEAB799'
+        package_pin = '3D2B7ADBE8F8D5DB3BA22870EEB1A80B0988BDCAF3577261F9E6153029CADCCC'
+    elif recovery:
         check(context == 262144 and not (gaming or monitor or storage), 'Expected installed storage release')
         # A scheduled WUD integrity pass can outlast the old 15-second startup budget.
         # Only the initial bridge handshake may wait longer. Never bypass the interlock.
@@ -200,6 +210,9 @@ def deploy(prior, updated, context):
     gaming = code / 'residency_runtime.py' in updated
     backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
     previous = 262144 if gaming else 131072 if context == 262144 else 32768
+    if code / 'native_runner.py' in updated:
+        backup = STATE / 'rollback' / 'assistant-cache-v1'
+        previous = 262144
     if host_module in updated:
         backup = STATE / 'rollback' / 'assistant-recovery-v1'
         previous = 262144
@@ -275,8 +288,9 @@ if __name__ == '__main__':
     parser.add_argument('--monitor', action='store_true')
     parser.add_argument('--storage', action='store_true')
     parser.add_argument('--recovery', action='store_true')
+    parser.add_argument('--cache', action='store_true')
     args = parser.parse_args()
-    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery)
+    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
         deploy(prior, updated, args.context)
