@@ -10,7 +10,6 @@ import sys
 import numpy as np
 import onnxruntime as ort
 import soundfile
-from kokoro_onnx import Kokoro
 
 assets = Path("D:/AI/Assistant/packages/speech")
 options = ort.SessionOptions()
@@ -23,9 +22,17 @@ class SpeechSession(ort.InferenceSession):
         return super().run(output_names, input_feed, run_options or self.phrase)
 
 
-session = SpeechSession(str(assets / "kokoro-v1.0.onnx"), options,
-                        providers=["CPUExecutionProvider"])
-engine = Kokoro.from_session(session, str(assets / "voices-v1.0.bin"))
+def load_playback():
+    from kokoro_onnx import Kokoro
+    session = SpeechSession(str(assets / "kokoro-v1.0.onnx"), options,
+                            providers=["CPUExecutionProvider"])
+    return session, Kokoro.from_session(session, str(assets / "voices-v1.0.bin"))
+
+
+# Recognition can start before the playback engine finishes loading.
+loader = ThreadPoolExecutor(max_workers=1)
+playback = loader.submit(load_playback)
+loader.shutdown(wait=False)
 
 
 @cache
@@ -38,19 +45,12 @@ def recognizer():
 
 
 @cache
-def prepare_playback():
+def prepare_playback(engine):
     # Initialize the phonemizer and ONNX buffers once. Discard the synthetic samples.
     engine.create('Ready.', voice='af_heart', speed=1.03)
 
 
-def convert(mode, data):
-    if mode == b'K':
-        return b'ready'
-    if mode in (b'W', b'B'):
-        recognizer()
-        if mode == b'B':
-            prepare_playback()
-        return b'ready'
+def convert(mode, data, phrase):
     if mode in (b'T', b'P', b'I'):
         if mode != b'T':
             samples = np.frombuffer(data, dtype='<i2').astype('float32') / 32768
@@ -69,6 +69,14 @@ def convert(mode, data):
         if mode in (b'I', b'P') and not text:
             return b' '
         return text.encode('utf-8')
+    if mode in (b'W', b'B'):
+        recognizer()
+    session, engine = playback.result()
+    session.phrase = phrase
+    if mode == b'B':
+        prepare_playback(engine)
+    if mode in (b'K', b'W', b'B'):
+        return b'ready'
     text = data.decode("utf-8").strip()
     segments = []
     for item in re.split(r"(?m)^[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+", text):
@@ -88,9 +96,8 @@ def convert(mode, data):
 
 
 def reply(mode, data, phrase):
-    session.phrase = phrase
     try:
-        output = convert(mode, data)
+        output = convert(mode, data, phrase)
     except Exception:
         output = b''
     sys.stdout.buffer.write(struct.pack('<I', len(output)))
