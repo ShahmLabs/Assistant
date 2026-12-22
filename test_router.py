@@ -156,6 +156,15 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 guard.return_value = None
                 self.assertEqual(await standby(), 200)
                 convert.assert_awaited_once()
+                with patch.dict(self.capacity['residency'], target='large', state='loaded',
+                                desired=True, pocketrisu=False):
+                    resources['host']['commit_headroom_bytes'] = 5 << 30
+                    self.assertEqual(await standby(), 200)
+                    self.capacity['residency']['pocketrisu'] = True
+                    self.assertEqual(await standby(), 204)
+                    self.capacity['residency']['pocketrisu'] = False
+                    resources['host']['commit_headroom_bytes'] = 4 << 30
+                    self.assertEqual(await standby(), 204)
         self.assertFalse(router.speech_line)
         self.assertFalse(router.line)
 

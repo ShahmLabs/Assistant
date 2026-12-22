@@ -100,6 +100,11 @@ def fits_context(body, context, vision):
     return size + output + 512 + 32 * len(body['messages']) <= context
 
 
+def loaded_non_rp(residency):
+    return (residency.get('target') == 'large' and residency.get('state') == 'loaded'
+            and residency.get('desired') is True and residency.get('pocketrisu') is False)
+
+
 def admission_blocker(status, *, own_stream=False, requested_speech=False):
     controller, storage = status['controller'], status['storage']
     gateway, resources = storage['gateway'], status['resources']
@@ -111,9 +116,7 @@ def admission_blocker(status, *, own_stream=False, requested_speech=False):
     host = resources['host']
     if host is None or resources['nvidia'] is None or residency is None:
         return 'AWAC telemetry unavailable'
-    loaded_non_rp = (residency.get('target') == 'large' and residency.get('state') == 'loaded'
-                     and residency.get('desired') is True and residency.get('pocketrisu') is False)
-    floor = MIN_HEADROOM_MIB if requested_speech or loaded_non_rp else max(3072, residency['rp_ram_reserve_mib'])
+    floor = MIN_HEADROOM_MIB if requested_speech or loaded_non_rp(residency) else max(3072, residency['rp_ram_reserve_mib'])
     if (min(host['available_ram_bytes'], host['commit_headroom_bytes']) < floor * 1048576
             or resources['nvidia']['free_bytes'] < 512 * 1048576 or residency.get('pressure_hold')):
         return 'memory pressure'
@@ -568,7 +571,9 @@ async def speech(request):
             warm = speech_worker is not None and speech_worker.returncode is None
             if preloading:
                 utilization = resources['nvidia']['gpu_utilization_pct']
-                threshold = max(4096, status['residency']['rp_ram_reserve_mib'] + 768)
+                residency = status['residency']
+                # A resident non-RP model already paid its loading cost.
+                threshold = MIN_HEADROOM_MIB if loaded_non_rp(residency) else max(4096, residency['rp_ram_reserve_mib'] + 768)
                 if not warm:
                     threshold += PRELOAD_MARGIN_MIB
                 if available < MIN_HEADROOM_MIB:
