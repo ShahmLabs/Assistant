@@ -17,9 +17,9 @@ import android.widget.Toast;
 public class Listen extends Activity {
     private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
 
-    private void showIndicator() {
+    private void showIndicator(int phase) {
         TextView label=new TextView(this);
-        label.setText("Listening…");
+        label.setText(phase==1?"Listening…":phase==2?"Thinking…":"Generating…");
         label.setTextSize(16);
         label.setTextColor(0xfff3faf8);
         label.setGravity(Gravity.CENTER);
@@ -53,7 +53,7 @@ public class Listen extends Activity {
             ResultReceiver indicator=new ResultReceiver(new Handler(Looper.getMainLooper())) {
                 @Override protected void onReceiveResult(int code, Bundle data) {
                     if (isFinishing() || isDestroyed()) return;
-                    if (code==1) showIndicator();
+                    if (code>0) showIndicator(code);
                     else finish();
                 }
             };

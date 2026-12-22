@@ -24,6 +24,13 @@ public class Speaker extends Service {
     private volatile float focusVolume=1f;
     private Thread worker;
     private NotificationManager manager;
+    private volatile ResultReceiver progress;
+
+    private synchronized void phase(ResultReceiver indicator,int step) {
+        if (indicator==null || progress!=indicator) return;
+        indicator.send(step,null);
+        if (step==0) progress=null;
+    }
 
     private PendingIntent action(String name) {
         return PendingIntent.getService(this,0,new Intent(this,Speaker.class).setAction(name),PendingIntent.FLAG_IMMUTABLE);
@@ -58,6 +65,8 @@ public class Speaker extends Service {
         if ("listen".equals(intent.getAction())) {
             ResultReceiver indicator=intent.getParcelableExtra("indicator");
             if (capturing.compareAndSet(false,true)) {
+                phase(progress,0);
+                progress=indicator;
                 if (player!=null) silence();
                 new Thread(()->capture(indicator),"Side button").start();
             } else if (indicator!=null) indicator.send(0,null);
@@ -78,13 +87,13 @@ public class Speaker extends Service {
     }
     private void capture(ResultReceiver indicator) {
         HttpURLConnection c=null;
+        boolean accepted=false, uploaded=false;
         requestStatus("Starting microphone");
         try {
-            byte[] audio;
-            try { audio=recordRequest(indicator); }
-            finally { if (indicator!=null) indicator.send(0,null); }
+            byte[] audio=recordRequest(indicator);
             if (closed) return;
             if (audio==null) { hint(lastRequest); return; }
+            phase(indicator,2);
             requestStatus("Uploading "+audio.length/48+" ms of speech");
             update("Transcribing…",false);
             c=(HttpURLConnection)new URL(BASE+"button").openConnection();
@@ -97,16 +106,26 @@ public class Speaker extends Service {
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(audio.length);
             try (OutputStream out=c.getOutputStream()) { out.write(audio); }
+            uploaded=true;
+            capturing.set(false);
             int code=c.getResponseCode();
+            if (progress!=indicator) return;
+            if (code==202) {
+                accepted=true;
+                phase(indicator,3);
+                new Handler(Looper.getMainLooper()).postDelayed(()->phase(indicator,0),60000);
+            }
             requestStatus(code==202?"Request accepted":code==204?"No words recognized":code==409?"Reconnect OpenClaw":"Voice unavailable ("+code+")");
             if (code!=202) hint(lastRequest);
         } catch (IOException | RuntimeException e) {
+            if (progress!=indicator) return;
             requestStatus((c==null?"Microphone unavailable":"Upload failed")+" ("+e.getClass().getSimpleName()+")");
             hint(lastRequest);
         } finally {
             if (c!=null) c.disconnect();
-            capturing.set(false);
-            if (player==null) update("Waiting for wake replies",false);
+            if (!accepted) phase(indicator,0);
+            if (!uploaded) capturing.set(false);
+            if (player==null && progress==null) update("Waiting for wake replies",false);
         }
     }
 
@@ -197,6 +216,7 @@ public class Speaker extends Service {
         byte[] data=new byte[4800];
         int n=in.read(data);
         if (n<=0 || closed) return;
+        phase(progress,0);
         AudioManager audio=getSystemService(AudioManager.class);
         AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
@@ -395,6 +415,7 @@ public class Speaker extends Service {
         }
     }
     @Override public synchronized void onDestroy() {
+        phase(progress,0);
         closed=true;
         running=false;
         if (!status.equals("Playback key rejected")) status="Disabled";
