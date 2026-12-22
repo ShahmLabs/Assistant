@@ -81,7 +81,8 @@ test('calculator uses visible button bounds and reads only an unambiguous numeri
   assert.equal(keypad(xml+node('8+2','EditText'),pkg).display,undefined);
   const input=expression=>validate({action:'calculate',package:pkg,expression});
   assert.ok(input('3*14'));
-  for(const invalid of ['1;2','', '1+2=', '1+'.repeat(20)+'9']) assert.equal(input(invalid),false);
+  assert.ok(input('12 + 7'));
+  for(const invalid of ['1 2+3','2 + + 3','1\t+2','1;2','', '1+2=', '1+'.repeat(20)+'9']) assert.equal(input(invalid),false);
 });
 
 test('Side button authorization is scoped to its live run and does not apply to background tasks',async()=>{

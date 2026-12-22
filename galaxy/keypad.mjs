@@ -40,7 +40,7 @@ export async function calculator({package:pkg,expression},binding,discover,send,
   // Read only the foreground keypad in memory. Termux checks package and lock state again on every tap.
   const read=async()=>keypad(await adb('-s',target,'exec-out','uiautomator','dump','/dev/tty'),pkg);
   const {keys}=await read();
-  const buttons=[...'C'+expression+'='].map(k=>keys.get(k));
+  const buttons=[...'C'+expression.replaceAll(' ','')+'='].map(k=>keys.get(k));
   if (buttons.some(p=>!p) || await check()!==size) throw Error('Calculator layout unavailable or changed.');
   for (const point of buttons) {
     signal?.throwIfAborted();

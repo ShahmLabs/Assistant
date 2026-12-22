@@ -276,6 +276,8 @@ test('compound phone requests retain only matching launcher data and never take 
 
 test('early acknowledgement is reserved for multi-step work',()=>{
   assert.ok(needsProgress('Open my calendar and check my schedule'));
+  assert.ok(needsProgress('Open Calculator. Calculate twelve plus seven.'));
+  assert.equal(needsProgress('Open Calculator.'),false);
   assert.ok(needsProgress('Find the file then read the title'));
   assert.equal(needsProgress('Open my calendar'),false);
   assert.equal(needsProgress('List countries and capitals'),false);

@@ -20,7 +20,7 @@ export function validate(p) {
   return required.every(k => {
     const v=p[k];
     if (k==='package') return typeof v==='string' && v.length<=160 && /^[A-Za-z]\w*(?:\.\w+)+$/.test(v);
-    if (k==='expression') return typeof v==='string' && v.length<=32 && /^\d+(?:[+*/-]\d+)+$/.test(v);
+    if (k==='expression') return typeof v==='string' && v.length<=32 && /^ *\d+(?: *[+*/-] *\d+)+ *$/.test(v);
     if (k==='text') return typeof v==='string' && /^[a-zA-Z0-9 ]{1,120}$/.test(v) && v.trim().length>0;
     if (k==='direction') return parameters.properties.direction.enum.includes(v);
     return Number.isInteger(v) && v>=0 && v<=9999;

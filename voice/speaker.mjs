@@ -46,16 +46,18 @@ export function localLaunch(app, capability) {
   return pkg;
 }
 
+const compoundRequest=/\b(?:and|then|afterwards|before|after|also)\b|[.;!?]\s+\S/i;
+
 export function needsProgress(text) {
   return /\b(?:open|launch|start|look up|search|find|check|draft|prepare|create|read|compare|organize)\b/i.test(text) &&
-    /\b(?:and|then|afterwards|before|after|also)\b|[;!?]\s+\S/i.test(text);
+    compoundRequest.test(text);
 }
 
 let catalog;
 export async function voiceApp(text,node,call,options,signal,targets=[]) {
   if (shortVoiceRequest({content:text},{})) return;
   // A single launch cannot satisfy a compound request.
-  const compound=/\b(?:and|then|afterwards|before|after|also)\b|[;!?]\s+\S/i.test(text);
+  const compound=compoundRequest.test(text);
   if (!/\b(?:open|launch|start|run|bring up|go to|switch to|take me to)\b/i.test(text) ||
       /\b(?:desktop|windows|laptop|pc|do not|don['’]t|never)\b/i.test(text)) return;
   if (!catalog || catalog.node!==node || catalog.until<Date.now()) {
@@ -282,7 +284,7 @@ export function registerSpeaker(api, speech, phrases) {
         return true;
       }
       const id=randomUUID();
-      button={session,id,words,targets,start:Date.now(),until:Date.now()+90000};
+      button={session,id,words,targets,progress,start:Date.now(),until:Date.now()+90000};
       const expiry=setTimeout(()=>{if(button?.id===id) button=undefined;},90000);
       expiry.unref();
       await callGatewayFromCli('chat.send',options,{sessionKey:session,message:words,idempotencyKey:id},
@@ -390,7 +392,8 @@ export function registerSpeaker(api, speech, phrases) {
           if (run?.cancelled) break;
           if (run) {
             while (announced < run.messages.length) output.progress(run.messages[announced++]);
-            if (!reply) output.update(run.text,false,run.item);
+            // Multi-step actions already have spoken progress. Wait for the verified final reply.
+            if (!reply && !(button?.ts===question && button.progress)) output.update(run.text,false,run.item);
           }
           if (reply) {
             output.update(reply.text,true,run?.item);
