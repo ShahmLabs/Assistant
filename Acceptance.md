@@ -564,3 +564,7 @@ The running openSkydive process had one visible topmost Tauri window at (692, 0)
 Three consecutive authenticated status calls against the old bridge returned ready, HTTP 500 and HTTP 500. The updated bridge waits up to 1.5 seconds before submission for Termux to renew its poll. A cancellation while waiting sends nothing. The 30 Galaxy and voice checks passed, including rejection of duplicate results.
 
 After the gateway restart the Galaxy node reconnected before Termux. One early status request failed. Termux recovered automatically about 15 seconds after observed gateway readiness. Five consecutive status requests then returned ready. These were read-only checks without screen inputs. They do not establish recovery after a phone reboot or network change. To roll back revert 0231958 and restart the idle StartGateway task.
+
+### Speech standby overhead
+
+After one successful standby on the live router, three consecutive duplicate requests returned 204 in 14 to 26 ms without another AWAC poll. A regular synthesis produced a 24 kHz WAV with 30,720 frames and the next heartbeat was skipped. The scheduled health task exited 0, showed speech cached and reported an acknowledged Kuma push. All 35 router and startup checks passed. To roll back revert 66f03bf and restart StartRouter while idle.
