@@ -2,8 +2,29 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
-import { appCommand, latest } from './speaker.mjs';
-import { phrases } from './index.mjs';
+import { mentionedApps, latest } from './speaker.mjs';
+import { createBridge, phrases } from './index.mjs';
+
+test('a newer Talk request cancels a waiting consult and clears its audio',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>new Response(''));
+  const signals=[], cleared=[];
+  const bridge=createBridge({
+    onClearAudio:reason=>cleared.push(reason),
+    runAgentConsult({signal}) {
+      signals.push(signal);
+      return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+    }
+  });
+  await bridge.connect();
+  try {
+    bridge.sendUserMessage('Review my notes');
+    await new Promise(resolve=>setImmediate(resolve));
+    bridge.sendUserMessage('Search the calendar');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(signals.map(s=>s.aborted),[true,false]);
+    assert.deepEqual(cleared,['barge-in']);
+  } finally {bridge.close();}
+});
 
 test('a long bullet pauses once even when synthesis splits it into several phrases',()=>{
   const parts=phrases('2. First sentence. The remainder of the second item continues for several more words.\n3. Next item.',true);
@@ -111,9 +132,15 @@ test('typed chat and Talk never qualify for background playback', () => {
   assert.equal(latest(db,'phone'),undefined);
 });
 
-test('normalize explicit Galaxy app commands without turning greetings into actions', () => {
-  for (const text of ['Hey, open WhatsApp!', 'open what’s up', 'Launch Whats App on my phone.'])
-    assert.equal(appCommand(text),'Open WhatsApp on my Galaxy.');
-  for (const text of ["Oh what's up?", 'WhatsApp', 'Open WhatsApp on PC', 'Open WhatsApp and send a message'])
-    assert.equal(appCommand(text),undefined);
+test('resolve installed app labels across word boundaries without matching substrings',()=>{
+  const app={label:'WhatsApp',enabled:true,launchable:true};
+  const apps=[app,{...app,label:'App'},{...app,label:'Galaxy',launchable:false}];
+  assert.deepEqual(mentionedApps('Can you please open WhatsApp on my Galaxy phone?',apps),[app]);
+  assert.deepEqual(mentionedApps('Launch Whats App', [app]),[app]);
+  assert.deepEqual(mentionedApps('Open my other application',apps),[]);
+});
+
+test('voice reads Markdown labels without formatting characters',()=>{
+  assert.deepEqual(phrases('## **Hello**\n* _One_\n* [Two](https://example.org)').map(p=>p.text),
+    ['Hello','One','Two']);
 });

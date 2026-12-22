@@ -17,6 +17,10 @@ async function speech(mode, body, signal) {
 
 // Generate the next phrase while the current one plays.
 export function phrases(text, pause = false) {
+  text=text.replace(/!?\[([^\]]+)\]\([^)]+\)/g,'$1')
+    .replace(/^\s*(?:#{1,6}|>+)\s+/gm,'')
+    .replace(/^\s*\*\s+/gm,'- ')
+    .replace(/[*`~]/g,'').replace(/\b_+|_+\b/g,'');
   const items = text.split(/^[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+/m).map(s => s.trim()).filter(Boolean);
   return items.flatMap((item, index) => splitPhrase(item).map((text, i) => ({
     text, pause: (pause || index > 0) && i === 0,
@@ -84,7 +88,8 @@ export function createBridge(req) {
     voiced = silence = total = 0;
   }
   async function respond(input) {
-    if (turn || !connected) return;
+    if (!connected) return;
+    if (turn) interrupt();
     const current = turn = new AbortController();
     const signal = current.signal;
     const responseId = randomUUID();
@@ -162,7 +167,7 @@ export function createBridge(req) {
     },
     sendUserMessage: text => void respond(text),
     sendAudio(audio) {
-      if (!connected || (turn && !speaking) || audio.length < 2) return;
+      if (!connected || audio.length < 2) return;
       // Evaluate at most 20 ms at a time, regardless of network packet size.
       for (let i = 0; i < audio.length; i += 960) {
         const frame = audio.subarray(i, i + 960);

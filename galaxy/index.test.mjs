@@ -2,14 +2,14 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {advertisedPort,bridge} from './index.mjs';
 
-test('voice launch is restricted to known apps and requires a live connection',async ()=>{
+test('voice launch is restricted to launcher entries and requires a live connection',async ()=>{
   let dispose;
   bridge({registerHttpRoute(){},registerTool(){},lifecycle:{onDispose(f){dispose=f;}}},
     {key:'0'.repeat(64),nodeId:'test'},async()=>true);
   const key=Symbol.for('assistant.galaxy.launch');
   try {
-    await assert.rejects(globalThis[key]('com.android.settings'),/Unsupported/);
-    await assert.rejects(globalThis[key]('WhatsApp'),/No live Termux/);
+    await assert.rejects(globalThis[key]({packageName:'com.example.test',enabled:true}),/Invalid launcher/);
+    await assert.rejects(globalThis[key]({label:'Sample',packageName:'com.example.sample',enabled:true,launchable:true}),/No live Termux/);
   } finally {dispose();}
   assert.equal(globalThis[key],undefined);
 });

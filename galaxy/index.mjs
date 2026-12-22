@@ -97,22 +97,20 @@ export function bridge(api, binding, isConnected) {
       return {content:[{type:'text',text:JSON.stringify(details)}],details};
     } finally {busy=false;}
   }
-  // The authenticated Side button can only launch these four apps, never arbitrary tool calls.
-  const apps = new Map([['whatsapp','com.whatsapp'],['gmail','com.google.android.gm'],
-    ['outlook','com.microsoft.office.outlook'],['calculator','com.sec.android.app.popupcalculator']]);
-  async function launch(name,signal) {
-    const pkg=apps.get(name.toLowerCase());
-    if (!pkg) throw Error('Unsupported voice launch');
+  async function launch(app,signal) {
+    const {packageName:pkg,label:name}=app;
+    if (!app.enabled || !app.launchable || !name || !validate({action:'open',package:pkg}))
+      throw Error('Invalid launcher app');
     const {details}=await dispatch({action:'open',package:pkg},signal);
     if (details.state==='locked') return 'Unlock your Galaxy first.';
-    if (details.state!=='dispatched') return 'I couldn’t open '+name+' on your Galaxy.';
+    if (details.state!=='dispatched') return 'I couldnâ€™t open '+name+' on your Galaxy.';
     for (let i=0;i<5;i++) {
       await new Promise(resolve=>setTimeout(resolve,250));
       if (!listener) continue;
       const result=await dispatch({action:'status'},signal);
       if (result.details.foreground===pkg) return 'Opened '+name+' on your Galaxy.';
     }
-    return 'I couldn’t verify that '+name+' opened on your Galaxy.';
+    return 'I couldnâ€™t verify that '+name+' opened on your Galaxy.';
   }
   const key=Symbol.for('assistant.galaxy.launch');
   if (api.lifecycle) {
