@@ -2,7 +2,7 @@ export const parameters = {
   type:'object', additionalProperties:false, required:['action'],
   properties:{
     action:{type:'string',enum:['status','open','home','back','recents','find','tap','swipe','type','calculate']},
-    label:{type:'string',description:'For find only. Exact visible text or accessibility label to locate in the foreground package. Returns coordinates only. No tap.'},
+    label:{type:'string',description:'Exact control label for find or tap. Omit for find to list controls. Use tap with label instead of coordinates.'},
     package:{type:'string',description:'Exact Android package name. Required except for status, home and recents.'},
     x:{type:'integer',minimum:0,maximum:9999},
     y:{type:'integer',minimum:0,maximum:9999},
@@ -16,7 +16,8 @@ export const fields = {status:[],home:[],recents:[],back:['package'],open:['pack
     tap:['package','x','y'],swipe:['package','direction'],type:['package','text'],calculate:['package','expression']};
 export function validate(p) {
   if (!p || !Object.hasOwn(fields,p.action) || typeof p.action !== 'string') return false;
-  const required = fields[p.action];
+  const required = p.action==='find' && !Object.hasOwn(p,'label') ? ['package']
+    : p.action==='tap' && Object.hasOwn(p,'label') ? ['package','label'] : fields[p.action];
   if (Object.keys(p).length !== required.length+1) return false;
   return required.every(k => {
     const v=p[k];

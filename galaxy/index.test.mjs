@@ -99,6 +99,23 @@ test('screen lookup returns only unambiguous visible labels in the requested app
     assert.equal(locate(other,'example.app','Search').state,'not_found');
 });
 
+test('label taps and control discovery use only visible foreground controls',()=>{
+  const pkg='example.app';
+  const tap={action:'tap',package:pkg,label:'Next'};
+  assert.ok(validate(tap));
+  assert.ok(validate({action:'find',package:pkg}));
+  assert.ok(!validate({...tap,x:1,y:2}));
+  assert.ok(!validate({...tap,label:''}));
+  const node='<node package="example.app" enabled="true" clickable="true" password="false" text="Next" bounds="[0,0][32,48]"/>';
+  const xml=node+node.replace('Next','Secret').replace('false','true')+
+    node.replace('Next','Draft').replace('text=', 'class="android.widget.EditText" text=')+
+    node.replace('Next','Hidden').replace('text=', 'visible-to-user="false" text=')+
+    node.replace('text="Next"', 'resource-id="example.app:id/forward"');
+  assert.deepEqual(locate(xml,pkg),{state:'controls',labels:['Next','forward']});
+  assert.equal(locate(xml,pkg,'forward').state,'found');
+  assert.equal(locate(xml,pkg,'Draft').state,'not_found');
+});
+
 test('Side button authorization is scoped to its live run and does not apply to background tasks',async()=>{
   let factory;
   bridge({registerHttpRoute(){},registerTool(f){factory=f;}},{key:'0'.repeat(64),nodeId:'test'},async()=>true);

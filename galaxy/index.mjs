@@ -124,7 +124,7 @@ export function bridge(api, binding, isConnected) {
     if (busy) throw Error('Another Android action is in progress.');
     busy=true;
     try {
-      if (!['find','calculate'].includes(params.action)) return await step(params,signal);
+      if (!['find','calculate'].includes(params.action) && !(params.action==='tap' && params.label)) return await step(params,signal);
       const send=async command=>(await step(command,signal)).details;
       const details=await screenAction(params,binding,advertisedPort,send,signal);
       return {content:[{type:'text',text:JSON.stringify(details)}],details};
@@ -182,7 +182,7 @@ export function bridge(api, binding, isConnected) {
   }
   api.registerTool(ctx=>({
     name:'galaxy_control',
-    description:'Control the paired Galaxy. Status reports the foreground package only. Use find with package and exact label before tapping. Never guess coordinates. Use a dedicated action when available. Verify results with fresh evidence.',
+    description:'Control the paired Galaxy. Status reports the foreground package only. Find with package lists controls. Tap with package and exact label. Never guess coordinates. Use a dedicated action when available. Verify results with fresh evidence.',
     parameters,
     async execute(_id,params,signal) {
       // Gateway chat tools run as delegated reads even for authenticated, interactive owners.
@@ -194,17 +194,17 @@ export function bridge(api, binding, isConnected) {
         throw Error('Use a signed-in OpenClaw chat.');
       if (button?.targets?.length && params?.package && !button.targets.includes(params.package))
         throw Error('App outside the requested targets. No action sent.');
-      if (button && params?.action==='tap') {
+      if (button && params?.action==='tap' && !params.label) {
         const match=button.match;
         if (!match || match.package!==params.package || match.x!==params.x || match.y!==params.y || Date.now()>match.until)
           throw Error('No matching control. Use find with the foreground package and exact label before tapping.');
       }
       if (button && params?.action!=='status') delete button.match;
       const result=await dispatch(params,signal);
-      if (button && params.action==='find') {
+      if (button && params.label) {
         if (result.details.state==='found')
           button.match={...result.details,package:params.package,until:Date.now()+10000};
-        else button.lookupBlocked=true;
+        else if (['ambiguous','not_found'].includes(result.details.state)) button.lookupBlocked=true;
       }
       return result;
     },
