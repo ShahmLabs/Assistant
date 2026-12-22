@@ -550,3 +550,11 @@ At 22:09 Windows reported about 7.1 GiB available. Private working sets were 5,2
 All 38 containers were sampled individually. The 10 background candidates now require two clean samples with stable file refault and major fault counts. The task reduces the remaining per-container allowance when host pressure eases. Read-only inspection found all six counters on all ten candidates and requested zero reclaim with 7,972 MiB available. Simulated pressure verified the gaming cap, shrinking allowance, disk activity and fault guards. This does not measure savings during gameplay.
 
 For rollback while ReleaseCacheMemory is idle, restore D:/AI/Assistant/backups/cache-pressure-before-refault.ps1 to the current user's LocalAppData/AWAC/MemoryPressure/Invoke-AwacMemoryRelief.ps1. Verify the restored file with -Inspect.
+
+### Access and overlay recheck, December 22 at 22:16
+
+The production npm audit still reports four high and twelve moderate findings. The affected glob, minimatch, promzard and tar paths are all inside npm 12.2.3, the registry's latest npm at check time. The proposed automatic change would downgrade OpenClaw to 2026.9.6. No downgrade was applied.
+
+The local file permissions check covered 45 selected key, certificate and configuration files under the Assistant state, desktop and packages trees. No allow entries outside the owner, Administrators and SYSTEM were observed. The gateway, router, OpenCode and inference listeners were loopback only. Tailscale Serve had zero enabled Funnel entries. Unauthenticated voice reply, button, interrupt and Termux session requests returned 403. The speech endpoint returned 401 and note lookup without a ticket returned 404. These checks do not establish the full tailnet policy.
+
+The running openSkydive process had one visible topmost Tauri window at (692, 0) measuring 536 by 5. The five focused interface suites passed 164 tests. Five native policy tests passed in the existing debug test binary. They cover minimized windows, pin and task priority, focus transitions and monitor coverage. A physical WuWa session and a new hands-off input run remain separate checks.
