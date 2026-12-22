@@ -83,7 +83,7 @@
     "loopDetection": {"enabled": true}
   },
   "mcp": {"sessionIdleTtlMs": 120000, "servers": {"obsidian": {
-    "command": "D:/Projects/AWAC/MCP/.venv/Scripts/python.exe",
+    "command": "D:/AI/Assistant/packages/obsidian/Scripts/python.exe",
     "args": ["-B", "D:/Projects/Assistant/obsidian.py"]
   }, "skydive": {
     "command": "D:/AI/Assistant/openSkydive/openskydive.exe", "args": ["--mcp"],
