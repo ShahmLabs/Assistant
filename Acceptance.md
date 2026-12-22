@@ -266,3 +266,11 @@ Twenty-one router and restart tests passed. The burst limit used simulated event
 The owner confirmed spoken Stop on both the Side button and in-app Talk, plus cancellation while streaming typed chat. Wake Speaker reported PC confirmation and the server cancelled the next synthesis job. Chat generation ended as cancelled after 2.004 seconds. In-app Talk took 337 ms to transcribe and 765 ms to first model byte. The first PCM chunk completed about 1.94 seconds from server-side transcription start, excluding capture and phone playback. No reboot was needed.
 
 The earlier Side button request took about 10 seconds from transcription start to model dispatch. Self-contained questions now skip app inventory lookup. Device actions retain live app discovery. Eighteen voice and Galaxy checks passed. Roll back the lookup change by reverting the speaker module change and restarting StartGateway.
+
+### Cellular handoff and voice recognition · 22 December 2026
+
+During the USB-observed switch to cellular, Wi-Fi and Wireless debugging both reported off. The paired OpenClaw node stayed connected. The owner verified Monitor Remote. Side button speech reached the PC over the network, but “List twenty countries” arrived as “Less twenty countries.” The full request used 8,474 tokens and incorrectly assumed a previous count. The first audio chunk completed about 10.8 seconds after transcription started. Skipping app discovery alone did not resolve cold dispatch latency.
+
+The short voice parser now treats a misheard list verb with a numbered plural topic as a list request, subject to the same private-data, follow-up and action exclusions. Replaying the transcript through the local speech answer path produced twenty distinct countries with first streamed text in 651 ms. This excludes Android, gateway dispatch, STT and playback. Nineteen voice and Galaxy checks passed. To undo the parser change restore the previous voice/turns.mjs and restart StartGateway.
+
+Wi-Fi returned but Wireless debugging stayed off. The authorized USB connection re-enabled it, preserving pairing. ADB remains dependent on enabled Wireless debugging and discovery on trusted Wi-Fi. Mobile voice and monitor connectivity do not imply mobile ADB availability.

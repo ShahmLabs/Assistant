@@ -46,7 +46,7 @@ export function shortVoiceRequest(user, payload, now = new Date(), action) {
     .replace(/^Conversation info: ⟦openclaw:ctx⟧\r?\n```json\r?\n[^\x60]*\r?\n```\s*/, '')
     .replace(/[.?!]+$/, '').replace(/^(?:(?:please|(?:can|could|would|will) you)[,\s]+)+/i,'')
     .replace(/^(list|name) me /i,'$1 ')
-    .replace(/^listening (?=(?:\d{1,3}|(?:a|one) hundred) (?:cities|countries|animals|names|examples)$)/i,'List ')
+    .replace(/^(?:less|listening) (?=.+[a-z]s$)/i,'List ')
     .replace(/^list the month in order$/i,'List the months in order');
   const clock = localClock(query,now);
   // For a clarification of the last operation only the observed exchange is evidence.
