@@ -30,8 +30,8 @@ public class Main extends Activity {
         page.addView(label("Galaxy Recovery", 28, 0xffffffff));
         status = label("", 17, 0xff88ecd3);
         page.addView(status);
-        page.addView(label("Restores Wireless debugging once when Wi-Fi reconnects with your saved VPN address. Android may ask you to trust a new access point. Only approve networks you know.", 16, 0xffdedede));
-        page.addView(label("Pausing stops recovery. You can switch off Wireless debugging in Developer options.", 15, 0xffbdbdbd));
+        page.addView(label("Restores Wireless debugging when Wi-Fi reconnects or debugging turns off while your saved VPN is connected. Android may ask you to trust a new access point. Only approve networks you know.", 16, 0xffdedede));
+        page.addView(label("Pause recovery first to keep Wireless debugging off.", 15, 0xffbdbdbd));
         toggle = new Button(this);
         toggle.setAllCaps(false);
         page.addView(toggle);

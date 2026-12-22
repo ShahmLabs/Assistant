@@ -13,6 +13,10 @@ public class Recovery extends Service {
     private ConnectivityManager cm;
     private Network attempted;
     private boolean registered;
+    private final Runnable check = this::recover;
+    private final android.database.ContentObserver setting = new android.database.ContentObserver(handler) {
+        @Override public void onChange(boolean selfChange) { schedule(); }
+    };
     private final ConnectivityManager.NetworkCallback events = new ConnectivityManager.NetworkCallback() {
         @Override public void onAvailable(Network network) { schedule(); }
         @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) { schedule(); }
@@ -37,8 +41,7 @@ public class Recovery extends Service {
     }
 
     private void schedule() {
-        handler.removeCallbacksAndMessages(null);
-        handler.postDelayed(this::recover, 4000);
+        if (!handler.hasCallbacks(check)) handler.postDelayed(check, 4000);
     }
 
     static String vpnAddress(ConnectivityManager manager) {
@@ -67,14 +70,18 @@ public class Recovery extends Service {
             if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) wifi = network;
         }
-        if (wifi == null || wifi.equals(attempted)) return;
+        if (wifi == null) return;
+        // Only a stable on state rearms recovery on the same network.
+        if (debugging(this)) {
+            attempted = null;
+            return;
+        }
+        if (wifi.equals(attempted)) return;
         attempted = wifi;
         // Android checks its own trusted AP list. Never approve a network or retry a refusal.
-        if (!debugging(this)) {
-            try {
-                if (!Settings.Global.putInt(getContentResolver(), WIFI_ADB, 1)) pause(this);
-            } catch (SecurityException denied) { pause(this); }
-        }
+        try {
+            if (!Settings.Global.putInt(getContentResolver(), WIFI_ADB, 1)) pause(this);
+        } catch (SecurityException denied) { pause(this); }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
@@ -90,20 +97,24 @@ public class Recovery extends Service {
         startForeground(1, new Notification.Builder(this, "recovery")
                 .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                 .setContentTitle("Galaxy Recovery")
-                .setContentText("Watching for Wi-Fi reconnection")
+                .setContentText("Watching Wireless debugging on Wi-Fi")
                 .setContentIntent(show).setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "Pause", pause).build()).build());
         cm = getSystemService(ConnectivityManager.class);
         cm.registerNetworkCallback(new NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .addTransportType(NetworkCapabilities.TRANSPORT_VPN).build(), events, handler);
+        getContentResolver().registerContentObserver(Settings.Global.getUriFor(WIFI_ADB), false, setting);
         registered = true;
         schedule();
         return START_STICKY;
     }
 
     @Override public void onDestroy() {
-        if (registered) cm.unregisterNetworkCallback(events);
+        if (registered) {
+            cm.unregisterNetworkCallback(events);
+            getContentResolver().unregisterContentObserver(setting);
+        }
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
