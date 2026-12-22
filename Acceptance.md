@@ -568,3 +568,9 @@ After the gateway restart the Galaxy node reconnected before Termux. One early s
 ### Speech standby overhead
 
 After one successful standby on the live router, three consecutive duplicate requests returned 204 in 14 to 26 ms without another AWAC poll. A regular synthesis produced a 24 kHz WAV with 30,720 frames and the next heartbeat was skipped. The scheduled health task exited 0, showed speech cached and reported an acknowledged Kuma push. All 35 router and startup checks passed. To roll back revert 66f03bf and restart StartRouter while idle.
+
+### Galaxy startup prerequisites and speech comparison
+
+Android reported boot receivers for Termux:Boot, Galaxy Recovery and Tailscale. Recovery had its settings grant and Wireless debugging was enabled. OpenClaw 2026.12.100 had no boot receiver. The Termux client can launch it only after connection when the phone is unlocked on Home. Wake Speaker 1.28 starts its listener from the Side button. At inspection both microphone operations were idle and all five foreground services were running. The temporary Windows ADB connection was disconnected. This does not confirm behavior after a reboot.
+
+A CPU-only Parakeet comparison used nine phrases in three synthetic voices at 24 kHz. After ignoring punctuation, case, spacing and the spelling of twenty, the current recognizer matched 27/27 clean, 27/27 with simulated fan noise, 24/27 with muffling plus noise and 27/27 with hum. Spectral subtraction reduced the total from 105 to 103 of 108. A separate conditional low-pass trial tied the baseline. Neither filter was deployed. Synthetic results do not measure congested speech or speaker rejection on the owner's phone. No phone audio was collected.
