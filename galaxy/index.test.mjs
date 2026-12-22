@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {EventEmitter} from 'node:events';
 import {keypad} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
@@ -97,4 +98,33 @@ test('Side button authorization is scoped to its live run and does not apply to 
     for (const changed of [{runId:'old'},{sessionKey:'other'},{backgroundRun:{}},{inputProvenance:{kind:'internal_system'}}])
       await assert.rejects(status({...live,...changed}),/signed-in/);
   } finally {delete globalThis[key];}
+});
+
+test('a tool request between Termux polls waits for the next poll and is sent once',async()=>{
+  let handler,tool;
+  const key='a'.repeat(64);
+  bridge({
+    registerHttpRoute(route){handler=route.handler;},
+    registerTool(factory){tool=factory({conversationReadOrigin:'direct-operator'});}
+  },{key,nodeId:'test'},async()=>true);
+  async function post(msg) {
+    const req=Object.assign([JSON.stringify(msg)],{method:'POST',headers:{authorization:'Bearer '+key}});
+    const res=new EventEmitter();
+    res.writeHead=status=>{res.status=status;};
+    res.end=data=>{res.data=data && JSON.parse(data);};
+    await handler(req,res);
+    return res;
+  }
+  const controller=new AbortController();
+  const cancelled=tool.execute('cancelled',{action:'home'},controller.signal);
+  controller.abort();
+  await assert.rejects(cancelled,{name:'AbortError'});
+  const pending=tool.execute('next',{action:'status'});
+  const poll=await post({op:'poll'});
+  assert.equal(poll.status,200);
+  assert.deepEqual(poll.data.params,{action:'status'});
+  const result={id:poll.data.id,result:{state:'ready'}};
+  assert.equal((await post(result)).status,204);
+  assert.equal((await pending).details.state,'ready');
+  assert.equal((await post(result)).status,410);
 });

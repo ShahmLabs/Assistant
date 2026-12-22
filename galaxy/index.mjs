@@ -121,17 +121,16 @@ export function bridge(api, binding, isConnected) {
     busy=true;
     try {
       if (params.action!=='calculate') return await step(params,signal);
-      const send=async command=>{
-        const end=Date.now()+1500;
-        while (!listener && Date.now()<end) await wait(60,undefined,{signal});
-        return (await step(command,signal)).details;
-      };
+      const send=async command=>(await step(command,signal)).details;
       const details=await calculator(params,binding,advertisedPort,send,signal);
       return {content:[{type:'text',text:JSON.stringify(details)}],details};
     } finally {busy=false;}
   }
   async function step(params,signal) {
-    if (!listener) throw Error('No live Termux session. Ask the owner to start galaxy.');
+    // The previous result arrives before Termux opens its next poll. Wait only before submission.
+    const end=Date.now()+1500;
+    while (!listener && Date.now()<end) await wait(60,undefined,{signal});
+    if (!listener) throw Error('No live Termux session. No action sent. Check Wi-Fi and Wireless debugging.');
     const active=listener;
     if (!await isConnected()) throw Error('Paired Galaxy disconnected.');
     signal?.throwIfAborted();
