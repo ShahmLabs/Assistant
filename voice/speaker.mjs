@@ -212,7 +212,8 @@ export function registerSpeaker(api, speech, phrases) {
       db = new DatabaseSync(file,{readOnly:true});
       const revision = db.prepare('PRAGMA data_version');
       let version, reply, question, id, announced = 0, done = false;
-      let until = Date.now() + 25000;
+      // Renew alongside standby, with 15 seconds left on Android's 60-second read timeout.
+      let until = Date.now() + 45000;
       const pending = [];
       const output = reader((piece, pause) => {
         pending.push(...phrases(piece,pause));
