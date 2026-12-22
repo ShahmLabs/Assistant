@@ -400,3 +400,9 @@ After separating already admitted CPU playback from the model queue, the live ro
 A list request with a spoken hesitation took 435 ms to transcribe. The full agent path then waited roughly 50 seconds before an 8,475-token request with 9,145 ms to first token. The active plugin now normalizes isolated hesitation sounds after list, name and count. Replaying the transcript against the resident 27B reached the first phrase in 1,176 ms and generated the first audio in 4,251 ms. Synthesis alone took 3,071 ms on this run. No handset playback time is included.
 
 The gateway accepted two independent sessions and allowlist-only execution without restarting. Host commands outside the saved policy fail immediately. Existing send confirmations and Android pairing remain unchanged. The Galaxy returned a ready Termux status after Wireless debugging was re-enabled and its authenticated TLS endpoint rediscovered.
+
+### Speech warm-up and speaker echo, 22 December
+
+The same request reached first audio in 1,808 ms with the updated router and a preloaded worker. First token took 772 ms. A Galaxy request then took 496 ms to transcribe, 829 ms to first token and 832 ms for its first audio conversion. The owner confirmed quicker speech but the phone received negative interruption decisions.
+
+Mixing synthetic playback into a spoken Stop reproduced the missed command. The updated live worker recognized Stop at five playback gains from zero to twice the reference level with delayed, filtered playback. Playback alone returned silence. The six local interruption requests took 56 to 72 ms each. Physical interruption with this filter still needs confirmation. To roll back, revert ba2eeb4 for echo filtering or e803f55 for admission behavior, then restart StartRouter while idle.
