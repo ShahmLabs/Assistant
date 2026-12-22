@@ -5,8 +5,8 @@ import {promisify} from 'node:util';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {validate,parameters} from './actions.mjs';
-import {calculator} from './keypad.mjs';
+import {validate,parameters,fields} from './actions.mjs';
+import {screenAction} from './keypad.mjs';
 
 function reachable(host,port) {
   return new Promise(resolve=>{
@@ -117,16 +117,16 @@ export function bridge(api, binding, isConnected) {
   }});
   async function dispatch(params,signal) {
     if (!validate(params)) {
-      if (params?.action==='type' && typeof params.text==='string' && /\d *[+*/-] *\d/.test(params.text))
-        throw Error('Nothing typed. For Calculator use action calculate with package and expression. Type accepts only letters, digits and spaces.');
+      if (typeof params?.action==='string' && Object.hasOwn(fields,params.action))
+        throw Error('No action sent. Required fields: '+['action',...fields[params.action]].join(', ')+'. Check the tool schema before retrying.');
       throw Error('Invalid Android parameters.');
     }
     if (busy) throw Error('Another Android action is in progress.');
     busy=true;
     try {
-      if (params.action!=='calculate') return await step(params,signal);
+      if (!['find','calculate'].includes(params.action)) return await step(params,signal);
       const send=async command=>(await step(command,signal)).details;
-      const details=await calculator(params,binding,advertisedPort,send,signal);
+      const details=await screenAction(params,binding,advertisedPort,send,signal);
       return {content:[{type:'text',text:JSON.stringify(details)}],details};
     } finally {busy=false;}
   }
@@ -182,7 +182,7 @@ export function bridge(api, binding, isConnected) {
   }
   api.registerTool(ctx=>({
     name:'galaxy_control',
-    description:'Read the live foreground Android package with status. Open apps or navigate the paired Galaxy. For arithmetic, open the Calculator app then use calculate with its package and expression. Check status before and after actions. Only plain non-sensitive text.',
+    description:'Control the paired Galaxy. Status reports the foreground package only. Use find with package and exact label before tapping. Never guess coordinates. Use a dedicated action when available. Verify results with fresh evidence.',
     parameters,
     async execute(_id,params,signal) {
       // Gateway chat tools run as delegated reads even for authenticated, interactive owners.
@@ -192,7 +192,18 @@ export function bridge(api, binding, isConnected) {
       if (!(chat || direct || button) || ctx.backgroundRun || ctx.memoryFlush ||
           (ctx.inputProvenance && ctx.inputProvenance.kind!=='external_user') || ctx.inputProvenance?.sourceTool==='sessions_send')
         throw Error('Use a signed-in OpenClaw chat.');
-      return dispatch(params,signal);
+      if (button?.targets?.length && params?.package && !button.targets.includes(params.package))
+        throw Error('App outside the requested targets. No action sent.');
+      if (button && params?.action==='tap') {
+        const match=button.match;
+        if (!match || match.package!==params.package || match.x!==params.x || match.y!==params.y || Date.now()>match.until)
+          throw Error('No matching control. Use find with the foreground package and exact label before tapping.');
+      }
+      if (button && params?.action!=='status') delete button.match;
+      const result=await dispatch(params,signal);
+      if (button && params.action==='find' && result.details.state==='found')
+        button.match={...result.details,package:params.package,until:Date.now()+10000};
+      return result;
     },
   }),{name:'galaxy_control',optional:true});
 }

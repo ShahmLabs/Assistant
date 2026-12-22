@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {EventEmitter} from 'node:events';
-import {keypad} from './keypad.mjs';
+import {keypad,locate} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
 import {advertisedPort,bridge,launchApp} from './index.mjs';
@@ -86,15 +86,27 @@ test('calculator uses visible button bounds and reads only an unambiguous numeri
   for(const invalid of ['1 2+3','2 + + 3','1\t+2','1;2','', '1+2=', '1+'.repeat(20)+'9']) assert.equal(input(invalid),false);
 });
 
+test('screen lookup returns only unambiguous visible labels in the requested app',()=>{
+  const xml='<node package="example.app" enabled="true" password="false" content-desc="Search" bounds="[20,32][60,52]"/>';
+  assert.deepEqual(locate(xml,'example.app','search'),{state:'found',x:40,y:42});
+  assert.equal(locate(xml+xml,'example.app','Search').state,'ambiguous');
+  for (const other of [xml.replace('false','true'),xml.replace('example.app','example.other'),xml.replace('Search','Search results')])
+    assert.equal(locate(other,'example.app','Search').state,'not_found');
+});
+
 test('Side button authorization is scoped to its live run and does not apply to background tasks',async()=>{
   let factory;
   bridge({registerHttpRoute(){},registerTool(f){factory=f;}},{key:'0'.repeat(64),nodeId:'test'},async()=>true);
   const key=Symbol.for('assistant.galaxy.buttonRun');
   const live={runId:'active',sessionKey:'phone'};
-  globalThis[key]=ctx=>ctx.runId===live.runId && ctx.sessionKey===live.sessionKey;
+  const button={targets:['example.app']};
+  globalThis[key]=ctx=>ctx.runId===live.runId && ctx.sessionKey===live.sessionKey && button;
   try {
     const status=ctx=>factory(ctx).execute('test',{action:'status'});
-    await assert.rejects(factory(live).execute('test',{action:'type',text:'14+9'}),/action calculate with package and expression/);
+    const send=p=>factory(live).execute('test',p);
+    await assert.rejects(send({action:'swipe',direction:'up'}),/action, package, direction/);
+    await assert.rejects(send({action:'open',package:'example.other'}),/outside/);
+    await assert.rejects(send({action:'tap',package:'example.app',x:40,y:42}),/Use find/);
     await assert.rejects(status(live),/No live Termux/);
     for (const changed of [{runId:'old'},{sessionKey:'other'},{backgroundRun:{}},{inputProvenance:{kind:'internal_system'}}])
       await assert.rejects(status({...live,...changed}),/signed-in/);

@@ -220,8 +220,7 @@ export function selectContext(payload, user, action, phoneApps) {
   } else if ((phoneApps?.length || /\b(?:galaxy|android|phone)\b/i.test(query)) && !/\b(?:desktop|windows|laptop|pc)\b/i.test(query)) {
     hint = 'This is a Galaxy request. For requested device actions use galaxy_control. Inspect actual status, perform each requested step and report the verified outcome or concrete blocker. Acknowledgment alone is never a completed action. Do not repeat an uncertain action.';
     if (phoneApps?.length) hint+=' Installed app packages matching the request: '+phoneApps.join(', ')+'. Use the matching exact package. Do not guess.';
-    if (/\b(?:calculator|calc)\b/i.test(query))
-      hint+=' For arithmetic, open Calculator, then call galaxy_control with {"action":"calculate","package":"<exact package>","expression":"<digits and operators>"}. Never type or tap arithmetic. Report the verified display.';
+    hint+=' Use the most specific available action. Status only reports the foreground app, never its contents. Never guess coordinates or open unrelated apps. Ask for missing details before acting. If blocked, stop and ask one brief question.';
   }
   if (hint) {
     const index=policy.findIndex(m=>m.role==='system' && typeof m.content==='string');
@@ -315,7 +314,7 @@ export function registerTurns(api) {
     if (!run || run.runId!==runId || run.ended) return;
     run.id ||= sessionId;
     run.talk ||= talk.getStore();
-    if (stream==='assistant' && typeof data.text==='string' && data.phase!=='analysis') {
+    if (run.direct && stream==='assistant' && typeof data.text==='string' && data.phase!=='analysis') {
       run.text = data.text;
       run.item = data.itemId;
       run.talk?.update(run.text,false,run.item);
