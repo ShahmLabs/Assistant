@@ -125,17 +125,20 @@ public class Speaker extends Service {
             worker=new Thread(this::listen,"Wake replies");
             worker.start();
         }
-        if ("listen".equals(intent.getAction())) {
+        boolean enroll="enroll".equals(intent.getAction());
+        if (enroll || "listen".equals(intent.getAction())) {
             ResultReceiver started=intent.getParcelableExtra("started");
             if (started!=null) started.send(0,null);
+            ResultReceiver result=intent.getParcelableExtra("sample");
+            if (enroll && result==null) return START_NOT_STICKY;
             if (capturing.compareAndSet(false,true)) {
                 phase(progress,0);
                 Object indicator=new Object();
                 progress=indicator;
                 reconnect.release();
                 if (player!=null) silence();
-                new Thread(()->capture(indicator),"Side button").start();
-            }
+                new Thread(()->capture(indicator,result,intent.getFloatArrayExtra("first")),"Side button").start();
+            } else if (result!=null) result.send(0,null);
         }
         return START_NOT_STICKY;
     }
@@ -173,15 +176,26 @@ public class Speaker extends Service {
         hint("Android could not open this app");
     }
 
-    private void capture(Object indicator) {
+    private void capture(Object indicator,ResultReceiver result,float[] first) {
         HttpURLConnection c=null;
         boolean accepted=false, uploaded=false;
+        Bundle sample=new Bundle();
         requestStatus("Starting microphone");
         try {
             byte[] audio=recordRequest(indicator);
             if (closed) return;
             if (audio==null) { hint(lastRequest); return; }
             phase(indicator,2);
+            if (result!=null) {
+                sample.putFloatArray("voice",VoiceProfile.sample(this,audio,first));
+                return;
+            }
+            if (!VoiceProfile.accepts(this,audio)) {
+                requestStatus("Voice did not match · request discarded");
+                hint(lastRequest);
+                return;
+            }
+            if (closed || progress!=indicator) return;
             requestStatus("Uploading "+audio.length/48+" ms of speech");
             update("Transcribing…",false);
             c=(HttpURLConnection)new URL(BASE+"button").openConnection();
@@ -209,7 +223,7 @@ public class Speaker extends Service {
             }
             requestStatus(code==202?"Request accepted":code==204?"No words recognized":code==409?"Reconnect OpenClaw":"Voice unavailable ("+code+")");
             if (code!=202) hint(lastRequest);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | LinkageError e) {
             if (progress!=indicator) return;
             requestStatus((c==null?"Microphone unavailable":"Upload failed")+" ("+e.getClass().getSimpleName()+")");
             hint(lastRequest);
@@ -217,6 +231,7 @@ public class Speaker extends Service {
             if (c!=null) c.disconnect();
             if (!accepted) phase(indicator,0);
             if (!uploaded) capturing.set(false);
+            if (result!=null) result.send(1,sample);
             if (player==null && progress==null) update("Waiting for wake replies",false);
         }
     }

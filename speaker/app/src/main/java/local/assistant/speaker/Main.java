@@ -66,6 +66,7 @@ public class Main extends Activity {
             if (Speaker.running) stopService(new Intent(this,Speaker.class));
             else begin();
         });
+        addVoiceControls();
         label("Interruption sensitivity",16,0xffffffff,26);
         RadioGroup levels=new RadioGroup(this);
         levels.setOrientation(LinearLayout.HORIZONTAL);
@@ -96,6 +97,62 @@ public class Main extends Activity {
         update.setOnClickListener(v -> checkUpdate(update));
         label("During playback, say “stop” or tap Silence in the notification. During replies, short voice clips go to your PC over Tailscale to check for stop commands. Audio is not saved.",14,0xffaab1ba,24);
         add(update,16);
+    }
+
+    private void addVoiceControls() {
+        label("Voice match",16,0xffffffff,24);
+        TextView help=label(VoiceProfile.enrolled(this) ?
+                "Voice match is on for Side button requests. Anyone can say Stop." :
+                "Set up three samples to filter Side button requests before upload. Only the voice profile is saved on this phone.",14,0xffbdc2c8,6);
+        Button match=new Button(this);
+        match.setAllCaps(false);
+        match.setText(VoiceProfile.enrolled(this)?"Delete voice profile":"Set up my voice");
+        add(match,8);
+        match.setOnClickListener(v -> {
+            if (VoiceProfile.enrolled(this)) {
+                new android.app.AlertDialog.Builder(this).setTitle("Delete voice profile?")
+                        .setMessage("Side button requests will accept any speaker.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{
+                            VoiceProfile.remove(this);
+                            match.setText("Set up my voice");
+                            help.setText("Profile removed. All voices can use the Side button.");
+                        }).show();
+            } else if (!Speaker.running) {
+                help.setText("Enable the speaker first, then start voice setup.");
+            } else enroll(match,help,new float[3][],0,false);
+        });
+    }
+
+    private void enroll(Button button,TextView help,float[][] voices,int step,boolean retry) {
+        String[] prompts={"The morning light is coming through my window.",
+                "Could you tell me what time it is today?",
+                "Open my calendar and check the week ahead."};
+        new android.app.AlertDialog.Builder(this).setTitle("Voice sample "+(step+1)+" of 3")
+            .setMessage((retry?"Try again in a quiet room. ":"")+"Tap Record, then say this at your usual pace.\n\n"+prompts[step])
+            .setOnDismissListener(dialog -> { if (button.isEnabled()) help.setText("Voice setup cancelled. No profile saved."); })
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Record",(dialog,which)->{
+                button.setEnabled(false);
+                help.setText(prompts[step]);
+                android.os.ResultReceiver receiver=new android.os.ResultReceiver(new android.os.Handler(getMainLooper())) {
+                    @Override protected void onReceiveResult(int code,Bundle result) {
+                        if (isFinishing() || isDestroyed()) return;
+                        button.setEnabled(true);
+                        voices[step]=result==null?null:result.getFloatArray("voice");
+                        if (voices[step]==null) enroll(button,help,voices,step,true);
+                        else if (step<2) enroll(button,help,voices,step+1,false);
+                        else try {
+                            VoiceProfile.save(Main.this,voices);
+                            button.setText("Delete voice profile");
+                            help.setText("Voice match is on for Side button requests. Anyone can say Stop.");
+                        } catch (java.io.IOException error) {
+                            help.setText("Could not save your voice profile. Please try again.");
+                        }
+                    }
+                };
+                startForegroundService(new Intent(this,Speaker.class).setAction("enroll")
+                        .putExtra("sample",receiver).putExtra("first",voices[0]));
+            }).show();
     }
 
     private void checkUpdate(Button button) {
