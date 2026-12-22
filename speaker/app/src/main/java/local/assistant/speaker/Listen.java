@@ -36,7 +36,7 @@ public class Listen extends Activity {
         getWindow().setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         WindowManager.LayoutParams params=getWindow().getAttributes();
         params.width=params.height=WindowManager.LayoutParams.WRAP_CONTENT;
-        params.y=dp(24);
+        params.y=dp(40);
         getWindow().setAttributes(params);
     }
 
