@@ -32,6 +32,10 @@ The two-hour idle check runs only with nonempty scratch. CheckHealth polls the c
     .\claw.ps1 cron scratch <id> --set 'Review the pending reminder'
     .\claw.ps1 cron scratch <id> --set ''
 
+### Provider retries
+
+The main agent uses two provider retries for transient failures, including an AWAC refusal before dispatch. The router still never replays a submitted action. To restore the setting in a fresh installation, copy runtime/main-settings.json to D:/AI/Assistant/state/agents/main/agent/settings.json. The handoff stores it under configuration/main-settings.json. If a settings file exists, merge only retry.provider.maxRetries. To restore the previous default, remove that field. Existing sessions can keep their cached settings until their next refresh.
+
 ## Session goals
 
 Use `/goal start <objective>` for a concrete task. Check `/goal status` before relying on a completion claim. If the session has stopped making progress, `/goal resume <note>` preserves the objective and history. Give the remaining verification step in the note. Use `/goal pause` to suspend automatic pursuit. An already running action may need a separate stop. For a verified result still listed as active, use `/goal complete`. The local model can report success without updating the stored status.
