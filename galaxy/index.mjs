@@ -1,4 +1,5 @@
 import {randomUUID,timingSafeEqual} from 'node:crypto';
+import {createConnection} from 'node:net';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {readFileSync} from 'node:fs';
@@ -6,13 +7,27 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {validate,parameters} from './actions.mjs';
 
-export function advertisedPort(records, service) {
+function reachable(host,port) {
+  return new Promise(resolve=>{
+    const socket=createConnection({host,port,timeout:1500});
+    const finish=ok=>{ socket.destroy(); resolve(ok); };
+    socket.once('connect',()=>finish(true));
+    socket.once('timeout',()=>finish(false));
+    socket.once('error',()=>finish(false));
+  });
+}
+
+export async function advertisedPort(records, service, host, probe=reachable) {
   const ports=new Set();
   for (const line of records.split(/\r?\n/)) {
-    const m=/^(\S+)\s+_adb-tls-connect\._tcp\.?\s+\S+:(\d{4,5})\s*$/.exec(line);
+    const m=/^(\S+)(?: \([1-9]\d*\))?\s+_adb-tls-connect\._tcp\.?\s+\S+:(\d{4,5})\s*$/.exec(line);
     if (m && m[1]===service && +m[2]>=1024 && +m[2]<=65535) ports.add(+m[2]);
   }
-  return ports.size===1 ? [...ports][0] : undefined;
+  // mDNS can retain the old record alongside a renamed service after Wi-Fi changes.
+  // Never connect to an address supplied by discovery.
+  if (!host || !ports.size || ports.size>4) return;
+  const live=(await Promise.all([...ports].map(async port=>await probe(host,port) ? port : null))).filter(Boolean);
+  if (live.length===1) return live[0];
 }
 
 export async function launchApp(app,send) {
@@ -23,9 +38,17 @@ export async function launchApp(app,send) {
   const before=await send(status);
   if (before.state==='locked') return 'Unlock your Galaxy first.';
   if (before.foreground===pkg) return name+' is already open on your Galaxy.';
-  const result=await send(open);
+  let result=await send(open);
+  // Termux returns unavailable only before am start, including transient loss of focus.
+  if (result.state==='unavailable') {
+    await wait(300);
+    const current=await send(status);
+    if (current.state==='locked') return 'Unlock your Galaxy first.';
+    if (current.foreground===pkg) return name+' is already open on your Galaxy.';
+    if (current.state==='ready') result=await send(open);
+  }
   if (result.state==='locked') return 'Unlock your Galaxy first.';
-  // An ambiguous activity-manager reply does not prove failure. Never repeat a launch.
+  // Never replay a dispatched or ambiguous activity-manager result.
   for (let i=0;i<3;i++) {
     const after=await send(status);
     if (after.foreground===pkg) return 'Opened '+name+' on your Galaxy.';
@@ -61,7 +84,7 @@ export function bridge(api, binding, isConnected) {
       nextLookup=Date.now()+5000;
       try {
         const {stdout}=await promisify(execFile)(binding.adbPath,['mdns','services'],{windowsHide:true,timeout:5000});
-        const port=advertisedPort(stdout,binding.adbService);
+        const port=await advertisedPort(stdout,binding.adbService,binding.tailnetIp);
         return port ? reply(200,{port}) : reply(204);
       } catch { return reply(204); }
     }

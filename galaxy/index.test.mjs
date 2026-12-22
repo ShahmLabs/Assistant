@@ -9,7 +9,10 @@ test('launch verifies the actual foreground and never replays an ambiguous actio
   for(const [states,expected,opens] of [
     [[visible],/already open/,0], [[{state:'locked'}],/Unlock/,0],
     [[other,{state:'failed'},other,visible],/Opened/,1],
-    [[other,{state:'unavailable'},other,other,other],/unavailable/,1],
+    [[other,{state:'unavailable'},other,{state:'dispatched'},visible],/Opened/,2],
+    [[other,{state:'unavailable'},other,{state:'unavailable'},other,other,other],/unavailable/,2],
+    [[other,{state:'unavailable'},visible],/already open/,1],
+    [[other,{state:'unavailable'},{state:'locked'}],/Unlock/,1],
     [[other,{state:'dispatched'},other,other,other],/couldn’t confirm/,1]
   ]) {
     let count=0;
@@ -35,12 +38,20 @@ test('voice launch is restricted to launcher entries and requires a live connect
   assert.equal(globalThis[key],undefined);
 });
 
-test('discovery requires a unique TLS connection port for the bound service',()=>{
+test('discovery requires a unique TLS connection port for the bound service',async ()=>{
   const line='adb-test\t_adb-tls-connect._tcp\t192.0.2.1:42001';
-  assert.equal(advertisedPort(line+'\r\n'+line,'adb-test'),42001);
+  const choose=(records,probe=async()=>true)=>advertisedPort(records,'adb-test','192.0.2.1',probe);
+  assert.equal(await choose(line+'\r\n'+line),42001);
+  const renamed=line.replace('test','test (2)').replace('42001','42002');
+  assert.equal(await choose(line+'\n'+renamed,async(host,port)=>{
+    assert.equal(host,'192.0.2.1');
+    return port===42002;
+  }),42002);
+  assert.equal(await choose(line+'\n'+renamed),undefined);
+  assert.equal(await choose(line,async()=>false),undefined);
   for (const invalid of [line.replace('test','other'),line.replace('connect','pairing'),
       line.replace('42001','99999'),line.replace('42001','1023'),line+'\n'+line.replace('42001','42002')])
-    assert.equal(advertisedPort(invalid,'adb-test'),undefined);
+    assert.equal(await choose(invalid),undefined);
 });
 
 test('only signed-in interactive requests can reach Galaxy dispatch',async ()=>{

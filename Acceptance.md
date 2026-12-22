@@ -274,3 +274,9 @@ During the USB-observed switch to cellular, Wi-Fi and Wireless debugging both re
 The short voice parser now treats a misheard list verb with a numbered plural topic as a list request, subject to the same private-data, follow-up and action exclusions. Replaying the transcript through the local speech answer path produced twenty distinct countries with first streamed text in 651 ms. This excludes Android, gateway dispatch, STT and playback. Nineteen voice and Galaxy checks passed. To undo the parser change restore the previous voice/turns.mjs and restart StartGateway.
 
 Wi-Fi returned but Wireless debugging stayed off. The authorized USB connection re-enabled it, preserving pairing. ADB remains dependent on enabled Wireless debugging and discovery on trusted Wi-Fi. Mobile voice and monitor connectivity do not imply mobile ADB availability.
+
+### Unplugged Galaxy checks · 22 December 2026
+
+With USB disconnected the owner confirmed the spoken list succeeded and the saved reply contained 20 countries. After Wi-Fi rejoined, Windows advertised both the stale debugging port and a numbered duplicate with a different port. Only the duplicate accepted a TCP connection on the configured Galaxy tailnet address. The new resolver selected that port. Termux reconnected on its own and returned ready. No pairing code was required.
+
+An unplugged voice launch then returned unavailable. In this Termux client that result precedes execution. A separate authorized OpenClaw control call opened Calculator over Wi-Fi with USB disconnected and a subsequent foreground check verified the package. The gateway now allows one retry only for that pre-execution result after a fresh ready screen check. Ambiguous and dispatched actions remain single-attempt. Nineteen Galaxy and voice tests passed, including duplicate records, ambiguous launches and lock transitions.
