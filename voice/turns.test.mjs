@@ -192,13 +192,13 @@ test('self-contained voice questions skip Galaxy app enumeration', async () => {
 });
 
 test('repair misheard list verbs only in standalone numbered requests', () => {
-  for (const content of ['Less twenty countries.', 'Listening 20 musical instruments']) {
+  for (const content of ['List uh twenty countries.', 'List, um, 20 musical instruments', 'Less twenty countries.', 'Listening 20 musical instruments']) {
     const short=shortVoiceRequest({content},{messages:[{role:'assistant',content:'Earlier count'},{role:'user',content}]});
     assert.equal(short.options.voice_list_limit,20);
     assert.match(short.messages[1].content,/^List 25 /);
     assert.equal(short.messages.length,2);
   }
-  for (const content of ['Less than twenty countries','Less twenty of those','Less 20 emails','Less 20 countries and open Maps','Listening to 20 songs'])
+  for (const content of ['List uh twenty of those', 'List uh twenty countries and open Maps', 'Less than twenty countries','Less twenty of those','Less 20 emails','Less 20 countries and open Maps','Listening to 20 songs'])
     assert.equal(shortVoiceRequest({content},{}),undefined);
 });
 

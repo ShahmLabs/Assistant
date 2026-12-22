@@ -45,6 +45,7 @@ export function shortVoiceRequest(user, payload, now = new Date(), action) {
     .replace(/^\[[A-Za-z]{3} \d{4}-\d\d-\d\d [^\]\n]+\]\s*/, '')
     .replace(/^Conversation info: ⟦openclaw:ctx⟧\r?\n```json\r?\n[^\x60]*\r?\n```\s*/, '')
     .replace(/[.?!]+$/, '').replace(/^(?:(?:please|(?:can|could|would|will) you)[,\s]+)+/i,'')
+    .replace(/^(list|name|count)(?:[,\s]+(?:uh+|um+|erm+))+[,\s]+/i,'$1 ')
     .replace(/^(list|name) me /i,'$1 ')
     .replace(/^(?:less|listening) (?=.+[a-z]s$)/i,'List ')
     .replace(/^list the month in order$/i,'List the months in order');
