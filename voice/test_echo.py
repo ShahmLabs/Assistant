@@ -7,6 +7,15 @@ from voice.echo import subtract_echo
 
 
 class EchoTest(unittest.TestCase):
+    def test_reflected_playback_does_not_mask_a_quieter_command(self):
+        rng = np.random.default_rng(28)
+        reference = rng.normal(0, 0.1, 32000).astype('float32')
+        command = np.zeros(9600, dtype='float32')
+        command[2000:6800] = rng.normal(0, 0.014, 4800)
+        room = reference[5000:14600] * 0.3 + reference[4859:14459] * 0.12
+        cleaned = subtract_echo(room + command, reference)
+        self.assertLess(np.linalg.norm(cleaned - command), 0.15 * np.linalg.norm(command))
+
     def test_delayed_filtered_playback_with_overlapping_command(self):
         rng = np.random.default_rng(7)
         reference = rng.normal(0, 0.1, 48000).astype('float32')

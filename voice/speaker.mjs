@@ -326,7 +326,9 @@ export function registerSpeaker(api, speech, phrases) {
       }
       if (size < 3200 || size % 2) { res.writeHead(400).end(); return true; }
       const words = await speech('interrupt',Buffer.concat(chunks),AbortSignal.timeout(4000));
-      res.writeHead(stopCommand.test(words) ? 200 : 204,{'Cache-Control':'no-store'}).end();
+      const stop=stopCommand.test(words);
+      api.logger.info('Playback check '+Math.round(size/32)+' ms: '+(stop?'stop':words?'other':'silent'));
+      res.writeHead(stop ? 200 : 204,{'Cache-Control':'no-store'}).end();
     } catch {
       res.writeHead(503).end();
     } finally { checking = false; }
