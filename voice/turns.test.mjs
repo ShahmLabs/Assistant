@@ -162,6 +162,21 @@ test('resolve installed app labels across word boundaries without matching subst
   assert.deepEqual(mentionedApps('Open my other application',apps),[]);
 });
 
+test('use a unique close pronunciation only for a standalone launch target',()=>{
+  const app={label:'WhatsApp',enabled:true,launchable:true};
+  const apps=[app,{...app,label:'App'},{...app,label:'WhatSup',enabled:false}];
+  assert.deepEqual(mentionedApps("Hey, open what's up.",apps),[app]);
+  assert.deepEqual(mentionedApps("Hey, what's up?",apps),[]);
+  assert.deepEqual(mentionedApps("Don't open what's up.",apps),[]);
+  assert.deepEqual(mentionedApps("Open what's up and call someone",apps),[]);
+  const exact={...app,label:'WhatSup'};
+  assert.deepEqual(mentionedApps("Open what's up.",[app,exact]),[exact]);
+  assert.deepEqual(mentionedApps("Open what's up.",[app,{...app,label:'WhatsOp'}]),[]);
+  const other={...app,label:'Notepad'};
+  assert.deepEqual(mentionedApps('Launch note pod',[other]),[other]);
+  assert.deepEqual(mentionedApps('Open map',[{...app,label:'Mop'}]),[]);
+});
+
 test('voice reads Markdown labels without formatting characters',()=>{
   assert.deepEqual(phrases('## **Hello**\n* _One_\n* [Two](https://example.org)').map(p=>p.text),
     ['Hello','One','Two']);
