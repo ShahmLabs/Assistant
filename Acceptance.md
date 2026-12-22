@@ -558,3 +558,9 @@ The production npm audit still reports four high and twelve moderate findings. T
 The local file permissions check covered 45 selected key, certificate and configuration files under the Assistant state, desktop and packages trees. No allow entries outside the owner, Administrators and SYSTEM were observed. The gateway, router, OpenCode and inference listeners were loopback only. Tailscale Serve had zero enabled Funnel entries. Unauthenticated voice reply, button, interrupt and Termux session requests returned 403. The speech endpoint returned 401 and note lookup without a ticket returned 404. These checks do not establish the full tailnet policy.
 
 The running openSkydive process had one visible topmost Tauri window at (692, 0) measuring 536 by 5. The five focused interface suites passed 164 tests. Five native policy tests passed in the existing debug test binary. They cover minimized windows, pin and task priority, focus transitions and monitor coverage. A physical WuWa session and a new hands-off input run remain separate checks.
+
+### Galaxy control after the gateway reload
+
+Three consecutive authenticated status calls against the old bridge returned ready, HTTP 500 and HTTP 500. The updated bridge waits up to 1.5 seconds before submission for Termux to renew its poll. A cancellation while waiting sends nothing. The 30 Galaxy and voice checks passed, including rejection of duplicate results.
+
+After the gateway restart the Galaxy node reconnected before Termux. One early status request failed. Termux recovered automatically about 15 seconds after observed gateway readiness. Five consecutive status requests then returned ready. These were read-only checks without screen inputs. They do not establish recovery after a phone reboot or network change. To roll back revert 0231958 and restart the idle StartGateway task.
