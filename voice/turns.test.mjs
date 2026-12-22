@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
-import { mentionedApps, latest, voiceApp } from './speaker.mjs';
+import { mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
 import { createBridge, phrases } from './index.mjs';
 
 test('a newer Talk request cancels a waiting consult and clears its audio',async t=>{
@@ -200,4 +200,26 @@ test('repair misheard list verbs only in standalone numbered requests', () => {
   }
   for (const content of ['Less than twenty countries','Less twenty of those','Less 20 emails','Less 20 countries and open Maps','Listening to 20 songs'])
     assert.equal(shortVoiceRequest({content},{}),undefined);
+});
+
+test('Side button streams once before completion and stops on disconnect',async t=>{
+  let finish;
+  const sent=[];
+  const stop=new AbortController();
+  const pause=new Promise(resolve=>{finish=resolve;});
+  const first='First sentence. ';
+  t.mock.method(globalThis,'fetch',async(_url,opts)=>{
+    assert.equal(JSON.parse(opts.body).messages.length,2);
+    return new Response(new ReadableStream({async start(controller){
+      const send=part=>controller.enqueue(new TextEncoder().encode(JSON.stringify(part)+'\n'));
+      send({message:{content:first}});
+      await pause;
+      send({message:{content:'Second sentence.'},done:true});
+      controller.close();
+    }}));
+  });
+  const job=streamReply('Explain gravity',async text=>{sent.push(text);finish();},stop.signal);
+  assert.equal(await job,first+'Second sentence.');
+  assert.deepEqual(sent,['First sentence.','Second sentence.']);
+  await assert.rejects(streamReply('Explain gravity',async()=>stop.abort(),stop.signal),{name:'AbortError'});
 });

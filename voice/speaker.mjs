@@ -1,4 +1,4 @@
-import { post, reader, shortVoiceRequest, rememberAction, wakeRun, stopCommand } from './turns.mjs';
+import { post, reader, speakDirectly, shortVoiceRequest, rememberAction, wakeRun, stopCommand } from './turns.mjs';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -102,6 +102,31 @@ export function latest(db, session, onWake) {
   }
 }
 
+export async function streamReply(prompt, emit, signal, onAnswer) {
+  const controller=new AbortController();
+  const active=AbortSignal.any([signal,controller.signal]);
+  let queue=Promise.resolve();
+  const output=reader((piece,pause)=>{
+    queue=queue.then(async()=>{
+      active.throwIfAborted();
+      await emit(piece,pause,active);
+    });
+    queue.catch(error=>controller.abort(error));
+  });
+  try {
+    const text=await speakDirectly(prompt,output,active);
+    if (!text?.trim()) throw Error('Empty voice answer');
+    active.throwIfAborted();
+    output.update(text,true);
+    onAnswer?.(text);
+    await queue;
+    active.throwIfAborted();
+    return text;
+  } finally {
+    controller.abort();
+  }
+}
+
 export function registerSpeaker(api, speech, phrases) {
   const dir = process.env.OPENCLAW_STATE_DIR;
   if (!dir) return;
@@ -164,6 +189,11 @@ export function registerSpeaker(api, speech, phrases) {
         await callGatewayFromCli('chat.abort',options,{sessionKey:session,runId:previous.id},
           {progress:false,scopes:['operator.write']});
         current.signal.throwIfAborted();
+      }
+      if (shortVoiceRequest({content:words},{})) {
+        announcement={prompt:words,until:Date.now()+15000};
+        res.writeHead(202).end();
+        return true;
       }
       const command=await voiceApp(words,binding.nodeId,callGatewayFromCli,options,current.signal);
       current.signal.throwIfAborted();
@@ -239,8 +269,23 @@ export function registerSpeaker(api, speech, phrases) {
       });
       while (Date.now() < until && !signal.aborted) {
         if (announcement && announcement.until>Date.now()) {
-          const {text}=announcement;
+          const {text,prompt}=announcement;
           announcement=undefined;
+          if (prompt) {
+            await streamReply(prompt,async (piece,pause,active)=>{
+              for (const part of phrases(piece,pause)) {
+                const pcm=await speech('audio',part.text,active);
+                active.throwIfAborted();
+                if (!res.headersSent) res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/octet-stream'});
+                if (part.pause) res.write(Buffer.alloc(320*48));
+                res.write(pcm);
+              }
+            },signal,answer=>{
+              rememberAction(session,prompt,answer,'Direct voice answer, no device action.');
+              void post(session,answer).catch(()=>api.logger.warn('Voice answer could not be posted'));
+            });
+            break;
+          }
           const pcm=await speech('audio',text,signal);
           if (!res.headersSent) res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/octet-stream'});
           res.write(pcm);
