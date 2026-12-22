@@ -211,6 +211,44 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         worker.stdin.write.assert_called_once_with(b'X' + bytes(4))
         self.assertFalse(router.speech_line)
 
+    async def test_stop_precedes_next_phrase_but_not_active_audio(self):
+        line = router.speech_line
+        audio = AsyncMock(path_params={'mode': 'audio'})
+        stop = AsyncMock(path_params={'mode': 'interrupt'})
+        audio.is_disconnected.return_value = stop.is_disconnected.return_value = False
+        head = await router.admit(audio, line)
+        next_audio = asyncio.create_task(router.admit(audio, line))
+        interrupt = asyncio.create_task(router.admit(stop, line))
+        await asyncio.sleep(0)
+        self.assertIs(line[0], head)
+        router.leave(head, line)
+        done, _ = await asyncio.wait([next_audio, interrupt], return_when=asyncio.FIRST_COMPLETED)
+        first = done.pop()
+        router.leave(await first, line)
+        router.leave(await (next_audio if first is interrupt else interrupt), line)
+        self.assertIs(first, interrupt)
+
+    async def test_expired_stop_drains_before_reusing_speech_pipe(self):
+        drained = []
+        async def recognize(mode, data):
+            await asyncio.sleep(0.35)
+            drained.append(len(router.speech_line))
+            return b'Stop'
+
+        async def body():
+            yield bytes(16000)
+
+        request = Mock(path_params={'mode': 'interrupt'}, headers={'authorization': router.keys['assistant']})
+        request.stream = body
+        request.is_disconnected = AsyncMock(side_effect=[False, False, True])
+        with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value=self.capacity), \
+                patch.object(router, 'admission_blocker', return_value=None), \
+                patch.object(router, 'convert_speech', side_effect=recognize):
+            response = await router.speech(request)
+        self.assertEqual(response.status_code, 499)
+        self.assertEqual(drained, [1])
+        self.assertFalse(router.speech_line)
+
     async def test_fifo_limit_and_cancel(self):
         request = AsyncMock()
         request.is_disconnected.return_value = False

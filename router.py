@@ -49,7 +49,11 @@ async def admit(request, line=line):
     if len(line) >= 1 + MAX_WAITERS:
         return None
     ticket = asyncio.Event()
-    line.append(ticket)
+    if line is speech_line and line and request.path_params['mode'] == 'interrupt':
+        # A stop sample expires on the phone. Keep the running conversion first.
+        line.insert(1, ticket)
+    else:
+        line.append(ticket)
     try:
         async with asyncio.timeout(WAIT_SECONDS):
             while line[0] is not ticket:
@@ -546,6 +550,9 @@ async def speech(request):
                             # Consume this phrase's reply before releasing the pipe to the next turn.
                             speech_worker.stdin.write(b'X' + bytes(4))
                             await asyncio.wait([work], timeout=0.65)
+                        elif mode == 'interrupt' and not work.done():
+                            # Drain the stale recognition frame instead of killing both speech engines.
+                            await asyncio.wait([work], timeout=1.0)
                         return Response(status_code=499)
                 output = work.result()
         finally:
