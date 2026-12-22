@@ -416,3 +416,11 @@ At 13:16:00 the original connection dropped. At 13:16:22 discovery reported both
 ### Wake Speaker 1.25
 
 The gateway reloaded awac-voice generation 8. The 22 targeted Node checks passed. Android release assembly and lint passed with seven warnings on backup configuration and translatable text. Version 26 matched the existing signing certificate and requested permissions. The private download returned the exact signed APK. The connected Galaxy reported Calculator as enabled and launchable over the remote node connection. The 1.24 APK is retained in the private backup directory. To withdraw the update, restore that APK and publish code 25. For an installed 1.25 client, publish a newly signed build with a higher version code instead of removing application data.
+
+### Side button launch and voice match, 22 December
+
+The owner confirmed the requested launch worked away from home but reported a slow recording endpoint. The updated detector passed standalone JVM checks for silence, pauses, clicks and steady background noise. No original microphone audio was available for replay.
+
+An API 35 emulator enrolled a synthetic voice with three distinct phrases, accepted two new commands from that voice and rejected both other test voices. A clip with a speaker change was rejected and deleting the profile succeeded. Short checks took 36 to 55 ms on the emulator. This does not measure accuracy on the owner's voice or simultaneous speakers.
+
+Wake Speaker 1.26 (27) built with zero lint errors and 16 warnings, including ABI, localization, dependency path and backup warnings. The private updater served the signed 45,344,304-byte ARM64 package with the existing certificate and permissions. No test audio or profile is in the APK. To withdraw the update, restore the private 1.25 backup and publish code 26. To disable matching on an updated phone, use Delete voice profile.
