@@ -1,11 +1,10 @@
 {
   "dependencies": {
-    "openclaw": "2026.12.16"
+    "openclaw": "file:openclaw-2026.12.16-node.tar"
   },
   "overrides": {
     "openclaw": {
       "parse5": "8.1.1",
-      "npm": "12.2.3",
       "minimatch": "11.0.21"
     }
   }
