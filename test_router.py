@@ -120,6 +120,42 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertFalse(router.speech_line)
 
+    async def test_preloads_yield_to_foreground_during_telemetry(self):
+        for mode in ('standby', 'warm', 'prime'):
+            with self.subTest(mode=mode):
+                await self.check_preload(mode)
+
+    async def check_preload(self, mode):
+        request = AsyncMock(headers={'authorization': router.keys['assistant']},
+                            path_params={'mode': mode})
+        async def body():
+            yield b'1'
+        request.stream = body
+        started = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def probe(*args):
+            started.set()
+            await resume.wait()
+            return self.capacity
+
+        with patch.object(router.asyncio, 'to_thread', side_effect=probe) as status:
+            standby = asyncio.create_task(router.speech(request))
+            await asyncio.wait_for(started.wait(), 2)
+            self.assertFalse(router.line)
+            self.assertFalse(router.speech_line)
+            self.assertEqual((await router.speech(request)).status_code, 204)
+            self.assertEqual(status.call_count, 1)
+            foreground = AsyncMock()
+            foreground.is_disconnected.return_value = False
+            ticket = await router.admit(foreground)
+            try:
+                resume.set()
+                self.assertEqual((await standby).status_code, 204)
+                self.assertFalse(router.preload_pending)
+            finally:
+                router.leave(ticket)
+
     async def test_standby_skips_pressure_and_unrelated_load(self):
         app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
         resources = self.capacity['resources']

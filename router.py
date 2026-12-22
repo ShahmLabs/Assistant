@@ -32,10 +32,11 @@ log.setLevel(logging.INFO)
 log.addHandler(RotatingFileHandler(ROOT / 'logs/router.jsonl', maxBytes=1048576, backupCount=4))
 line = deque()
 speech_line = deque()
+preload_pending = False
 assistant_stream = None
 MAX_WAITERS = 2
 MIN_HEADROOM_MIB = 2048
-WAIT_SECONDS = 12
+WAIT_SECONDS = 25
 REQUEST_SECONDS = 180
 
 
@@ -173,7 +174,7 @@ def choose(body, event):
     if any(m.get('images') or (isinstance(m.get('content'), list) and any(
             p.get('type') == 'image_url' for p in m['content'])) for m in body['messages']):
         need.add('vision')
-    with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=httpx.Timeout(12, connect=4)) as client:
+    with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=httpx.Timeout(25, connect=8)) as client:
         def resident():
             status = client.get('/api/ps').raise_for_status().json()
             return {m['name']: m for m in status['models']}, status.get('awac_resident_epoch') is True
@@ -318,7 +319,7 @@ async def chat(request):
     if ticket is None:
         return fail('assistant busy', 429)
     event.update(queueMs=round((time.monotonic()-start)*1000))
-    client = httpx.AsyncClient(trust_env=False, timeout=120)
+    client = httpx.AsyncClient(trust_env=False, timeout=160)
     async def release():
         try:
             await client.aclose()
@@ -527,7 +528,7 @@ async def speech_response(request, mode, data, event):
 
 
 async def speech(request):
-    global playback_until
+    global playback_until, preload_pending
     if not hmac.compare_digest(request.headers.get('authorization', '').encode(), keys['assistant'].encode()):
         return Response(status_code=401)
     mode = request.path_params['mode']
@@ -542,8 +543,20 @@ async def speech(request):
     if not data or (mode == 'transcribe' and not data.startswith(b'RIFF')):
         return Response(status_code=400)
     preloading = mode in ('standby', 'warm', 'prime')
-    if mode == 'standby' and (line or speech_line):
-        return Response(status_code=204)
+    stream = assistant_stream if mode == 'prime' else None
+    if preloading:
+        # Speculative work must never hold either queue while checking capacity.
+        if (line and not stream) or speech_line or preload_pending:
+            return Response(status_code=204)
+        preload_pending = True
+        try:
+            preload_status = await asyncio.to_thread(awac_status, True)
+        except (OSError, RuntimeError, TimeoutError):
+            return Response(status_code=204)
+        finally:
+            preload_pending = False
+        if (line and not stream) or speech_line or (stream is not None and stream is not assistant_stream):
+            return Response(status_code=204)
     try:
         ticket = await admit(request, speech_line)
     except (TimeoutError, ConnectionAbortedError):
@@ -564,17 +577,23 @@ async def speech(request):
             event.update(warm=True, playback=True)
             return await speech_response(request, mode, data, event)
         # A spoken stop must be recognized before the ongoing answer finishes.
-        stream = assistant_stream if mode in ('listen', 'interrupt', 'audio', 'prime') else None
+        if mode in ('listen', 'interrupt', 'audio'):
+            stream = assistant_stream
         try:
-            gate = None if stream else await admit(request)
+            gate = None if stream or preloading else await admit(request)
         except (TimeoutError, ConnectionAbortedError):
             return Response(status_code=429)
-        if gate is None and not stream:
+        if gate is None and not stream and not preloading:
             return Response(status_code=429)
         try:
             # AWAC can still be releasing the last model stream when the next phrase arrives.
             for attempt in range(3):
-                status = await asyncio.to_thread(awac_status, True)
+                if preloading:
+                    if (line and not stream) or len(speech_line) > 1:
+                        return Response(status_code=204)
+                    status = preload_status
+                else:
+                    status = await asyncio.to_thread(awac_status, True)
                 reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream,
                                            requested_speech=not preloading)
                 if reason or mode != 'standby':
