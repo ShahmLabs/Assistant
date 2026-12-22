@@ -864,6 +864,25 @@ index 0000000..0e4561c
 +        assert!(!p.hidden());
 +    }
 +}
+diff --git a/src-tauri/src/hands.rs b/src-tauri/src/hands.rs
+index b34a2e8..360050d 100644
+--- a/src-tauri/src/hands.rs
++++ b/src-tauri/src/hands.rs
+@@ -807,6 +807,14 @@ mod tests {
+             on_main(act);
+             tx.lock().unwrap().send(()).unwrap();
+         });
++        #[cfg(windows)]
++        let invocation = || Invocation {
++            program: "cmd.exe".into(),
++            args: vec!["/d".into(), "/q".into(), "/c".into(), "set /p line= & exit /b 0".into()],
++            cwd: std::env::current_dir().unwrap(),
++            env: vec![],
++        };
++        #[cfg(not(windows))]
+         let invocation = || Invocation {
+             program: "/bin/sh".into(),
+             args: vec!["-c".into(), "read line; exit 0".into()],
 diff --git a/src-tauri/src/remote.rs b/src-tauri/src/remote.rs
 index e981113..eba8927 100644
 --- a/src-tauri/src/remote.rs
@@ -1006,6 +1025,24 @@ index 682ecb3..b263c68 100644
        if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
        return { ...keepChosenView(state), view: "pill", focused: false };
      case "ui/setPreferences":
+diff --git a/src/core/overlayTiming.ts b/src/core/overlayTiming.ts
+new file mode 100644
+index 0000000..2e9d10b
+--- /dev/null
++++ b/src/core/overlayTiming.ts
+@@ -0,0 +1,12 @@
++export const timing = {
++  hoverDelayMs: { label: "Hover to expand", unit: "ms", fallback: 350, max: 1500, step: 50 },
++  idleSeconds: { label: "Minimize after inactivity", unit: "s", fallback: 5, max: 10, step: 1 },
++};
++
++export type TimingKey = keyof typeof timing;
++
++export function delay(key: TimingKey, stored = localStorage.getItem(key)): number {
++  const { fallback, max } = timing[key];
++  const value = Number(stored);
++  return stored?.trim() && Number.isInteger(value) && value >= 0 && value <= max ? value : fallback;
++}
 diff --git a/src/core/protocol.ts b/src/core/protocol.ts
 index 2638811..f0ed0dc 100644
 --- a/src/core/protocol.ts
@@ -1214,10 +1251,16 @@ index c4cd900..1d827a1 100644
      window.addEventListener("keydown", (event) => {
        if (event.altKey && event.code === "Space") {
 diff --git a/src/settings/settingsView.ts b/src/settings/settingsView.ts
-index 024db9c..70501eb 100644
+index 024db9c..c0bdc8d 100644
 --- a/src/settings/settingsView.ts
 +++ b/src/settings/settingsView.ts
-@@ -30,6 +30,7 @@ const ACTION_LABELS: Record<Action, string> = {
+@@ -1,4 +1,5 @@
+ import { historyMeta } from "../core/format";
++import { delay, timing, type TimingKey } from "../core/overlayTiming";
+ import { DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef } from "../core/modelRef";
+ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
+ import { el } from "../ui/dom";
+@@ -30,6 +31,7 @@ const ACTION_LABELS: Record<Action, string> = {
    modeAct: "Act mode",
    modeDry: "Dry run mode",
    modeGuide: "Guide mode",
@@ -1225,21 +1268,51 @@ index 024db9c..70501eb 100644
    allow: "Allow a confirmation",
    skip: "Skip a confirmation",
    rerun: "Run again",
-@@ -315,6 +316,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
+@@ -52,6 +54,24 @@ const isPane = (pane: string): pane is Pane => PANES.some(([id]) => id === pane)
+ 
+ const alert = (message: string): HTMLElement => el("p", { role: "alert", class: "alert" }, [message]);
+ 
++function timingSlider(key: TimingKey): HTMLElement {
++  const { label, max, step, unit } = timing[key];
++  const slider = el("input", {
++    type: "range", min: "0", max: String(max), step: String(step), value: String(delay(key)), "aria-label": label,
++  });
++  const value = el("span", { class: "timing-value" });
++  const display = () => {
++    value.textContent = slider.value + " " + unit;
++    slider.setAttribute("aria-valuetext", value.textContent);
++  };
++  display();
++  slider.oninput = () => {
++    display();
++    localStorage.setItem(key, slider.value);
++  };
++  return field(label, el("span", { class: "timing" }, [slider, value]));
++}
++
+ function field(label: string, control: HTMLElement, hint = ""): HTMLElement {
+   const parts: (Node | string)[] = [el("span", { class: "label" }, [label]), control];
+   if (hint !== "") parts.push(el("span", { class: "hint" }, [hint]));
+@@ -315,6 +335,17 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
          input.addEventListener("change", () => input.checked && void save({ ...settings, appearance: value }, into));
          into.append(field(label, input, hint));
        }
 +      if (api.platform() === "windows") {
 +        const edge = el("input", { type: "checkbox" });
 +        edge.checked = localStorage.getItem("idleEdge") === "true";
-+        edge.onchange = () => localStorage.setItem("idleEdge", String(edge.checked));
-+        into.append(field("Top edge bar when idle", edge, "Hover to open for five seconds. Turn off to use the corner circle."));
++        const hover = timingSlider("hoverDelayMs");
++        hover.hidden = !edge.checked;
++        edge.onchange = () => {
++          localStorage.setItem("idleEdge", String(edge.checked));
++          hover.hidden = !edge.checked;
++        };
++        into.append(field("Top edge bar when idle", edge, "Turn off to use the corner circle."), hover, timingSlider("idleSeconds"));
 +      }
        into.append(el("h3", {}, ["Open tasks as"]));
        for (const [value, label, hint] of VIEWS) {
          const input = el("input", { type: "radio", name: "defaultView", value });
 diff --git a/src/styles/glass.css b/src/styles/glass.css
-index f1bd79f..36a9957 100644
+index f1bd79f..d6b43e2 100644
 --- a/src/styles/glass.css
 +++ b/src/styles/glass.css
 @@ -1,10 +1,10 @@
@@ -1484,7 +1557,7 @@ index f1bd79f..36a9957 100644
    font: inherit;
    font-size: 12px;
    font-weight: 500;
-@@ -403,44 +473,45 @@ body {
+@@ -403,44 +473,49 @@ body {
  }
  
  /* ---- the settings window -------------------------------------------------- */
@@ -1516,6 +1589,10 @@ index f1bd79f..36a9957 100644
 +.field-row { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 4px 14px; padding: 9px 0; border-bottom: 1px solid #393939; font-size: 13px; }
  .field-row .hint { grid-column: 2; }
 -.field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
++.field-row[hidden] { display: none; }
++.timing { display: flex; align-items: center; gap: 12px; min-width: 0; }
++.timing input { flex: 1; min-width: 60px; margin: 0; accent-color: #91caff; }
++.timing-value { width: 62px; text-align: right; font-variant-numeric: tabular-nums; }
 +.field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #555; border-radius: 7px; background: #303030; }
  .field-row input[type="checkbox"], .field-row input[type="radio"] { justify-self: start; }
 -.hint { font-size: 12px; color: #6b7080; }
@@ -1548,7 +1625,7 @@ index f1bd79f..36a9957 100644
  
  @keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
  @keyframes breathe { 50% { opacity: 0.45; } }
-@@ -456,23 +527,23 @@ body {
+@@ -456,23 +531,23 @@ body {
  }
  
  /* ---- the welcome window --------------------------------------------------- */
@@ -1644,11 +1721,12 @@ index 980d471..c129809 100644
    private stop(): void {
 diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
 new file mode 100644
-index 0000000..69c94e7
+index 0000000..dd813ab
 --- /dev/null
 +++ b/src/ui/floatingView.ts
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,160 @@
 +import { isRunning, type OverlayState } from "../core/overlayState";
++import { delay } from "../core/overlayTiming";
 +import { icon } from "./icons";
 +import { el } from "./dom";
 +import type { Invoker } from "./shellSync";
@@ -1660,9 +1738,13 @@ index 0000000..69c94e7
 +  ]);
 +  const setEdge = (enabled: boolean) => orb.classList.toggle("edge", enabled);
 +  setEdge(localStorage.getItem("idleEdge") === "true");
-+  window.addEventListener("storage", (event) => {
-+    if (event.key === "idleEdge") setEdge(event.newValue === "true");
-+  });
++  let hoverDelay = delay("hoverDelayMs");
++  let idleSeconds = delay("idleSeconds");
++  let hoverTimer = 0;
++  const cancelHover = () => {
++    window.clearTimeout(hoverTimer);
++    hoverTimer = 0;
++  };
 +  root.after(orb);
 +  const host = document.documentElement;
 +  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -1695,6 +1777,7 @@ index 0000000..69c94e7
 +    schedule();
 +  };
 +  const compact = (value: boolean): void => {
++    cancelHover();
 +    host.dataset["orb"] = String(value);
 +    orb.hidden = !value;
 +    root.hidden = value;
@@ -1703,7 +1786,7 @@ index 0000000..69c94e7
 +    window.clearTimeout(idleTimer);
 +    if (pinned || showingOutput || isRunning(phase) || hovered || !orb.hidden) return;
 +    if (document.hasFocus() && root.contains(document.activeElement)) return;
-+    idleTimer = window.setTimeout(() => compact(true), 5000);
++    idleTimer = window.setTimeout(() => compact(true), idleSeconds * 1000);
 +  };
 +  const pointer = (inside: boolean): void => {
 +    hovered = inside;
@@ -1711,19 +1794,39 @@ index 0000000..69c94e7
 +  };
 +  // A stationary pointer must not reopen the bar when it docks beneath it.
 +  let lastHover: string | undefined;
++  window.addEventListener("storage", (event) => {
++    if (event.key === "idleSeconds") {
++      idleSeconds = delay("idleSeconds", event.newValue);
++      schedule();
++    }
++    if (event.key === "idleEdge" || event.key === "hoverDelayMs") {
++      cancelHover();
++      lastHover = undefined;
++      if (event.key === "idleEdge") setEdge(event.newValue === "true");
++      else hoverDelay = delay("hoverDelayMs", event.newValue);
++    }
++  });
 +  const revealEdge = (event: PointerEvent) => {
 +    if (orb.hidden || !orb.classList.contains("edge")) return;
 +    const point = `${event.screenX},${event.screenY}`;
 +    if (lastHover === point) return;
 +    lastHover = point;
-+    compact(false);
-+    last = "";
-+    open();
-+    pointer(root.matches(":hover"));
++    if (hoverTimer) return;
++    const reveal = () => {
++      compact(false);
++      last = "";
++      open();
++      pointer(root.matches(":hover"));
++    };
++    if (hoverDelay === 0) reveal();
++    else hoverTimer = window.setTimeout(reveal, hoverDelay);
 +  };
 +  orb.addEventListener("pointerenter", revealEdge);
 +  orb.addEventListener("pointermove", revealEdge);
-+  orb.addEventListener("pointerleave", () => { if (!orb.hidden) lastHover = undefined; });
++  orb.addEventListener("pointerleave", () => {
++    cancelHover();
++    if (!orb.hidden) lastHover = undefined;
++  });
 +  root.addEventListener("pointermove", () => { lastHover = undefined; });
 +  for (const target of [root, orb]) {
 +    target.addEventListener("pointerenter", () => { if (!target.hidden) pointer(true); });
@@ -2101,10 +2204,10 @@ index f052600..b4aa678 100644
      controller.handle({ type: "setMode", mode: "dry" });
 diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
 new file mode 100644
-index 0000000..e517036
+index 0000000..5050ac8
 --- /dev/null
 +++ b/tests/floatingView.test.ts
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,140 @@
 +import { afterEach, beforeEach, expect, it, vi } from "vitest";
 +import { initialState, type OverlayState } from "../src/core/overlayState";
 +import { floatingView } from "../src/ui/floatingView";
@@ -2135,6 +2238,9 @@ index 0000000..e517036
 +  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "true" }));
 +  expect(orb.classList.contains("edge")).toBe(true);
 +  hover();
++  vi.advanceTimersByTime(349);
++  expect(root.hidden).toBe(true);
++  vi.advanceTimersByTime(1);
 +  expect(root.hidden).toBe(false);
 +  vi.advanceTimersByTime(4999);
 +  expect(root.hidden).toBe(false);
@@ -2144,9 +2250,38 @@ index 0000000..e517036
 +  expect(root.hidden).toBe(true);
 +  orb.dispatchEvent(new Event("pointerleave"));
 +  hover();
++  vi.advanceTimersByTime(350);
 +  expect(root.hidden).toBe(false);
 +  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "false" }));
 +  expect(orb.classList.contains("edge")).toBe(false);
++});
++
++it("cancels brief edge hovers and accepts zero for both delays", () => {
++  render(initialState());
++  const set = (key: string, newValue: string) =>
++    window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
++  set("idleEdge", "true");
++  set("hoverDelayMs", "800");
++  orb.dispatchEvent(new MouseEvent("pointerenter"));
++  vi.advanceTimersByTime(799);
++  orb.dispatchEvent(new Event("pointerleave"));
++  vi.advanceTimersByTime(100);
++  expect(root.hidden).toBe(true);
++  set("hoverDelayMs", "0");
++  set("idleSeconds", "0");
++  orb.dispatchEvent(new MouseEvent("pointerenter"));
++  expect(root.hidden).toBe(false);
++  vi.advanceTimersByTime(1);
++  expect(root.hidden).toBe(true);
++});
++
++it("reschedules a visible prompt when the idle slider changes", () => {
++  render({ ...initialState(), phase: "prompt" });
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleSeconds", newValue: "10" }));
++  vi.advanceTimersByTime(9999);
++  expect(root.hidden).toBe(false);
++  vi.advanceTimersByTime(1);
++  expect(root.hidden).toBe(true);
 +});
 +
 +it("keeps the output for five seconds then allows five more seconds before docking", () => {
@@ -2240,6 +2375,36 @@ index 74408a0..c262b03 100644
    it("starts a fresh task in the asked mode when nothing runs", () => {
      expect(routeRemote({ type: "run_task", text: "Export it", mode: "dry" }, initialState())).toEqual([
        { type: "dismiss" },
+diff --git a/tests/settingsView.test.ts b/tests/settingsView.test.ts
+index ab65488..eeabb33 100644
+--- a/tests/settingsView.test.ts
++++ b/tests/settingsView.test.ts
+@@ -323,6 +323,25 @@ describe("api key", () => {
+ });
+ 
+ describe("appearance", () => {
++  it("persists Windows hover and idle timings including zero", async () => {
++    Object.assign(api, { platform: () => "windows" });
++    await open("appearance");
++    const slider = (label: string) => byLabel<HTMLInputElement>(label);
++    const hover = slider("Hover to expand");
++    const idle = slider("Minimize after inactivity");
++    expect(hover.closest("label")?.hidden).toBe(true);
++    change(slider("Top edge bar when idle"), true);
++    expect(hover.closest("label")?.hidden).toBe(false);
++    expect([hover.value, idle.min, idle.value, idle.max]).toEqual(["350", "0", "5", "10"]);
++    hover.value = "650";
++    idle.value = "0";
++    for (const input of [hover, idle]) input.dispatchEvent(new Event("input"));
++    await open("appearance");
++    expect(slider("Hover to expand").value).toBe("650");
++    expect(slider("Minimize after inactivity").value).toBe("0");
++    for (const key of ["idleEdge", "hoverDelayMs", "idleSeconds"]) localStorage.removeItem(key);
++  });
++
+   it("offers the three styles with the top pill chosen", async () => {
+     await open("appearance");
+     expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
 diff --git a/tests/shortcutRouter.test.ts b/tests/shortcutRouter.test.ts
 index 429c5ba..9878b8d 100644
 --- a/tests/shortcutRouter.test.ts

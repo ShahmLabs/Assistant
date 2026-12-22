@@ -224,3 +224,9 @@ Termux:Boot is installed with the matching F-Droid signer, launched and register
 ### Side button follow-up
 
 Samsung reports local.assistant.talk/.Talk as the double-press target. The original ASSIST intent opened the composer without recording. Replaced it with the signature-protected one-shot listener in Wake Speaker. The phone owner confirmed background playback, but “Hey, open WhatsApp” was transcribed as a greeting. Version 1.9 preserves the start of the clip, waits for microphone frames before the Listening cue and uses Android voice communication processing. The gateway normalizes explicit app commands, leaving greetings alone. Nine voice tests passed. Missing authorization returned 403, malformed audio returned 400 and a synthetic time query returned 202 with a spoken response. The controller still answered after closing the shell.
+
+### Overlay timing · 22 December 2026
+
+Installed a45d39a with adjustable hover and idle timers. The restore patch includes 24d4d3d for Windows bridge-exit testing. Verified patch replay against 7312caf, executable identity and the live loopback listener after restart. Roll back by quitting the idle app and copying D:/AI/Assistant/backups/overlay-before-sliders-20261222.exe to both openSkydive/openskydive.exe and packages/overlay-ready/openskydive.exe under D:/AI/Assistant, then run desktop.ps1.
+
+TypeScript and 669 frontend tests passed. Rust passed 317 tests and Clippy. The Windows Python bridge suite passed 2303, skipped 215 and failed 19 (18 fixture symlink privilege errors and one Linux clock API). All 11 Linux driver packaging tests passed inside Linux after three Windows failures. Live external-model demos were excluded.
