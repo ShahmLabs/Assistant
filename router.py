@@ -635,8 +635,9 @@ async def speech(request):
     event = dict(owner='speech', operation=mode, id=uuid.uuid4().hex, time=time.time(), result='failed')
     try:
         # Continue a recently admitted CPU reply without queuing behind the next GPU request.
-        # This window never renews itself and cannot start a worker.
-        if (mode in ('audio', 'interrupt') and start < playback_until
+        # Buffered phone playback can outlast the synthesis window. A stop check
+        # uses only the resident CPU worker and cannot start one or extend audio admission.
+        if ((mode == 'interrupt' or (mode == 'audio' and start < playback_until))
                 and speech_worker is not None and speech_worker.returncode is None):
             if idle_headroom_mib() < MIN_HEADROOM_MIB:
                 unload_speech()

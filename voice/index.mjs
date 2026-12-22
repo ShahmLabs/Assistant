@@ -239,6 +239,14 @@ export default {
       const short = voiceRequest(ctx, buttonPrompt ? {content:buttonPrompt} : user, payload);
       if (short) return { payload: short };
       const scoped = selectContext(payload, buttonPrompt ? {content:buttonPrompt} : user, priorAction(ctx), request?.targets);
+      if ((wake || origin?.kind === 'realtime_voice') && scoped?.messages && scoped.tools?.length) {
+        const messages=scoped.messages.slice();
+        const instruction='Voice task. Call tools silently. Progress is announced separately. Give only the verified outcome or one clarification in one or two short spoken sentences. Omit planning, reasoning, retries and tutorials.';
+        const i=messages.findIndex(m=>m.role==='system' && typeof m.content==='string');
+        if (i<0) messages.unshift({role:'system',content:instruction});
+        else messages[i]={...messages[i],content:messages[i].content+'\n'+instruction};
+        return {payload:{...scoped,messages,think:false}};
+      }
       if ((wake || origin?.kind === 'realtime_voice') && scoped?.think && scoped.think !== 'off')
         return { payload: { ...scoped, think: false } };
       if (scoped !== payload) return { payload: scoped };

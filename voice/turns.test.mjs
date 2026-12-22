@@ -1,9 +1,37 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
-import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
+import { selectContext, reader, shortVoiceRequest, localClock, stopCommand, registerTurns, consult } from './turns.mjs';
 import { needsProgress, localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
 import { createBridge, phrases } from './index.mjs';
+
+test('Talk never streams speculative assistant text during a tool-capable consult',async()=>{
+  const previous=process.env.OPENCLAW_STATE_DIR;
+  const dir=mkdtempSync(join(tmpdir(),'voice-test-'));
+  const file=join(dir,'wake-speaker.json');
+  writeFileSync(file,'{"session":"agent:main:test"}');
+  process.env.OPENCLAW_STATE_DIR=dir;
+  try {
+    let emit;
+    registerTurns({runtime:{events:{onAgentEvent(fn){emit=fn;}}},lifecycle:{onDispose(){}},on(){}});
+    const audio=[];
+    const event={sessionKey:'agent:main:test',sessionId:'test',runId:'test',ts:Date.now()};
+    consult({update:text=>audio.push(text)},()=>{
+      emit({...event,stream:'lifecycle',data:{phase:'start'}});
+      emit({...event,stream:'assistant',data:{text:'Let me try a different approach.'}});
+      emit({...event,stream:'lifecycle',data:{phase:'end'}});
+    });
+    assert.deepEqual(audio,[]);
+  } finally {
+    if (previous===undefined) delete process.env.OPENCLAW_STATE_DIR;
+    else process.env.OPENCLAW_STATE_DIR=previous;
+    unlinkSync(file);
+    rmdirSync(dir);
+  }
+});
 
 test('a newer Talk request cancels a waiting consult and clears its audio',async t=>{
   t.mock.method(globalThis,'fetch',async()=>new Response(''));

@@ -381,6 +381,10 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await send('interrupt'), 503)
                 router.playback_until = 0
                 headroom.return_value = 2400
+                self.assertEqual(await send('interrupt'), 200)
+                self.assertEqual(router.playback_until, 0)
+                self.assertEqual(status.call_count, 1)
+                router.speech_worker = None
                 self.assertEqual(await send('interrupt'), 503)
                 self.assertGreater(status.call_count, 1)
 

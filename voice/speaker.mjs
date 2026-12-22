@@ -354,6 +354,15 @@ export function registerSpeaker(api, speech, phrases) {
       let version, reply, question, id, announced = 0, done = false;
       // Renew alongside standby, with 15 seconds left on Android's 60-second read timeout.
       let until = Date.now() + 45000;
+      // Keep the playing phrase inside the echo reference, even on long answers.
+      let bufferedUntil=0;
+      const synthesize=async (part,active)=>{
+        const lead=bufferedUntil-performance.now();
+        if (lead>2500) await wait(lead-2500,undefined,{signal:active});
+        const pcm=await speech('audio',part.text,active);
+        bufferedUntil=Math.max(performance.now(),bufferedUntil)+pcm.length/48+(part.pause?320:0);
+        return pcm;
+      };
       const pending = [];
       const output = reader((piece, pause) => {
         pending.push(...phrases(piece,pause));
@@ -365,7 +374,7 @@ export function registerSpeaker(api, speech, phrases) {
           if (prompt) {
             await streamReply(prompt,async (piece,pause,active)=>{
               for (const part of phrases(piece,pause)) {
-                const pcm=await speech('audio',part.text,active);
+                const pcm=await synthesize(part,active);
                 active.throwIfAborted();
                 if (!res.headersSent) res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/octet-stream'});
                 if (part.pause) res.write(Buffer.alloc(320*48));
@@ -408,8 +417,8 @@ export function registerSpeaker(api, speech, phrases) {
           if (run?.cancelled) break;
           if (run) {
             while (announced < run.messages.length) output.progress(run.messages[announced++]);
-            // Multi-step actions already have spoken progress. Wait for the verified final reply.
-            if (!reply && !(button?.ts===question && button.progress)) output.update(run.text,false,run.item);
+            // Tool-capable turns can emit speculative text before the first tool call.
+            if (!reply && run.direct) output.update(run.text,false,run.item);
           }
           if (reply) {
             output.update(reply.text,true,run?.item);
@@ -426,7 +435,7 @@ export function registerSpeaker(api, speech, phrases) {
           res.flushHeaders();
         }
         const part = pending.shift();
-        const pcm = await speech('audio',part.text,signal);
+        const pcm = await synthesize(part,signal);
         signal.throwIfAborted();
         let current;
         const saved = latest(db,session,ts => {current = ts;});
