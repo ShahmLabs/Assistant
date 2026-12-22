@@ -536,3 +536,9 @@ The unplugged Galaxy fell from 89% to 76% over 60 minutes of mixed use with powe
 A wireless Side button request produced a verified 19 and steady volume. The first calculator attempt rejected spaces around the operator and the period between two commands prevented early acknowledgement. The updated adapter accepts spaces around operators, recognizes sentence breaks and waits for the final result instead of reading intermediate model attempts during compound actions.
 
 Active speech RMS spread across 12 synthetic phrases decreased from 2.8 to 0.64 dB. The updated echo filter recognized Stop at nine simulated playback gains from 0 to 1 and ignored playback alone. These are synthetic tests. For rollback of these voice changes restore the router, voice and Galaxy source files from 1e83e62 and restart the idle StartRouter and StartGateway tasks. This preserves the standalone CUDA cache.
+
+### Side button tool selection
+
+The Galaxy Calculator prompt report listed 16 tools with 8,885 schema characters and 561 skill prompt characters. For matched app requests the router now includes Galaxy control and three discovery tools. Other tools return after a non-Galaxy call. The full gateway authorization policy still applies.
+
+A paired local 4B probe with the observed tool names, real Galaxy schema and synthetic parameters for the other tools fell from 2,117 to 851 input tokens. Both requests selected Galaxy status without executing it. This is a schema comparison only. Real device latency also includes gateway preparation, speech, app discovery and execution. To roll back this filter revert ddd9e69 and restart the idle StartRouter task.
