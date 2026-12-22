@@ -507,3 +507,11 @@ AWAC switched from CUDA 4B at 256K to 27B at 128K in about 42 seconds. OpenCode,
 The return to 4B took about 71 seconds. Epoch 717 reported 262144 on CUDA0. The first request exceeded an 18-second client timeout. Runner logs show 26.4 seconds evaluating the first 16 tokens. The following streaming check returned OK within 0.77 seconds. All 38 containers remained up after the test. These checks do not prove immunity to sustained overload.
 
 To roll back the overlap policy revert this change, verify both queues are idle and restart only the Assistant StartRouter scheduled task. Confirm health on loopback port 18791 and run test_router and test_startup_limit.
+
+### OpenClaw direct matcher update, 22 December 2026
+
+The pinned OpenClaw runtime now overrides its direct minimatch 10.2.6 dependency with 11.0.21. The only new dependency is @isaacs/nonrecursive-glob-match 1.1.9. A clean staged npm ci with install scripts disabled passed. Both the staged and deployed packages passed 915 comparisons and assertions on path matching and literal escaping. The active configuration validated, the gateway became ready, the paired Galaxy reconnected and the tailnet endpoint answered. The OpenClaw security audit returned zero warnings and no critical findings.
+
+The npm audit still counts four high and twelve moderate findings. The direct minimatch path is absent from the audit, but npm 12.2.3 bundles a separate affected copy. Do not replace files inside npm by hand. Recheck bundled glob, minimatch, promzard and tar on the next compatible npm release.
+
+For rollback when idle, stop StartGateway in the Assistant task folder. Restore minimatch into runtime/node_modules, package.json and package-lock.json into runtime and .package-lock.json into runtime/node_modules from the before-minimatch-11 backup. Revert the corresponding repository package files. Start the gateway and verify configuration, readiness, Galaxy connectivity and inference. Rollback restores the old direct dependency finding.

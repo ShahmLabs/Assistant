@@ -5,7 +5,8 @@
   "overrides": {
     "openclaw": {
       "parse5": "8.1.1",
-      "npm": "12.2.3"
+      "npm": "12.2.3",
+      "minimatch": "11.0.21"
     }
   }
 }
