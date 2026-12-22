@@ -64,6 +64,30 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             worker.kill.assert_called_once()
             self.assertIsNone(router.speech_worker)
 
+    async def test_wait_for_coding_before_single_submission(self):
+        app = router.Starlette(routes=[router.Route('/api/chat', router.chat, methods=['POST'])])
+        response = Mock(return_value=httpx.Response(200, json={'done': True}))
+        upstream = httpx.AsyncClient(transport=httpx.MockTransport(response))
+        calls = []
+
+        def choose(body, event):
+            calls.append(True)
+            if len(calls) == 1:
+                event['admission'] = [{'active': 1}]
+                return None, 'AWAC busy or reserved'
+            return {'name': router.MODELS['27b'], 'residency_epoch': 7}, None
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
+                                     headers={'Authorization': router.keys['assistant']}) as client:
+            with patch.object(router, 'choose', choose), patch.object(router, 'log'), patch.object(
+                    router.httpx, 'AsyncClient', return_value=upstream):
+                result = await client.post('/api/chat', json={'model': 'assistant', 'stream': False,
+                                           'messages': [{'role': 'user', 'content': 'Test'}]})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(len(calls), 2)
+        response.assert_called_once()
+        self.assertFalse(router.line)
+
     async def test_upstream_drop_before_first_chunk_and_partial_nonstream(self):
         class Dropped(httpx.AsyncByteStream):
             async def __aiter__(self):
@@ -500,3 +524,22 @@ class RoutingTests(unittest.TestCase):
         self.assertIsNone(self.choose())
         self.assertEqual(self.event['admission'][0]['gates'], ['hevc'])
         self.assertEqual(self.event['admission'][0]['blocked'], 'AWAC busy or reserved')
+
+    def test_single_hevc_with_resident_large_model(self):
+        self.status['residency'].update(target='large', pocketrisu=False)
+        gates = self.status['storage']['gates']
+        gates['hevc'].update(closed=False, active=1)
+        self.large['residency_epoch'] = 9
+        self.assertEqual(self.choose(guarded=True), self.large)
+        self.assertIsNone(self.choose())
+        for changes in ({'closed': True}, {'active': 2}):
+            with patch.dict(gates['hevc'], changes):
+                self.assertIsNone(self.choose(guarded=True))
+        with patch.dict(gates, whisper={'active': 1}):
+            self.assertIsNone(self.choose(guarded=True))
+        with patch.dict(self.status['residency'], pocketrisu=True):
+            self.assertIsNone(self.choose(guarded=True))
+        with patch.dict(self.status['resources']['nvidia'], free_bytes=900 << 20):
+            self.assertIsNone(self.choose(guarded=True))
+        with patch.dict(self.status['resources']['host'], available_ram_bytes=2047 << 20):
+            self.assertIsNone(self.choose(guarded=True))

@@ -109,17 +109,21 @@ def loaded_non_rp(residency):
 def admission_blocker(status, *, own_stream=False, requested_speech=False):
     controller, storage = status['controller'], status['storage']
     gateway, resources = storage['gateway'], status['resources']
+    residency = status['residency']
+    gates = storage['gates']
+    hevc = gates.get('hevc', {})
     if (controller['mode'] != 'normal' or not controller['ready'] or controller['fault']
             or storage['fenced'] or not gateway['admitting'] or gateway['active'] > int(own_stream)
-            or any(g['active'] for g in storage['gates'].values())):
+            or any(g['active'] for name, g in gates.items() if name != 'hevc')
+            or (hevc.get('active') and (hevc['active'] != 1 or hevc.get('closed') is not False
+                                        or not residency or not loaded_non_rp(residency)))):
         return 'AWAC busy or reserved'
-    residency = status['residency']
     host = resources['host']
     if host is None or resources['nvidia'] is None or residency is None:
         return 'AWAC telemetry unavailable'
     floor = MIN_HEADROOM_MIB if requested_speech or loaded_non_rp(residency) else max(3072, residency['rp_ram_reserve_mib'])
     if (min(host['available_ram_bytes'], host['commit_headroom_bytes']) < floor * 1048576
-            or resources['nvidia']['free_bytes'] < 512 * 1048576 or residency.get('pressure_hold')):
+            or resources['nvidia']['free_bytes'] < (1024 if hevc.get('active') else 512) * 1048576 or residency.get('pressure_hold')):
         return 'memory pressure'
     return None
 
@@ -180,7 +184,10 @@ def choose(body, event):
             return {m['name']: m for m in status['models']}, status.get('awac_resident_epoch') is True
         body.pop('awac_resident_epoch', None)
         models, guarded = resident()
-        for size in ('27b', '4b'):
+        encoding = status['storage']['gates'].get('hevc', {}).get('active')
+        if encoding and not guarded:
+            return None, 'AWAC busy or reserved'
+        for size in (('27b',) if encoding else ('27b', '4b')):
             name = MODELS[size]
             row = models.get(name)
             if not row or (size == '27b' and (residency['state'] != 'loaded'
@@ -327,7 +334,17 @@ async def chat(request):
             leave(ticket)
     streaming = False
     try:
-        row, reason = await asyncio.to_thread(choose, body, event)
+        # Only retry preflight. Never replay a submitted inference request.
+        deadline = min(start + WAIT_SECONDS, time.monotonic() + 5)
+        for attempt in range(7):
+            row, reason = await asyncio.to_thread(choose, body, event)
+            if row or reason != 'AWAC busy or reserved' or time.monotonic() >= deadline or attempt == 6:
+                break
+            if event['admission'][-1]['active'] != 1:
+                break
+            await asyncio.sleep(0.2)
+            if await request.is_disconnected():
+                return fail('cancelled', 499)
         if not row:
             return fail(reason)
         body['model'] = row['name']
