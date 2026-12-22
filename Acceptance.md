@@ -438,3 +438,11 @@ The 13:31 live OpenClaw security audit returned zero critical findings, zero war
 On PowerShell 7.6.11 the deployed health command exited zero. A separate disposable fixture matched the baseline, then detected an added allowlist entry, malformed retry settings, an empty runtime manifest and a missing lockfile. The existing CheckHealth task ran at 13:40 and recorded no drift, no failures and a Kuma acknowledgment. No live outage or configuration change was induced.
 
 The gateway reported 34 eligible skills and 26 disabled, with no other states. The CLI also counted zero missing requirements but logged a passive refresh warning on exit. The skills production npm audit counted zero findings. OpenClaw runtime npm audit still reported four high and twelve moderate findings. Registry metadata for 2026.12.17 retained the same pins for npm and minimatch. No forced package change was applied.
+
+### Recovery and monitoring checks, 22 December
+
+MonitorRemote commit 501aebf validates the local /status response used by Android and checks the same route over Tailscale without sending credentials to the proxy. Thirteen isolated response checks passed. The live scheduled task returned ready and reachable with exit zero, the same host process and no restart. A separate authorized read reported display off. No power commands were sent.
+
+On the API 35 test emulator, a debug build of Galaxy Recovery with synthetic enabled preferences and no matching VPN started its foreground service after reboot. Wireless debugging stayed off. After tapping Pause recovery in the app and rebooting a second time the preference remained false, the service was absent and debugging remained off. This verifies the receiver and opt-out paths on the emulator only. Samsung startup, Termux, Tailscale, Monitor Remote and the official node still need a physical reboot test.
+
+During the second emulator boot the host had 5,290 MiB available RAM but only 1,868 MiB of commit headroom. Speech preloading deferred. The emulator and the idle build daemon were closed. Commit headroom recovered to 7,129 MiB and the next standby request warmed the CPU worker successfully. Use --no-daemon on one-off Android builds when sharing the PC with resident models.
