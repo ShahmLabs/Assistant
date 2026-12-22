@@ -61,7 +61,8 @@ export function latest(db, session, onWake) {
     const event = row.event_json ?? zstdDecompressSync(row.event_zstd, {maxOutputLength:8*1024*1024});
     const {message} = JSON.parse(event);
     if (row.role === 'user') {
-      if (message?.provenance?.sourceTool !== 'gateway.voice.transcript') {
+      const fromGateway=message?.provenance?.sourceTool === 'gateway.voice.transcript';
+      if (!fromGateway) {
         if (!button || button.session!==session || row.ts<button.start || row.ts>button.until) return;
         if (!button.ts) {
           const text = typeof message.content==='string' ? message.content :
@@ -71,7 +72,7 @@ export function latest(db, session, onWake) {
         }
         if (button.ts!==row.ts) return;
       }
-      if (!reply) onWake?.(row.ts,row.id);
+      if (!reply) onWake?.(row.ts,row.id,fromGateway);
       else if (reply.id === row.id) return {...reply,question:row.ts};
       return;
     }
@@ -124,10 +125,12 @@ export function registerSpeaker(api, speech, phrases) {
       const audio=Buffer.concat(chunks);
       listening?.abort();
       listening=current;
-      const words=await speech('listen',audio,AbortSignal.any([current.signal,AbortSignal.timeout(16000)]));
+      const [words,{callGatewayFromCli}]=await Promise.all([
+        speech('listen',audio,AbortSignal.any([current.signal,AbortSignal.timeout(16000)])),
+        import('file:///D:/AI/Assistant/runtime/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js'),
+      ]);
       current.signal.throwIfAborted();
       if (!words || res.destroyed) { res.writeHead(204).end(); return true; }
-      const {callGatewayFromCli}=await import('file:///D:/AI/Assistant/runtime/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js');
       const options={url:'ws://127.0.0.1:18789',token:process.env.OPENCLAW_GATEWAY_TOKEN,timeout:'6000',json:true};
       const binding=JSON.parse(readFileSync(join(dir,'galaxy-termux.json'),'utf8'));
       const {nodes}=await callGatewayFromCli('node.list',options,{},{progress:false,scopes:['operator.read']});
@@ -227,10 +230,11 @@ export function registerSpeaker(api, speech, phrases) {
         if (stamp !== version) {
           version = stamp;
           let current;
-          reply = latest(db,session,(ts,sessionId) => {
+          reply = latest(db,session,(ts,sessionId,needsPrime) => {
             current = ts;
             id = sessionId;
-            if (ts <= primed || ts < Date.now()-15000) return;
+            // Side button transcription already warmed the speech worker.
+            if (!needsPrime || ts <= primed || ts < Date.now()-15000) return;
             primed = ts;
             void speech('prime','1',AbortSignal.timeout(20000)).catch(()=>{});
           });

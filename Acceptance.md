@@ -290,3 +290,7 @@ Tap the pill to dismiss the indicator only. Disable Appear on top for Wake Speak
 ### Single Wake Speaker app · 22 December 2026
 
 Version 1.22 (code 23) installed over the existing app. Android registered the Speak shortcut. Samsung persisted .Listen for double press and resolved the launcher to .Main. The owner confirmed the Side button pill and spoken reply. The microphone capture, upload and playback were observed. The original launcher APK matched the saved rollback copy. Removed local.assistant.talk for user 0 with data retained. Rechecked the Samsung binding and launched .Main successfully. The private download matched the signed release. Reboot persistence remains untested.
+
+### Side button dispatch · 22 December 2026
+
+The gateway now loads its RPC module alongside transcription. It still checks the paired node after transcription, before any action. Side button turns skip the redundant speech-worker prime. Other gateway voice transcripts retain it. In separate fresh Node processes using the live local speech worker, the same synthesized list request and the real paired-node check, the first sample went from 1,481 ms sequential to 1,079 ms overlapped. Warm samples ranged from 295 to 452 ms with no demonstrated gain. This excludes chat generation and playback. After gateway restart the live button route rejected invalid authorization (403) and returned 204 for two silent PCM clips (268 and 276 ms). All 19 voice and Galaxy checks passed. Revert the speaker.mjs change and restart StartGateway to restore sequential loading.
