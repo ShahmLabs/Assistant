@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
-import { mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
+import { localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
 import { createBridge, phrases } from './index.mjs';
 
 test('a newer Talk request cancels a waiting consult and clears its audio',async t=>{
@@ -152,6 +152,15 @@ test('typed chat and Talk never qualify for background playback', () => {
   assert.equal(latest(db,'phone').text,long);
   rows = [compressed,user()];
   assert.equal(latest(db,'phone'),undefined);
+});
+
+test('only a capable Side button client receives a plain launchable package',()=>{
+  const app={label:'Notes',packageName:'local.example.notes',enabled:true,launchable:true};
+  assert.equal(localLaunch(app,'launcher-v1'),app.packageName);
+  assert.equal(localLaunch(app,undefined),undefined);
+  for (const changes of [{enabled:false},{launchable:false},{packageName:'app://notes'},
+                         {packageName:'local.notes/.Main'},{packageName:'local.notes\r\nX-Extra: bad'}])
+    assert.equal(localLaunch({...app,...changes},'launcher-v1'),undefined);
 });
 
 test('resolve installed app labels across word boundaries without matching substrings',()=>{

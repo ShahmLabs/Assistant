@@ -151,6 +151,28 @@ public class Speaker extends Service {
         lastRequest="Side button · "+message;
         android.util.Log.i("WakeRequest",lastRequest);
     }
+    private void openLauncher(String pkg, Object indicator) {
+        if (pkg.length()>160 || !pkg.matches("[A-Za-z]\\w*(?:\\.\\w+)+")) return;
+        if (getSystemService(KeyguardManager.class).isDeviceLocked()) {
+            hint("Unlock your Galaxy to open the app");
+            return;
+        }
+        Intent launch=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        var matches=getPackageManager().queryIntentActivities(launch,0);
+        for (var match:matches) {
+            var activity=match.activityInfo;
+            if (!pkg.equals(activity.packageName) || !activity.enabled || !activity.exported) continue;
+            if (closed || progress!=indicator) return;
+            try {
+                startActivity(launch.setClassName(pkg,activity.name));
+                requestStatus("Launch requested");
+                return;
+            } catch (SecurityException | android.content.ActivityNotFoundException ignored) { break; }
+        }
+        hint("Android could not open this app");
+    }
+
     private void capture(Object indicator) {
         HttpURLConnection c=null;
         boolean accepted=false, uploaded=false;
@@ -169,6 +191,7 @@ public class Speaker extends Service {
             c.setRequestMethod("POST");
             c.setRequestProperty("Authorization","Bearer "+getSharedPreferences("private",0).getString("key",""));
             c.setRequestProperty("Content-Type","application/octet-stream");
+            if (Settings.canDrawOverlays(this)) c.setRequestProperty("X-Galaxy-Launch","launcher-v1");
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(audio.length);
             try (OutputStream out=c.getOutputStream()) { out.write(audio); }
@@ -177,6 +200,8 @@ public class Speaker extends Service {
             int code=c.getResponseCode();
             if (progress!=indicator) return;
             if (code==202) {
+                String pkg=c.getHeaderField("X-Galaxy-Launch");
+                if (pkg!=null) openLauncher(pkg,indicator);
                 accepted=true;
                 reconnect.release();
                 phase(indicator,3);
@@ -197,6 +222,10 @@ public class Speaker extends Service {
     }
 
     private byte[] recordRequest(Object indicator) throws IOException {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestStatus("Microphone permission required");
+            return null;
+        }
         int channel=AudioFormat.CHANNEL_IN_MONO, format=AudioFormat.ENCODING_PCM_16BIT;
         int size=AudioRecord.getMinBufferSize(24000,channel,format);
         AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,24000,channel,format,Math.max(size,9600));
@@ -387,6 +416,10 @@ public class Speaker extends Service {
         },"Playback command").start();
     }
     private void monitor(AudioTrack track) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            update("Microphone permission required · tap Silence",true);
+            return;
+        }
         AudioRecord rec=null;
         AcousticEchoCanceler echo=null;
         try {

@@ -38,6 +38,13 @@ export function mentionedApps(text,apps) {
   return close.length===1 ? close : [];
 }
 
+export function localLaunch(app, capability) {
+  const pkg=app?.packageName;
+  if (capability!=='launcher-v1' || !app?.enabled || !app.launchable || !app.label ||
+      typeof pkg!=='string' || pkg.length>160 || !/^[A-Za-z]\w*(?:\.\w+)+$/.test(pkg)) return;
+  return pkg;
+}
+
 let catalog;
 export async function voiceApp(text,node,call,options,signal) {
   if (shortVoiceRequest({content:text},{})) return;
@@ -198,6 +205,15 @@ export function registerSpeaker(api, speech, phrases) {
       const command=await voiceApp(words,binding.nodeId,callGatewayFromCli,options,current.signal);
       current.signal.throwIfAborted();
       if (command) {
+        const pkg=localLaunch(command,req.headers['x-galaxy-launch']);
+        if (pkg) {
+          const text='Opening '+command.label+' on your Galaxy.';
+          rememberAction(session,words,text,'Returned a launcher request to the unlocked phone. Foreground not verified.');
+          announcement={text,until:Date.now()+15000};
+          res.writeHead(202,{'X-Galaxy-Launch':pkg,'Cache-Control':'no-store'}).end();
+          void post(session,text).catch(()=>{});
+          return true;
+        }
         const launch=globalThis[Symbol.for('assistant.galaxy.launch')];
         const text=await launch?.(command,AbortSignal.any([current.signal,AbortSignal.timeout(12500)])).catch(()=>undefined)
           ?? 'Galaxy control is unavailable. Check Termux and Wireless debugging.';
