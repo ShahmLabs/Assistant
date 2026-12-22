@@ -202,7 +202,10 @@ To rebuild the note connector, use PowerShell 7 from the Assistant repository. T
     $env:UV_CACHE_DIR = 'D:/AI/Assistant/packages/uv-cache'
     uv venv --python 'C:/Program Files/Python313/python.exe' D:/AI/Assistant/packages/obsidian
     uv pip sync --only-binary :all: --require-hashes --python D:/AI/Assistant/packages/obsidian/Scripts/python.exe runtime/obsidian-313.txt
+    & 'D:/AI/Assistant/packages/obsidian/Scripts/python.exe' -I -c "from mcp.server.fastmcp import FastMCP"
     ./claw.ps1 config set mcp.servers.obsidian.command D:/AI/Assistant/packages/obsidian/Scripts/python.exe
+
+The isolated import warms the Python bytecode cache after installation. The gateway can then reuse compiled dependencies with `-B`. Repeat after syncing dependencies.
 
 For rollback, restore only the prior command as shown below. This reintroduces the shared SDK's advisory findings. Wait for MCP work to finish before switching. OpenClaw disposes cached MCP clients when applying the change.
 

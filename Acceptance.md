@@ -1,5 +1,13 @@
 # Acceptance report, 21–22 December 2026
 
+## Voice and tool startup, 22 December at 23:51
+
+The spoken YouTube request at 23:42 stopped before launch. Android returned unavailable and then reported the Home launcher. A combined error message led the model to claim the phone was locked. Commit cad4963 checks foreground status separately and verifies compound launches. A local 4B replay with simulated tool results selected open, Shorts, three upward swipes and Comments. This replay sent no phone input. A fresh spoken run on the Galaxy is still required.
+
+OpenClaw recorded 4.468 seconds preparing MCP tools and served a pinned older Galaxy schema. The first inference used 5,242 input tokens and reached its first byte in 2.145 seconds. Commit f5720d0 updates stale label and count fields on voice requests. The 43 targeted Galaxy and voice tests passed. Revert the voice commit and reload the idle gateway to undo the schema change.
+
+In the dedicated Obsidian environment, importing FastMCP took 4.10 seconds before bytecode warm-up and 0.62–0.69 seconds afterward. A fresh SDK client initialized the server and listed all four tools in 0.83 seconds. This measures isolated server startup. The full gateway also starts other tools.
+
 ## Latest checks, 22 December at 23:42
 
 - The Galaxy owner confirmed a spoken interruption and rejection of another speaker. The earlier calculator run acknowledged the request and returned 23. These are individual successes. Group speech and noisy-room accuracy remain unmeasured.
