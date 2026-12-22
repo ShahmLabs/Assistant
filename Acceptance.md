@@ -12,6 +12,10 @@ With approval, Tailscale became the Always-on VPN with lockdown off. A Wi-Fi deb
 
 ## Galaxy navigation, 23 December
 
+**Two consecutive voice endpoint runs passed after 5322aea.** At 01:16:06 and 01:17:15 the same synthetic speech sample asked OpenClaw to open YouTube, go to Shorts, scroll down three times and open comments. Each run started from Home on the physical Galaxy over Wi-Fi. OpenClaw selected Shorts, requested three gestures and tapped Comments. Android showed three distinct input processes per run moving from y=1755 to y=585. A separate UI hierarchy check confirmed the Shorts player and comment controls both times. The runs took 53 and 55 seconds. A redundant status check in the second run supplied an extra field and succeeded on retry. Nothing was typed or posted. This tested the actual speech gateway and phone controls. It excluded microphone capture, speaker verification and audible playback.
+
+The agent selected the wrong raw direction in both runs. The controller translated the single spoken scroll into finger motion before dispatch, checked for a prior tap in the requested app and limited the gesture count. The tap check cannot independently identify a tab. Mixed gestures remain model-directed. To roll back this guard revert 5322aea and reload the idle gateway.
+
 The first spoken attempts exposed two problems. The gateway rejected the tool schema override from f5720d0, superseded by 163b1c9. Android also failed to launch nested activities. Commit fde6c87 delegates launcher resolution to Android. After a signed-in chat run supplied both a label and coordinates, 7e39f81 added a fresh label check before accepting those taps.
 
 At 01:01 OpenClaw swiped before entering Shorts and failed to open Comments. At 01:03 the signed-in Android chat retry explicitly requested the steps in order. OpenClaw opened YouTube, tapped Shorts, completed three upward gestures and tapped Comments. A separate wireless UI check confirmed the Shorts player and comment controls. The run took about 52 seconds, including about 27 seconds finding and tapping Comments. No comment was entered or posted.
