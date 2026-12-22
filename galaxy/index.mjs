@@ -66,6 +66,25 @@ export async function openApp(open,send) {
   return {state:'unavailable',retry:false};
 }
 
+// The Android bridge takes finger motion, while scrolling names the destination.
+export function voiceSwipe(button,params) {
+  const words=button.words ?? '';
+  if (words.match(/\b(?:scroll|swipe|drag|flick)\b/gi)?.length!==1 ||
+      /\b(?:not|never|don't|don’t|instead|except|unless)\b/i.test(words)) return params;
+  const match=/\bscroll (up|down)\b(?: (once|twice|(?:\d+|\w+) times?)\b)?/i.exec(words);
+  if (!match || words.match(/\b(?:up|down|left|right)\b/gi)?.length!==1) return params;
+  const before=words.slice(0,match.index);
+  if (/\b(?:go to|switch to|tap|select)\b/i.test(before) && button.tappedApp!==params.package)
+    throw Error('No swipe sent. Tap the requested section by label in this app before scrolling.');
+  const direction=match[1].toLowerCase()==='down' ? 'up' : 'down';
+  const amount=match[2]?.toLowerCase().split(' ')[0];
+  const counts={once:1,twice:2,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10};
+  const limit=Number(amount) || counts[amount];
+  if (limit>0 && (button.swipes ?? 0)+(params.count ?? 1)>limit)
+    throw Error('Requested scroll count would be exceeded. No action sent.');
+  return {...params,direction};
+}
+
 export async function swipeSteps({count,...gesture},send,signal) {
   for (let completed=0;completed<count;completed++) {
     if (completed) await wait(400,undefined,{signal});
@@ -222,7 +241,14 @@ export function bridge(api, binding, isConnected) {
           throw Error('No matching control. Use find with the foreground package and exact label before tapping.');
       }
       if (button && params?.action!=='status') delete button.match;
+      const swipe=button && params?.action==='swipe' && validate(params);
+      if (swipe) params=voiceSwipe(button,params);
       const result=await dispatch(params,signal);
+      if (button && params.action==='tap' && result.details.state==='dispatched') button.tappedApp=params.package;
+      if (swipe) {
+        const completed=result.details.completed ?? (result.details.state==='dispatched'?1:0);
+        button.swipes=(button.swipes ?? 0)+completed;
+      }
       if (button && params.label) {
         if (result.details.state==='found')
           button.match={...result.details,package:params.package,until:Date.now()+10000};

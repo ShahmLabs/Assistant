@@ -3,7 +3,7 @@ import {EventEmitter} from 'node:events';
 import {keypad,locate,toolbar,iconCell,screenAction,checkedTap} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
-import {advertisedPort,bridge,launchApp,openApp,swipeSteps} from './index.mjs';
+import {advertisedPort,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
 
 test('launch verifies the actual foreground and never replays an ambiguous action',async()=>{
   const app={label:'Example',packageName:'example.app',launchable:true,enabled:true};
@@ -42,6 +42,21 @@ test('compound launch waits for focus and never reports a launcher as locked',as
   for (const [value,reason] of [[home,/Wrong foreground app/],[{state:'locked'},/Galaxy is locked/],[{state:'unavailable'},/status unavailable/]]) {
     await assert.rejects(screenAction({action:'find',package:command.package},null,null,async()=>value),reason);
   }
+});
+
+test('voice scroll maps page direction to finger motion and limits repeated batches',()=>{
+  const gesture={action:'swipe',package:'example.reader',direction:'down',count:2};
+  const button={words:'Open Reader, scroll down three times, then open notes.',swipes:1};
+  const ordered={words:'Go to Library and scroll down twice'};
+  assert.throws(()=>voiceSwipe(ordered,gesture),/before scrolling/);
+  assert.throws(()=>voiceSwipe({...ordered,tappedApp:'other.app'},gesture),/before scrolling/);
+  assert.equal(voiceSwipe({...ordered,tappedApp:gesture.package},gesture).direction,'up');
+  assert.deepEqual(voiceSwipe(button,gesture),{...gesture,direction:'up'});
+  assert.throws(()=>voiceSwipe({...button,swipes:2},gesture),/exceeded/);
+  assert.throws(()=>voiceSwipe({words:'scroll up twice',swipes:2},gesture),/exceeded/);
+  assert.equal(voiceSwipe({words:'Scroll up 2 times'},{...gesture,direction:'left'}).direction,'down');
+  for (const words of ['Swipe down twice','Scroll down then swipe up','Do not scroll down','Scroll down or right'])
+    assert.equal(voiceSwipe({words},gesture),gesture);
 });
 
 test('counted swipes send individual gestures and stop on focus loss or cancellation',async()=>{
