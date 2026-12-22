@@ -309,3 +309,40 @@ test('a new why question drops an unrelated action but a clarification keeps it'
   const user={role:'user',content:'Why is the receipt missing?'};
   assert.deepEqual(select(user,action),[policy,...previous,user]);
 });
+
+test('a fresh question cannot be answered solely from an unrelated phone action',()=>{
+  const action={request:'Open my calendar',result:'Calendar is open.'};
+  const policy={role:'system',content:'policy'};
+  const history=[policy,{role:'user',content:'Read the report'},{role:'assistant',content:'Private report'}];
+  for (const content of ['What happened in France yesterday?', 'What time is it in Tokyo?',
+      'How long does it take to cook pasta?', 'New topic: why did it rain yesterday?']) {
+    const user={role:'user',content};
+    const payload={messages:[...history,user]};
+    assert.equal(shortVoiceRequest(user,payload,new Date(),action),undefined);
+    assert.deepEqual(selectContext(payload,user,action).messages,[policy,user]);
+    assert.deepEqual(selectContext(payload,user).messages,[policy,user]);
+  }
+  for (const content of ['What happened?', 'Why did it fail?', 'How did you do that?']) {
+    const brief=shortVoiceRequest({content},{},new Date(),action);
+    assert.deepEqual(JSON.parse(brief.messages[1].content).record,action);
+  }
+});
+
+test('a new named app with a local pronoun keeps its own target across tool calls',()=>{
+  const action={request:'Open my notes',result:'Notes opened.'};
+  const user={role:'user',content:'Open Calendar and check it for events.'};
+  const tool={role:'tool',content:'ready'};
+  const result=selectContext({messages:[{role:'user',content:'transport'},tool]},user,action,['example.calendar']);
+  assert.match(result.messages[0].content,/example\.calendar/);
+  assert.deepEqual(result.messages.slice(1),[user,tool]);
+});
+
+test('moving a previous result into a named app retains both the result and app context',()=>{
+  const action={request:'Get my schedule',result:'Call at noon.'};
+  const user={role:'user',content:'Open Calendar and add it there.'};
+  const result=selectContext({messages:[user]},user,action,['example.calendar']);
+  assert.match(result.messages[0].content,/example\.calendar/);
+  assert.deepEqual(result.messages.slice(1),[
+    {role:'user',content:action.request},{role:'assistant',content:action.result},user
+  ]);
+});
