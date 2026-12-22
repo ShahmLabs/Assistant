@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {EventEmitter} from 'node:events';
-import {keypad,locate} from './keypad.mjs';
+import {keypad,locate,toolbar,iconCell} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
 import {advertisedPort,bridge,launchApp} from './index.mjs';
@@ -114,6 +114,19 @@ test('label taps and control discovery use only visible foreground controls',()=
   assert.deepEqual(locate(xml,pkg),{state:'controls',labels:['Next','forward']});
   assert.equal(locate(xml,pkg,'forward').state,'found');
   assert.equal(locate(xml,pkg,'Draft').state,'not_found');
+});
+
+test('visual lookup requires one unlabeled toolbar and a unique, evenly spaced icon',()=>{
+  const xml='<node package="test.app" class="android.view.ViewGroup" enabled="true" password="false" clickable="false" bounds="[400,200][500,600]"/>';
+  const bar=toolbar(xml,'test.app');
+  assert.equal(toolbar(xml+xml,'test.app'),undefined);
+  assert.equal(toolbar(xml,'other.app'),undefined);
+  assert.equal(toolbar(xml.replace('false','true'),'test.app'),undefined);
+  const icons=['Back','Comment','Save','unknown'];
+  assert.deepEqual(iconCell(bar,icons,'Comments'),{x:400,y:300,w:100,h:100});
+  assert.equal(iconCell(bar,icons,'unknown'),undefined);
+  assert.equal(iconCell(bar,icons.slice(1),'Save'),undefined);
+  assert.equal(iconCell(bar,['Back','Back','Save','More'],'Back'),undefined);
 });
 
 test('Side button authorization is scoped to its live run and does not apply to background tasks',async()=>{
