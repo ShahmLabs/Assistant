@@ -127,16 +127,22 @@ public class Main extends Activity {
         String[] prompts={"The morning light is coming through my window.",
                 "Could you tell me what time it is today?",
                 "Open my calendar and check the week ahead."};
-        new android.app.AlertDialog.Builder(this).setTitle("Voice sample "+(step+1)+" of 3")
+        android.app.AlertDialog prompt=new android.app.AlertDialog.Builder(this).setTitle("Voice sample "+(step+1)+" of 3")
             .setMessage((retry?"Try again in a quiet room. ":"")+"Tap Record, then say this at your usual pace.\n\n"+prompts[step])
-            .setOnDismissListener(dialog -> { if (button.isEnabled()) help.setText("Voice setup cancelled. No profile saved."); })
-            .setNegativeButton("Cancel",null)
-            .setPositiveButton("Record",(dialog,which)->{
+            .setOnCancelListener(dialog -> help.setText("Voice setup cancelled. No profile saved."))
+            .setNegativeButton("Cancel",(dialog,which)->dialog.cancel())
+            .setPositiveButton("Record",null).show();
+        prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
+                prompt.setCancelable(false);
+                prompt.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                prompt.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setVisibility(View.GONE);
+                view.setVisibility(View.GONE);
+                prompt.setMessage("Listening…\n\n"+prompts[step]);
                 button.setEnabled(false);
-                help.setText(prompts[step]);
                 android.os.ResultReceiver receiver=new android.os.ResultReceiver(new android.os.Handler(getMainLooper())) {
                     @Override protected void onReceiveResult(int code,Bundle result) {
                         if (isFinishing() || isDestroyed()) return;
+                        prompt.dismiss();
                         button.setEnabled(true);
                         voices[step]=result==null?null:result.getFloatArray("voice");
                         if (voices[step]==null) enroll(button,help,voices,step,true);
@@ -152,7 +158,7 @@ public class Main extends Activity {
                 };
                 startForegroundService(new Intent(this,Speaker.class).setAction("enroll")
                         .putExtra("sample",receiver).putExtra("first",voices[0]));
-            }).show();
+            });
     }
 
     private void checkUpdate(Button button) {
