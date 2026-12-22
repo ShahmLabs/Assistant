@@ -327,6 +327,12 @@ The owner identified the five-minute PresentMon capture starting at 18:35:24 as 
 
 Local evidence under D:/AI/Assistant/evidence includes wuwa-20261222-183405.csv and wuwa-1835-{frames,focus}.csv. Align PresentMon time with the observed process start by subtracting three hours. Keep only intervals whose endpoint was bracketed by two foreground samples at most two seconds apart.
 
+### WuWa gameplay on 22 December
+
+The five-minute gameplay capture in D:/AI/Assistant/evidence/wuwa-1903-{frames,focus,ram}.csv recorded 17,444 presents. Apply the same clock correction as above, split foreground runs on loss of focus or gaps over two seconds and exclude one second at each end. The 11,456 complete intervals retained covered 194.77 seconds at 58.82 FPS with p99 24.46 ms. Fourteen exceeded 100 ms. The longest was 580.82 ms at 19:07:25 with a 570 ms display gap.
+
+All populated context samples showed 32,768. AWAC stopped its worker following a gateway timeout at 19:05:17 and recovery failed the 1 GiB physical RAM check. Three intervals over 100 ms preceded shutdown and eleven followed. RAM sampling began at 19:05:24 and reached 40 MiB available while the game was in the background. The later foreground stalls overlapped heavy page reads and two zero-idle disk samples. The capture cannot establish a single cause. AWAC still returned HTTP 502 immediately after capture.
+
 On the deployed Monitor Remote, the owner confirmed that mouse movement after app Off left the display dark. The first implementation missed a delayed case-button wake. After 70b9ada the owner confirmed two short case presses worked without assistance. OpenRGB reported the off and on profiles 35 and 48 ms after queueing. Panel status then settled to on. This measures the controller queue to SDK response, excluding the time before queueing. Other programs requesting Windows display-off can trigger the same toggle.
 
 OpenCode's isolated 27B high-effort run read the two authorized files and answered all six structured fields correctly. During the run a competing assistant request deferred with HTTP 503 in 339 ms. Following e4dd048 the denied-read trial returned after three denied reads instead of continuing past eleven. Output still contained a Markdown fence and the model attempted the parent directory. This trial does not establish reliable strict output after denial. The classifier suite passed 53 tests.
