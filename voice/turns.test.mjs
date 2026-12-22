@@ -277,7 +277,10 @@ test('compound phone requests retain only matching launcher data and never take 
 test('early acknowledgement is reserved for multi-step work',()=>{
   assert.ok(needsProgress('Open my calendar and check my schedule'));
   assert.ok(needsProgress('Open Calculator. Calculate twelve plus seven.'));
-  assert.equal(needsProgress('Open Calculator.'),false);
+  assert.ok(needsProgress('Open calculator, calculate 15 plus 8.'));
+  assert.ok(needsProgress('Open my calendar, show tomorrow’s events.'));
+  for (const text of ['Open Calculator.', 'Hey, open WhatsApp.', 'Please, open my calendar.',
+      'Open WhatsApp, please.', 'Open WhatsApp, thanks.']) assert.equal(needsProgress(text),false);
   assert.ok(needsProgress('Find the file then read the title'));
   assert.equal(needsProgress('Open my calendar'),false);
   assert.equal(needsProgress('List countries and capitals'),false);
@@ -345,4 +348,32 @@ test('moving a previous result into a named app retains both the result and app 
   assert.deepEqual(result.messages.slice(1),[
     {role:'user',content:action.request},{role:'assistant',content:action.result},user
   ]);
+});
+
+test('launcher matches are scoped to the device and refresh on a miss or expiry',async t=>{
+  let calls=0,now=1000000;
+  t.mock.method(Date,'now',()=>now);
+  const call=async()=>{
+    calls++;
+    const apps=['Calendar','Reader'].slice(0,calls).map(label=>({
+      label,packageName:'example.'+label.toLowerCase(),enabled:true,launchable:true
+    }));
+    return {payload:{apps}};
+  };
+  async function lookup(label,node='phone-a') {
+    const targets=[];
+    assert.equal(await voiceApp('Open '+label+', check it.',node,call,{},undefined,targets),undefined);
+    return targets;
+  }
+  assert.deepEqual(await lookup('Calendar'),['example.calendar']);
+  now+=90000;
+  assert.deepEqual(await lookup('Calendar'),['example.calendar']);
+  assert.equal(calls,1);
+  assert.deepEqual(await lookup('Reader'),['example.reader']);
+  assert.equal(calls,2);
+  now+=601000;
+  await lookup('Reader');
+  assert.equal(calls,3);
+  await lookup('Reader','phone-b');
+  assert.equal(calls,4);
 });

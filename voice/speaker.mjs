@@ -46,28 +46,44 @@ export function localLaunch(app, capability) {
   return pkg;
 }
 
-const compoundRequest=/\b(?:and|then|afterwards|before|after|also)\b|[.;!?]\s+\S/i;
+const actionVerb=/\b(?:open|launch|start|run|bring up|go to|switch to|take me to|look up|search|find|check|draft|prepare|create|read|compare|organize)\b/i;
 
-export function needsProgress(text) {
-  return /\b(?:open|launch|start|look up|search|find|check|draft|prepare|create|read|compare|organize)\b/i.test(text) &&
-    compoundRequest.test(text);
+function compoundRequest(text) {
+  if (/\b(?:and|then|afterwards|before|after|also)\b|[.;!?]\s+\S/i.test(text)) return true;
+  // Dictation may separate instructions with a comma. Ignore greetings and closing courtesies.
+  const start=text.search(actionVerb);
+  if (start<0) return false;
+  const task=text.slice(start).replace(/,\s*(?:please|thanks|thank you)[.!?]*\s*$/i,'');
+  return /,\s+\S/.test(task);
 }
 
+export function needsProgress(text) {
+  return actionVerb.test(text) && compoundRequest(text);
+}
+
+const catalogTtl=10*60*1000;
 let catalog;
 export async function voiceApp(text,node,call,options,signal,targets=[]) {
   if (shortVoiceRequest({content:text},{})) return;
   // A single launch cannot satisfy a compound request.
-  const compound=compoundRequest.test(text);
+  const compound=compoundRequest(text);
   if (!/\b(?:open|launch|start|run|bring up|go to|switch to|take me to)\b/i.test(text) ||
       /\b(?:desktop|windows|laptop|pc|do not|don['’]t|never)\b/i.test(text)) return;
-  if (!catalog || catalog.node!==node || catalog.until<Date.now()) {
+  const age=catalog?.node===node ? Date.now()-catalog.loaded : Infinity;
+  let matches=age>=0 && age<catalogTtl ? mentionedApps(text,catalog.apps) : [];
+  if (!matches.length && (age<0 || age>=60000)) {
     const result=await call('node.invoke',options,{nodeId:node,command:'device.apps',
       params:{limit:500,includeSystem:true},idempotencyKey:randomUUID()},
       {progress:false,scopes:['operator.admin']}).catch(()=>undefined);
     if (!Array.isArray(result?.payload?.apps)) return;
-    catalog={node,apps:result.payload.apps,until:Date.now()+60000};
+    signal?.throwIfAborted();
+    const apps=result.payload.apps.filter(app=>localLaunch(app,'launcher-v1'))
+      .map(({label,packageName})=>({label,packageName,enabled:true,launchable:true}));
+    clearTimeout(catalog?.timer);
+    const timer=setTimeout(()=>{catalog=undefined;},catalogTtl).unref();
+    catalog={node,apps,loaded:Date.now(),timer};
+    matches=mentionedApps(text,apps);
   }
-  const matches=mentionedApps(text,catalog.apps);
   if (!matches.length) return;
   for (const app of matches.slice(0,4)) {
     const pkg=localLaunch(app,'launcher-v1');
