@@ -9,7 +9,7 @@ export const consult = (reader, run) => talk.run(reader, run);
 export const stopCommand = /^(?:please\s+)?(?:stop(?:[,.!]?\s+stop){0,2}|cancel|quiet|pause|stop talking|be quiet)(?:\s+please)?[.!?\s]*$/i;
 
 export function localClock(text, now = new Date()) {
-  const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'');
+  const query = text.trim().replace(/[.?!]+$/, '').replace(/^(?:(?:please|(?:can|could|would|will) you)[,\s]+)+/i,'');
   if (/^(?:what(?:'s| is) the (?:current )?time|what time is it(?: now| right now)?|tell me (?:the )?time)$/i.test(query))
     return 'It’s '+now.toLocaleTimeString('en-US',{timeStyle:'short'})+'.';
   if (/^(?:what(?:'s| is) today's date|what (?:day|date) is it(?: today)?)$/i.test(query))
@@ -33,7 +33,7 @@ export function shortVoiceRequest(user, payload, now = new Date()) {
   const query = text.trim()
     .replace(/^\[[A-Za-z]{3} \d{4}-\d\d-\d\d [^\]\n]+\]\s*/, '')
     .replace(/^Conversation info: ⟦openclaw:ctx⟧\r?\n```json\r?\n[^\x60]*\r?\n```\s*/, '')
-    .replace(/[.?!]+$/, '').replace(/^(?:please |can you |could you )/i,'')
+    .replace(/[.?!]+$/, '').replace(/^(?:(?:please|(?:can|could|would|will) you)[,\s]+)+/i,'')
     .replace(/^(list|name) me /i,'$1 ')
     .replace(/^listening (?=(?:\d{1,3}|(?:a|one) hundred) (?:cities|countries|animals|names|examples)$)/i,'List ')
     .replace(/^list the month in order$/i,'List the months in order');

@@ -52,7 +52,7 @@ test('keep the next numbered item intact and pause at the break', () => {
 
 test('only self-contained voice prompts shed history and preserve the gateway tool contract', () => {
   const payload = {messages:[{role:'system'},{role:'user'}],tools:[{}],think:true};
-  for (const content of ['What time is it?', 'List the months in order.', 'Count to twenty', 'Explain photosynthesis', 'List the first 20 chemical elements', 'List one hundred cities.', 'List 100 cities', 'List me a hundred cities.', 'listening 100 cities']) {
+  for (const content of ['What time is it?', 'List the months in order.', 'Count to twenty', 'Can you please count slowly to fifty?', 'Would you please explain photosynthesis?', 'Explain photosynthesis', 'List the first 20 chemical elements', 'List one hundred cities.', 'List 100 cities', 'List me a hundred cities.', 'listening 100 cities']) {
     const short = shortVoiceRequest({content},payload);
     assert.equal(short.tools,payload.tools);
     assert.equal(short.think,false);
