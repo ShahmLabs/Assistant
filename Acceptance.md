@@ -542,3 +542,11 @@ Active speech RMS spread across 12 synthetic phrases decreased from 2.8 to 0.64 
 The Galaxy Calculator prompt report listed 16 tools with 8,885 schema characters and 561 skill prompt characters. For matched app requests the router now includes Galaxy control and three discovery tools. Other tools return after a non-Galaxy call. The full gateway authorization policy still applies.
 
 A paired local 4B probe with the observed tool names, real Galaxy schema and synthetic parameters for the other tools fell from 2,117 to 851 input tokens. Both requests selected Galaxy status without executing it. This is a schema comparison only. Real device latency also includes gateway preparation, speech, app discovery and execution. To roll back this filter revert ddd9e69 and restart the idle StartRouter task.
+
+### Container pressure checks after the 9 GiB WSL change
+
+At 22:09 Windows reported about 7.1 GiB available. Private working sets were 5,233 MiB for WSL, 2,398 MiB for Memory Compression, 1,070 MiB for the warm CPU speech worker and 28 MiB for the OpenCode PowerShell watcher. The WSL kernel reported 8.72 GiB usable, 3.67 GiB available and zero recent memory stall averages. Shared working sets must not be added together. These observations are workload dependent.
+
+All 38 containers were sampled individually. The 10 background candidates now require two clean samples with stable file refault and major fault counts. The task reduces the remaining per-container allowance when host pressure eases. Read-only inspection found all six counters on all ten candidates and requested zero reclaim with 7,972 MiB available. Simulated pressure verified the gaming cap, shrinking allowance, disk activity and fault guards. This does not measure savings during gameplay.
+
+For rollback while ReleaseCacheMemory is idle, restore D:/AI/Assistant/backups/cache-pressure-before-refault.ps1 to the current user's LocalAppData/AWAC/MemoryPressure/Invoke-AwacMemoryRelief.ps1. Verify the restored file with -Inspect.
