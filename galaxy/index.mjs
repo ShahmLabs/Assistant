@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {validate,parameters,fields} from './actions.mjs';
+import {validate,parameters,fields,description} from './actions.mjs';
 import {screenAction} from './keypad.mjs';
 
 function reachable(host,port) {
@@ -203,7 +203,7 @@ export function bridge(api, binding, isConnected) {
   }
   api.registerTool(ctx=>({
     name:'galaxy_control',
-    description:'Control the paired Galaxy. Status reports the foreground package only. Find with package lists controls. Tap with package and exact label. Never guess coordinates. Use a dedicated action when available. Verify results with fresh evidence.',
+    description,
     parameters,
     async execute(_id,params,signal) {
       // Gateway chat tools run as delegated reads even for authenticated, interactive owners.

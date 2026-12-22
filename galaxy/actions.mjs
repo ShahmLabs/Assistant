@@ -1,3 +1,5 @@
+export const description='Control the paired Galaxy. Status reports the foreground package only. Find with package lists controls. Tap with package and exact label. Never guess coordinates. Use a dedicated action when available. Verify results with fresh evidence.';
+
 export const parameters = {
   type:'object', additionalProperties:false, required:['action'],
   properties:{
