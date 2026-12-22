@@ -424,3 +424,11 @@ The owner confirmed the requested launch worked away from home but reported a sl
 An API 35 emulator enrolled a synthetic voice with three distinct phrases, accepted two new commands from that voice and rejected both other test voices. A clip with a speaker change was rejected and deleting the profile succeeded. Short checks took 36 to 55 ms on the emulator. This does not measure accuracy on the owner's voice or simultaneous speakers.
 
 Wake Speaker 1.26 (27) built with zero lint errors and 16 warnings, including ABI, localization, dependency path and backup warnings. The private updater served the signed 45,344,304-byte ARM64 package with the existing certificate and permissions. No test audio or profile is in the APK. To withdraw the update, restore the private 1.25 backup and publish code 26. To disable matching on an updated phone, use Delete voice profile.
+
+### OpenCode scoped reviews, 22 December
+
+The local OpenCode profile references the workspace autoclassifier directly. Commits bb9bedf and 3258ff5 exclude unrelated vault context on restricted or named-file reviews, omit an unavailable read tool, and recognize an explicitly requested all-null JSON response for inaccessible sources. All 71 classifier and recovery checks passed. The shared service was left running. The following runs used a fresh isolated CLI process with the configured high-effort 27B.
+
+Before the handoff correction, two denied reads produced the requested six nulls followed by an extra explanation. Afterward, the same request produced exactly two denied reads and one JSON response with six nulls. In a separate isolated profile granting reads only for the two fixture paths, the CLI read both files once and returned one JSON object. All six values matched the source, including the 900-second window, sixth matching event, exit code 75, Gateway-only zero exits, unavailable event log behavior and the exact test name. Shared user permissions were unchanged.
+
+The 13:31 live OpenClaw security audit returned zero critical findings, zero warnings and one informational attack surface summary. This does not cover dependency advisories.
