@@ -216,6 +216,28 @@ index 2cb45b8..49966e9 100644
  async def test_confirm_all_asks_before_an_ordinary_click():
      overlay = Overlay(FakeAgent([CLICK]), confirm_all=True)
      await overlay.start()
+diff --git a/bridge/tests/test_watch_click.py b/bridge/tests/test_watch_click.py
+index 246a3b8..8864b8c 100644
+--- a/bridge/tests/test_watch_click.py
++++ b/bridge/tests/test_watch_click.py
+@@ -14,7 +14,7 @@ from openskydive_bridge import watch_click
+ from openskydive_bridge.gate import Gate, takes_over_input
+ from openskydive_bridge.locate_model import Located
+ from openskydive_bridge.scope import EveryApp
+-from openskydive_bridge.watch_click import MAX_CLICKS, MAX_SECONDS, TARGET_LIMIT, TextFrames, WatchAndClick, click_code
++from openskydive_bridge.watch_click import MAX_CLICKS, MAX_SECONDS, TARGET_LIMIT, TextFrames, WatchAndClick
+ 
+ from .control_scenes import Button, Text, page, window
+ 
+@@ -129,7 +129,7 @@ def clicks(desk):
+     return [entry for entry in desk.log if isinstance(entry, tuple)]
+ 
+ 
+-CLICK = click_code("Wizard", *POINT, 0)
++CLICK = f'computer.click(target=computer.app("Wizard").point(({POINT[0]:g}, {POINT[1]:g}), window=0))'
+ 
+ 
+ async def test_it_checks_scope_looks_asks_then_takes_the_control_and_clicks_each_time_through_the_bridge():
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
 index d30c87c..47ff8a4 100644
 --- a/src-tauri/Cargo.toml

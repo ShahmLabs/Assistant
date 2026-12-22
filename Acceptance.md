@@ -356,3 +356,11 @@ Before the fix, direct navigation without the inbox profile passed through, and 
 ### Live speaker interval and skills · 22 December 2026
 
 OpenClaw reloaded awac-voice alone at generation 4. One outstanding reply request failed as the previous instance was retired at 06:13:15. The authenticated companion reached the new handler at 06:13:20, followed by two standby requests 45.15 and 45.07 seconds apart. The router deferred preloading under its memory guard. The gateway process stayed up, the unauthorized reply probe returned 403 and one Android node remained connected. This verifies the new polling interval. It does not measure battery savings. The live skills inventory and CLI agreed on 60 entries with 26 disabled and no enabled entries missing requirements. Both model-usage and things-mac remained disabled.
+
+### Windows image dependency check · 22 December 2026
+
+The installed bridge and an isolated Pillow 13.0.0 wheel each failed the same two tests before the fixture correction. The expected click picked up the installed driver's quick option before pytest disabled it. Source dbde39a now checks the plain command directly. No driver, approval or runtime behavior changed.
+
+With plugin autoload disabled, the embedded Python 3.12 interpreter ran pytest with pytest_asyncio and -m 'not live' over pixels, appearance, color_block, screen_stream, watch_area, watch_click, screen_text, screen and plan_region. Both installed Pillow 12.3.0 and isolated 13.0.0 returned 222 passed, 77 skipped and 523 warnings each. Skips covered macOS, POSIX shared memory and optional OCR. These targeted tests exclude live input and the other CI suites. Replaying the desktop patch against 7312caf in a temporary Git index reproduced the source tree exactly.
+
+Keep the installed dependency unchanged pending a supported fix. Version 13 exceeds both package bounds and still has the [ImageMath advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). No direct ImageMath import was found in the reviewed desktop sources. Indirect exposure remains unverified.
