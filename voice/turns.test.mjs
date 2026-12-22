@@ -6,7 +6,24 @@ import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand, registerTurns, consult } from './turns.mjs';
 import { needsProgress, localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
-import { createBridge, phrases } from './index.mjs';
+import plugin, { createBridge, phrases } from './index.mjs';
+
+test('voice keeps device calls and observations without replaying speculative narration',()=>{
+  let prepare;
+  plugin.register({on(name,fn){if(name==='before_model_request') prepare=fn;},
+    registerRealtimeVoiceProvider(){},registerHttpRoute(){},lifecycle:{onDispose(){}}});
+  const user={role:'user',content:'Locate a visible control'};
+  const call={id:'step',function:{name:'galaxy_control',arguments:{action:'status'}}};
+  const attempt={role:'assistant',content:'I think the button is near the top.',tool_calls:[call]};
+  const observation={role:'tool',tool_call_id:'step',content:'ready'};
+  const payload={messages:[user,attempt,observation],tools:[{function:{name:'galaxy_control'}}]};
+  function run(kind) {
+    return prepare({provider:'awac',messages:[{...user,provenance:{kind}}],payload},{}).payload.messages;
+  }
+  assert.deepEqual(run('realtime_voice').slice(-2),[{...attempt,content:''},observation]);
+  assert.deepEqual(run('external_user').slice(-2),[attempt,observation]);
+  assert.ok(attempt.content);
+});
 
 test('Talk never streams speculative assistant text during a tool-capable consult',async()=>{
   const previous=process.env.OPENCLAW_STATE_DIR;
@@ -376,6 +393,25 @@ test('moving a previous result into a named app retains both the result and app 
   assert.deepEqual(result.messages.slice(1),[
     {role:'user',content:action.request},{role:'assistant',content:action.result},user
   ]);
+});
+
+test('only a timed-out app list gets one retry within the original deadline',async()=>{
+  for (const reason of ['gateway timeout after 2000ms','forbidden']) {
+    const reads=[],targets=[];
+    const call=async (method,options,request)=>{
+      reads.push([method,request.command,Number(options.timeout)]);
+      if (reads.length===1) throw Object.assign(new Error(reason),{name:'GatewayTransportError'});
+      return {payload:{apps:[{label:'Reader',packageName:'example.reader',enabled:true,launchable:true}]}};
+    };
+    await voiceApp('Open Reader and inspect it',reason,call,{timeout:'6000'},undefined,targets);
+    assert.deepEqual(reads[0],['node.invoke','device.apps',2000]);
+    if (reason==='forbidden') assert.equal(reads.length,1);
+    else {
+      assert.equal(reads.length,2);
+      assert.ok(reads[1][2]>0 && reads[1][2]<=6000);
+      assert.deepEqual(targets,['example.reader']);
+    }
+  }
 });
 
 test('launcher matches are scoped to the device and refresh on a miss or expiry',async t=>{

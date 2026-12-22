@@ -72,9 +72,19 @@ export async function voiceApp(text,node,call,options,signal,targets=[]) {
   const age=catalog?.node===node ? Date.now()-catalog.loaded : Infinity;
   let matches=age>=0 && age<catalogTtl ? mentionedApps(text,catalog.apps) : [];
   if (!matches.length && (age<0 || age>=60000)) {
-    const result=await call('node.invoke',options,{nodeId:node,command:'device.apps',
-      params:{limit:500,includeSystem:true},idempotencyKey:randomUUID()},
-      {progress:false,scopes:['operator.admin']}).catch(()=>undefined);
+    // The first read can wake an idle phone without returning its catalog.
+    // Retry only this read, within the original gateway deadline.
+    const budget=Number(options.timeout ?? 6000);
+    const started=performance.now();
+    const lookup=timeout=>call('node.invoke',{...options,timeout:String(timeout)},
+      {nodeId:node,command:'device.apps',params:{limit:500,includeSystem:true},idempotencyKey:randomUUID()},
+      {progress:false,scopes:['operator.admin']});
+    const result=await lookup(Math.min(2000,budget)).catch(error=>{
+      signal?.throwIfAborted();
+      const left=Math.floor(budget-(performance.now()-started));
+      if (left>0 && error.name==='GatewayTransportError' && /gateway timeout/i.test(error.message))
+        return lookup(left).catch(()=>undefined);
+    });
     if (!Array.isArray(result?.payload?.apps)) return;
     signal?.throwIfAborted();
     const apps=result.payload.apps.filter(app=>localLaunch(app,'launcher-v1'))

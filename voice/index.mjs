@@ -240,7 +240,10 @@ export default {
       if (short) return { payload: short };
       const scoped = selectContext(payload, buttonPrompt ? {content:buttonPrompt} : user, priorAction(ctx), request?.targets);
       if ((wake || origin?.kind === 'realtime_voice') && scoped?.messages && scoped.tools?.length) {
-        const messages=scoped.messages.slice();
+        // Keep action arguments and observations, without replaying speculative device narration.
+        const messages=scoped.messages.map(m=>m.role==='assistant' && typeof m.content==='string' &&
+          m.tool_calls?.length && m.tool_calls.every(call=>call.function?.name==='galaxy_control')
+          ? {...m,content:''} : m);
         const instruction='Voice task. Call tools silently. Progress is announced separately. Give only the verified outcome or one clarification in one or two short spoken sentences. Omit planning, reasoning, retries and tutorials.';
         const i=messages.findIndex(m=>m.role==='system' && typeof m.content==='string');
         if (i<0) messages.unshift({role:'system',content:instruction});
