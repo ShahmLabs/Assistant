@@ -13,6 +13,8 @@ import android.media.audiofx.AcousticEchoCanceler;
 import android.os.*;
 import java.io.*;
 import java.net.*;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class Speaker extends Service {
@@ -29,6 +31,7 @@ public class Speaker extends Service {
     private final AtomicBoolean checking = new AtomicBoolean();
     private volatile float focusVolume=1f;
     private Thread worker;
+    private final Semaphore reconnect = new Semaphore(0);
     private NotificationManager manager;
     private volatile Object progress;
 
@@ -129,6 +132,7 @@ public class Speaker extends Service {
                 phase(progress,0);
                 Object indicator=new Object();
                 progress=indicator;
+                reconnect.release();
                 if (player!=null) silence();
                 new Thread(()->capture(indicator),"Side button").start();
             }
@@ -174,6 +178,7 @@ public class Speaker extends Service {
             if (progress!=indicator) return;
             if (code==202) {
                 accepted=true;
+                reconnect.release();
                 phase(indicator,3);
                 new Handler(Looper.getMainLooper()).postDelayed(()->phase(indicator,0),60000);
             }
@@ -233,7 +238,10 @@ public class Speaker extends Service {
     }
     private void listen() {
         String key=getSharedPreferences("private",0).getString("key","");
+        int retrySeconds=5;
         while (!closed) {
+            reconnect.drainPermits();
+            boolean retry=false;
             try {
                 HttpURLConnection c=(HttpURLConnection)new URL(BASE+"reply").openConnection();
                 request=c;
@@ -250,18 +258,25 @@ public class Speaker extends Service {
                     stopSelf();
                     return;
                 }
+                if (code!=204 && code!=200) throw new IOException();
+                retrySeconds=5;
                 if (code==204) continue;
-                if (code!=200) throw new IOException();
                 try (InputStream in=c.getInputStream()) { if (!closed) play(in); }
             } catch (Exception e) {
                 if (!closed && !silent.get()) {
                     update("Reconnecting · check Tailscale",false);
-                    try { Thread.sleep(5000); } catch (InterruptedException ignored) { return; }
+                    retry=true;
                 }
             } finally {
                 if (request!=null) request.disconnect();
                 request=null;
                 silent.set(false);
+            }
+            if (retry && !closed) {
+                try {
+                    retrySeconds=reconnect.tryAcquire(retrySeconds,TimeUnit.SECONDS)
+                        ? 5 : Math.min(60,retrySeconds*2);
+                } catch (InterruptedException ignored) { return; }
             }
         }
     }

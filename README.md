@@ -58,7 +58,9 @@ For recovery, recreate D:/AI/Assistant/packages/speech/venv with Python 3.13 and
 
 ## Android
 
-Wake Speaker 1.22 shows Listening while recording, Thinking while submitting the request and Generating while waiting for reply audio. Double-press the Side button again for a replacement request. The gateway uses interrupt mode within a conversation. Cancellation cannot undo an action already performed.
+Wake Speaker 1.23 reduces failed background connections during outages. The retry delay doubles from 5 to 60 seconds. A Side button request wakes the retry wait immediately. Without a request, recovery can take up to a minute after service returns, plus network time. To roll back the server download, restore the matching WakeSpeaker-before-123.apk and .version files from backups as packages/WakeSpeaker.apk and packages/WakeSpeaker.apk.version. This leaves installed copies unchanged.
+
+Wake Speaker shows Listening while recording, Thinking while submitting the request and Generating while waiting for reply audio. Double-press the Side button again for a replacement request. The gateway uses interrupt mode within a conversation. Cancellation cannot undo an action already performed.
 
 For a single voice launch the gateway checks the paired node, caches its launcher catalog for one minute, and passes only matching labels to AWAC. Termux opens the selected package and checks the foreground app. Multi-step tasks stay with the agent. New apps can take a minute to appear. Disabled skills are listed separately from missing requirements.
 

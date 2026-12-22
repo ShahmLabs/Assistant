@@ -364,3 +364,9 @@ The installed bridge and an isolated Pillow 13.0.0 wheel each failed the same tw
 With plugin autoload disabled, the embedded Python 3.12 interpreter ran pytest with pytest_asyncio and -m 'not live' over pixels, appearance, color_block, screen_stream, watch_area, watch_click, screen_text, screen and plan_region. Both installed Pillow 12.3.0 and isolated 13.0.0 returned 222 passed, 77 skipped and 523 warnings each. Skips covered macOS, POSIX shared memory and optional OCR. These targeted tests exclude live input and the other CI suites. Replaying the desktop patch against 7312caf in a temporary Git index reproduced the source tree exactly.
 
 Keep the installed dependency unchanged pending a supported fix. Version 13 exceeds both package bounds and still has the [ImageMath advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). No direct ImageMath import was found in the reviewed desktop sources. Indirect exposure remains unverified.
+
+### Wake Speaker 1.23 outage recovery · 22 December 2026
+
+The Galaxy reported 82% unplugged with power saving at 06:22:21, down from 88% at 05:55:12. The interval crossed the gateway poll change and preceded this APK. It cannot isolate app usage or prove battery savings.
+
+The old reply listener waited five seconds after every connection failure. An isolated Java run of the updated listener with simulated connections recorded delays of 5, 10, 20, 40, 60 and 60 seconds. HTTP 204 and 200 reset the delay, a semaphore release interrupted the wait and HTTP 403 stopped the service. No recorded speech was replayed. Gradle :app:assembleRelease passed offline. The new APK matched the existing signing certificate and requested permissions. The private Tailscale endpoint advertised code 24 and served the exact signed APK by SHA-256. The Galaxy still needs installation and a physical reconnection test.
