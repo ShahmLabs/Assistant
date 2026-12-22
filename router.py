@@ -103,7 +103,10 @@ def admission_blocker(status, *, own_stream=False):
             or any(g['active'] for g in storage['gates'].values())):
         return 'AWAC busy or reserved'
     residency = status['residency']
-    if (resources['host']['available_ram_bytes'] < max(3072, residency['rp_ram_reserve_mib']) * 1048576
+    host = resources['host']
+    if host is None or resources['nvidia'] is None or residency is None:
+        return 'AWAC telemetry unavailable'
+    if (min(host['available_ram_bytes'], host['commit_headroom_bytes']) < max(3072, residency['rp_ram_reserve_mib']) * 1048576
             or resources['nvidia']['free_bytes'] < 512 * 1048576 or residency.get('pressure_hold')):
         return 'memory pressure'
     return None
@@ -112,16 +115,17 @@ def admission_blocker(status, *, own_stream=False):
 def capacity():
     status = awac_status(True)
     resources = status['resources']
-    gpu = resources['nvidia']
+    host, gpu = resources['host'], resources['nvidia']
     return {
         'controllerReady': status['controller']['ready'],
         'fault': bool(status['controller']['fault']),
         'active': status['storage']['gateway']['active'],
         'blocker': admission_blocker(status),
-        'availableRamMiB': resources['host']['available_ram_bytes'] // 1048576,
-        'usedVramMiB': gpu['used_bytes'] // 1048576,
-        'freeVramMiB': gpu['free_bytes'] // 1048576,
-        'gpuPercent': gpu['gpu_utilization_pct'],
+        'availableRamMiB': host and host['available_ram_bytes'] // 1048576,
+        'commitHeadroomMiB': host and host['commit_headroom_bytes'] // 1048576,
+        'usedVramMiB': gpu and gpu['used_bytes'] // 1048576,
+        'freeVramMiB': gpu and gpu['free_bytes'] // 1048576,
+        'gpuPercent': gpu and gpu['gpu_utilization_pct'],
     }
 
 
@@ -505,6 +509,9 @@ async def speech(request):
                 await asyncio.sleep(0.12)
             resources = status['resources']
             host = resources['host']
+            if host is None or resources['nvidia'] is None or status['residency'] is None:
+                event['result'] = 'AWAC telemetry unavailable'
+                return Response(status_code=204 if mode in ('standby', 'warm', 'prime') else 503)
             available = min(host['available_ram_bytes'], host['commit_headroom_bytes']) >> 20
             reserve = status['residency']['rp_ram_reserve_mib']
             speech_floor_mib = max(4096, reserve + 768)
@@ -512,11 +519,12 @@ async def speech(request):
             if available < max(3072, reserve) + (0 if warm else 1792):
                 reason = 'memory pressure'
             if mode in ('standby', 'warm', 'prime'):
+                utilization = resources['nvidia']['gpu_utilization_pct']
                 threshold = speech_floor_mib if warm else speech_floor_mib + PRELOAD_MARGIN_MIB
                 if available < speech_floor_mib:
                     unload_speech()
                 if (reason or available < threshold
-                        or (mode == 'standby' and resources['nvidia']['gpu_utilization_pct'] >= 70)):
+                        or (mode == 'standby' and (utilization is None or utilization >= 70))):
                     event['result'] = reason or 'preload deferred'
                     return Response(status_code=204)
         finally:

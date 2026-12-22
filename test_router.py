@@ -129,6 +129,11 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 async def standby():
                     return (await client.post('/v1/speech/standby',content=b'1')).status_code
                 self.assertEqual(await standby(), 204)
+                with patch.dict(resources, {'nvidia': None}):
+                    self.assertEqual(await standby(), 204)
+                    self.assertEqual((await client.post('/v1/speech/listen', content=b'pcm')).status_code, 503)
+                resources['nvidia']['gpu_utilization_pct'] = None
+                self.assertEqual(await standby(), 204)
                 resources['nvidia']['gpu_utilization_pct'] = 0
                 resources['host']['available_ram_bytes'] = 5 * 1024**3
                 self.assertEqual(await standby(), 204)
@@ -256,8 +261,8 @@ class RoutingTests(unittest.TestCase):
             'controller': {'mode': 'normal', 'ready': True, 'fault': False},
             'storage': {'fenced': False, 'gateway': {'admitting': True, 'active': 0},
                         'gates': {'hevc': {'active': 0}}},
-            'resources': {'host': {'available_ram_bytes': 8 << 30},
-                          'nvidia': {'free_bytes': 2 << 30}},
+            'resources': {'host': {'available_ram_bytes': 8 << 30, 'commit_headroom_bytes': 10 << 30},
+                          'nvidia': {'free_bytes': 2 << 30, 'used_bytes': 4 << 30, 'gpu_utilization_pct': 0}},
             'residency': {'state': 'loaded', 'desired': True, 'rp_ram_reserve_mib': 3222},
         }
         self.small = {'name': router.MODELS['4b'], 'context_length': 16384}
@@ -316,6 +321,21 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.choose(), self.small)
         self.body['options']['num_predict'] = 16384
         self.assertIsNone(self.choose())
+
+    def test_rp_reserve_includes_commit_and_unavailable_telemetry(self):
+        self.status['residency']['pocketrisu'] = True
+        self.assertEqual(self.choose(), self.small)
+        host = self.status['resources']['host']
+        host['commit_headroom_bytes'] = 3221 << 20
+        self.assertIsNone(self.choose())
+        host['commit_headroom_bytes'] = 3222 << 20
+        self.assertEqual(self.choose(), self.small)
+        for name in ('host', 'nvidia'):
+            with patch.dict(self.status['resources'], {name: None}), patch.object(router, 'awac_status', return_value=self.status):
+                self.assertIsNone(self.choose())
+                snapshot = router.capacity()
+                self.assertTrue(snapshot['controllerReady'])
+                self.assertEqual(snapshot['blocker'], 'AWAC telemetry unavailable')
 
     def test_contention(self):
         self.status['storage']['gateway']['active'] = 1

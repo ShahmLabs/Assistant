@@ -117,6 +117,7 @@ if ($Monitor) {
         if (!$tailnetLive -and !$upstreamDown) { 'Tailscale Serve' }
         if (!$router.status) { 'Inference router' }
         if ($awacUnavailable) { 'AWAC' }
+        elseif ($capacity.blocker -eq 'AWAC telemetry unavailable') { 'AWAC telemetry' }
         if ($desktop -and !$connected) { 'Desktop bridge' }
     ) -join ', '
     $push = "$root\state\kuma.url"
@@ -149,4 +150,4 @@ if ($Monitor) {
     exit 0
 }
 $report | ConvertTo-Json -Depth 4
-if (!$gateway.ready -or !$tailnetLive -or $inference -eq 'unavailable' -or !$awac.models -or !$connected) { exit 1 }
+if (!$gateway.ready -or !$tailnetLive -or $inference -in 'unavailable','AWAC telemetry unavailable' -or !$awac.models -or !$connected) { exit 1 }
