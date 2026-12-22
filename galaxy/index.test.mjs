@@ -175,6 +175,9 @@ test('Side button authorization is scoped to its live run and does not apply to 
     await assert.rejects(send({action:'swipe',direction:'up'}),/action, package, direction/);
     await assert.rejects(send({action:'open',package:'example.other'}),/outside/);
     await assert.rejects(send({action:'tap',package:'example.app',x:40,y:42}),/Use find/);
+    button.lookupBlocked=true;
+    await assert.rejects(send({action:'open',package:'example.app'}),/Lookup stopped/);
+    delete button.lookupBlocked;
     await assert.rejects(status(live),/No live Termux/);
     for (const changed of [{runId:'old'},{sessionKey:'other'},{backgroundRun:{}},{inputProvenance:{kind:'internal_system'}}])
       await assert.rejects(status({...live,...changed}),/signed-in/);

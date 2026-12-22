@@ -25,7 +25,7 @@ test('voice keeps device calls and observations without replaying speculative na
   assert.ok(attempt.content);
 });
 
-test('voice refreshes stale Galaxy fields without adding tools or widening available actions',()=>{
+test('voice preserves pinned tool definitions required by the gateway',()=>{
   let prepare;
   plugin.register({on(name,fn){if(name==='before_model_request') prepare=fn;},
     registerRealtimeVoiceProvider(){},registerHttpRoute(){},lifecycle:{onDispose(){}}});
@@ -33,11 +33,10 @@ test('voice refreshes stale Galaxy fields without adding tools or widening avail
   const properties={action:{enum:['swipe','find']},label:{description:'For find only'}};
   const tool={function:{name:'galaxy_control',parameters:{properties}}};
   const run=tools=>prepare({provider:'awac',messages:[user],payload:{messages:[user],tools}},{}).payload;
-  const updated=run([tool]).tools[0].function.parameters.properties;
-  assert.equal(updated.count.maximum,10);
-  assert.match(updated.label.description,/tap/);
-  assert.deepEqual(updated.action,properties.action);
-  assert.equal(properties.count,undefined);
+  const tools=[tool];
+  const original=structuredClone(tools);
+  assert.deepEqual(run(tools).tools,original);
+  assert.deepEqual(tools,original);
   const other={function:{name:'other'}};
   assert.deepEqual(run([other]).tools,[other]);
 });

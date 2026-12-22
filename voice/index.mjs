@@ -1,4 +1,3 @@
-import { description, parameters } from '../galaxy/actions.mjs';
 import { consult, markWake, priorAction, reader, selectContext, registerTurns, voiceRequest, stopCommand, speakDirectly } from './turns.mjs';
 import { buttonRun, registerSpeaker } from './speaker.mjs';
 import { randomUUID } from 'node:crypto';
@@ -251,21 +250,7 @@ export default {
         const i=messages.findIndex(m=>m.role==='system' && typeof m.content==='string');
         if (i<0) messages.unshift({role:'system',content:instruction});
         else messages[i]={...messages[i],content:messages[i].content+'\n'+instruction};
-        // Long-lived sessions can retain an older Galaxy schema after a gateway upgrade.
-        const tools=scoped.tools.map(tool=>{
-          const fn=tool.function;
-          const props=fn?.parameters?.properties;
-          if (fn?.name!=='galaxy_control' || !props?.label || props.count ||
-              !props.action?.enum?.includes('swipe')) return tool;
-          return {...tool,function:{...fn,description,parameters:{...fn.parameters,
-            properties:{...props,label:parameters.properties.label,count:parameters.properties.count}}}};
-        });
-        const next={...scoped,messages,tools,think:false};
-        if (request?.lookupBlocked) {
-          delete next.tools;
-          delete next.tool_choice;
-        }
-        return {payload:next};
+        return {payload:{...scoped,messages,think:false}};
       }
       if ((wake || origin?.kind === 'realtime_voice') && scoped?.think && scoped.think !== 'off')
         return { payload: { ...scoped, think: false } };

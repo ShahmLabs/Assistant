@@ -213,6 +213,7 @@ export function bridge(api, binding, isConnected) {
       if (!(chat || direct || button) || ctx.backgroundRun || ctx.memoryFlush ||
           (ctx.inputProvenance && ctx.inputProvenance.kind!=='external_user') || ctx.inputProvenance?.sourceTool==='sessions_send')
         throw Error('Use a signed-in OpenClaw chat.');
+      if (button?.lookupBlocked) throw Error('Lookup stopped. Ask for the exact visible label before continuing.');
       if (button?.targets?.length && params?.package && !button.targets.includes(params.package))
         throw Error('App outside the requested targets. No action sent.');
       if (button && params?.action==='tap' && !params.label) {
