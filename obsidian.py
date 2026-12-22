@@ -2,10 +2,13 @@
 import os
 import re
 from pathlib import Path
+import secrets
+import time
 
 from mcp.server.fastmcp import FastMCP
 
 vault = Path("O:/Vault")
+links = Path("D:/AI/Assistant/state/note-links")
 server = FastMCP("obsidian")
 
 
@@ -48,6 +51,43 @@ def search_notes(query: str = "") -> list[dict]:
         if len(matches) == 50:
             break
     return matches
+
+
+@server.tool()
+def link_note(path: str) -> str:
+    """Get a clickable Markdown link to an existing Obsidian note by vault-relative path. Return it unchanged. Private read-only link expires in 30 minutes."""
+    file = note_path(path)
+    if not file.is_file() and len(Path(path).parts) == 1:
+        matches = []
+        for candidate in vault.rglob("*.md", case_sensitive=False):
+            if candidate.name.casefold() != file.name.casefold():
+                continue
+            try:
+                match = note_path(candidate.relative_to(vault).as_posix())
+                if match.is_file():
+                    matches.append(match)
+            except (OSError, ValueError):
+                continue
+            if len(matches) > 1:
+                raise ValueError("Multiple notes have that name. Search and ask which folder to use.")
+        if matches:
+            file = matches[0]
+    if not file.is_file():
+        raise ValueError("Search notes for the exact path first")
+    file = file.resolve(strict=True)
+    links.mkdir(exist_ok=True)
+    for old in links.glob("*.link"):
+        try:
+            if old.stat().st_mtime < time.time() - 1800:
+                old.unlink(missing_ok=True)
+        except FileNotFoundError:
+            continue
+    token = secrets.token_urlsafe(18)
+    with (links / f"{token}.link").open("x", encoding="utf-8") as target:
+        target.write(str(file))
+    label = re.sub(r"([\\[\]*_<>])", r"\\\1", file.stem)
+    # A URL fragment keeps this short-lived capability out of HTTP access logs and link previews.
+    return f"[{label}](https://pc.example.invalid:9446/plugins/awac-voice/note#{token})"
 
 
 @server.tool()

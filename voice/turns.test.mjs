@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
-import { localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
+import { needsProgress, localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
 import { createBridge, phrases } from './index.mjs';
 
 test('a newer Talk request cancels a waiting consult and clears its audio',async t=>{
@@ -93,6 +93,27 @@ test('scope chat history to one relevant text pair and retain current tool calls
   assert.equal(recent[1].images,undefined);
   assert.deepEqual(select('What did we discuss earlier about orchids?').slice(1,-3),history.slice(1,3));
   assert.deepEqual(select('Earlier discussion about lemons').slice(1,-3),[]);
+});
+
+test('short topic follow-ups retain text but never tool output, images or unrelated history',()=>{
+  const history=[
+    {role:'user',content:'An old private topic'}, {role:'assistant',content:'An old answer'},
+    {role:'user',content:'Can you link me an Obsidian file?'},
+    {role:'assistant',tool_calls:[{id:'a'}]}, {role:'assistant',content:'I’m checking your notes.'},
+    {role:'tool',content:'private note text'},
+    {role:'assistant',content:[{type:'text',text:'The note is Work/Plan.md'},{type:'image',data:'private'}]}
+  ];
+  function prior(content) {
+    const user={role:'user',content};
+    const result=selectContext({messages:[...history,user]},user).messages;
+    if (content==='clickable note link?') assert.match(result[0].content,/obsidian__link_note/);
+    else assert.notEqual(result[0].role,'system');
+    return result.filter(m=>m.role!=='system').slice(0,-1);
+  }
+  for (const query of ['clickable note link?', 'Plan details?', 'Explain this']) {
+    assert.deepEqual(prior(query),[history[2],{role:'assistant',content:'The note is Work/Plan.md'}]);
+  }
+  for (const query of ['Open work calendar','Click speed?', 'List ten countries']) assert.deepEqual(prior(query),[]);
 });
 
 test('a direct phone result takes precedence over an unrelated prior exchange',()=>{
@@ -231,4 +252,28 @@ test('Side button streams once before completion and stops on disconnect',async 
   assert.equal(await job,first+'Second sentence.');
   assert.deepEqual(sent,['First sentence.','Second sentence.']);
   await assert.rejects(streamReply('Explain gravity',async()=>stop.abort(),stop.signal),{name:'AbortError'});
+});
+
+test('compound phone requests retain only matching launcher data and never take the launch shortcut',async()=>{
+  const app={label:'Calculator',packageName:'example.calc',enabled:true,launchable:true};
+  const apps=[app,{...app,label:'Private',packageName:'example.private'}];
+  const targets=[];
+  const user={role:'user',content:'Can you please open my calculator and do ten plus ten?'};
+  assert.equal(await voiceApp(user.content,'test-android',async()=>({payload:{apps}}),{},undefined,targets),undefined);
+  assert.deepEqual(targets,['example.calc']);
+  const policy={role:'system',content:'keep policy'};
+  const payload={messages:[policy,user],tools:[{function:{name:'galaxy_control'}},{function:{name:'exec'}}]};
+  const result=selectContext(payload,user,undefined,targets);
+  assert.equal(result.messages.length,2);
+  assert.ok(result.messages[0].content.startsWith(policy.content));
+  assert.match(result.messages[0].content,/example\.calc/);
+  assert.deepEqual(result.tools,payload.tools);
+  assert.deepEqual(selectContext(payload,user).tools,payload.tools);
+});
+
+test('early acknowledgement is reserved for multi-step work',()=>{
+  assert.ok(needsProgress('Open my calendar and check my schedule'));
+  assert.ok(needsProgress('Find the file then read the title'));
+  assert.equal(needsProgress('Open my calendar'),false);
+  assert.equal(needsProgress('List countries and capitals'),false);
 });

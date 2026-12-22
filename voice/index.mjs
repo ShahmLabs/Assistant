@@ -232,12 +232,13 @@ export default {
       if (provider !== 'awac') return;
       const user = messages.findLast(m => m?.role === 'user');
       const origin = user?.provenance;
-      const buttonPrompt = buttonRun(ctx);
+      const request = buttonRun(ctx);
+      const buttonPrompt = request?.words;
       const wake = origin?.sourceTool === 'gateway.voice.transcript' || !!buttonPrompt;
       if (wake) markWake(ctx);
       const short = voiceRequest(ctx, buttonPrompt ? {content:buttonPrompt} : user, payload);
       if (short) return { payload: short };
-      const scoped = selectContext(payload, user, priorAction(ctx));
+      const scoped = selectContext(payload, buttonPrompt ? {content:buttonPrompt} : user, priorAction(ctx), request?.targets);
       if ((wake || origin?.kind === 'realtime_voice') && scoped?.think && scoped.think !== 'off')
         return { payload: { ...scoped, think: false } };
       if (scoped !== payload) return { payload: scoped };

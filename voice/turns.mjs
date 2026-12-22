@@ -138,8 +138,20 @@ export function reader(emit) {
   };
 }
 
+function messageText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter(p => typeof p?.text === 'string' && (!p.type || ['text','input_text','output_text'].includes(p.type)))
+    .map(p => p.text).join(' ');
+}
+
+function topicWords(text) {
+  return new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(word =>
+    !/^(?:the|and|can|you|could|would|please|give|want|need|this|for|what|how|why|have|about|that|are|was|did|does|with|from|your|previous|earlier|said|discussed|mentioned|last|time|were|show|get|now|just|more|again|same|open|find|list|tell|make|send|check|use)$/.test(word)));
+}
+
 // Select prior conversation only. Keep policy and the entire live tool exchange intact.
-export function selectContext(payload, user, action) {
+export function selectContext(payload, user, action, phoneApps) {
   const messages = payload?.messages;
   if (!Array.isArray(messages)) return payload;
   const start = messages.findLastIndex(m => m.role === 'user');
@@ -147,42 +159,44 @@ export function selectContext(payload, user, action) {
   const prior = messages.slice(0,start);
   const policy = prior.filter(m => m.role === 'system' || m.role === 'developer');
   const raw = user?.content ?? messages[start].content;
-  const text = typeof raw === 'string' ? raw : Array.isArray(raw)
-    ? raw.map(p => p.text ?? '').join(' ') : '';
+  const text = messageText(raw);
   const query = text.trim().split('\n').at(-1).trim().replace(/^\[[^\]]{1,80}\]\s*/, '').replace(/[.!?]+$/,'');
-  const follow = /^(?:yes|no|ok(?:ay)?|sure|go ahead|continue|proceed|retry|repeat|why|how so|what about|how about|and|also|instead|more|shorter|longer|the (?:first|second|last)|do so)\b|\b(?:it|its|that|those|these|them|there|same|previous|earlier|again|above|you said|we discussed|you mentioned|last time|follow up)\b/i.test(query);
+  const follow = /^(?:yes|no|ok(?:ay)?|sure|go ahead|continue|proceed|retry|repeat|why|how so|what about|how about|and|also|instead|more|shorter|longer|clarify|elaborate|explain further|the (?:first|second|third|last|other|next)|do so)\b|\b(?:it|its|this|that|those|these|them|there|same|previous|earlier|again|above|you said|we discussed|you mentioned|last time|follow up)\b/i.test(query);
   const selected = [];
-  if (follow && !localClock(query)) {
-    const terms = new Set(query.toLowerCase().match(/[a-z0-9]{4,}/g));
-    for (const word of ['previous','earlier','said','discussed','mentioned','last','time','what','about','that','were','with','from']) terms.delete(word);
+  // Elliptical questions often repeat a subject without using a pronoun.
+  const fragment = query.length <= 120 && query.split(/\s+/).length <= 10 &&
+    !/^(?:open|launch|start|list|count|define|create|delete|send|run|search|switch|write|new topic)\b/i.test(query);
+  if ((follow || fragment) && !localClock(query)) {
+    const terms = topicWords(query);
     const recall = terms.size > 0 && /\b(?:previous|earlier|you said|we discussed|you mentioned|last time)\b/i.test(query);
-    if (action && !recall) {
+    if (action && follow && !recall) {
       return {...payload,messages:[...policy,
         {role:'user',content:action.request},
         {role:'assistant',content:[action.result,action.method].filter(Boolean).join(' ')},
         ...messages.slice(start)]};
     }
-    let best = recall ? 0 : -1;
+    let best = recall || !follow ? 0 : -1;
     let answer;
     for (let i = start-1; i >= 0; i--) {
       const m = messages[i];
       if (m.role === 'assistant' && !m.tool_calls?.length && m.content) {
+        if (Object.values(progressText).includes(messageText(m.content).trim())) continue;
         if (answer && !recall) {
           // A separate assistant notice is newer than the preceding question/answer pair.
-          if (typeof answer.content==='string') selected.push({role:'assistant',content:answer.content.slice(-1200)});
+          if (follow) selected.push({role:'assistant',content:messageText(answer.content).slice(-1200)});
           break;
         }
         answer ??= m;
       }
       // OpenClaw inserts a separate metadata user message before each new question.
       if (m.role !== 'user' || !answer) continue;
-      const pair = [m, answer];
+      const pair = [m,answer].map(p => ({role:p.role,content:messageText(p.content)}));
       answer = undefined;
-      if (pair.some(p => typeof p?.content !== 'string')) {
+      if (!pair[0].content || !pair[1].content) {
         if (!recall) break;
         continue;
       }
-      const words = new Set(pair.map(m=>m.content).join(' ').toLowerCase().match(/[a-z0-9]{4,}/g));
+      const words = topicWords(pair.map(p => p.content).join(' '));
       const score = [...terms].filter(t => words.has(t)).length;
       if (score > best) {
         best = score;
@@ -195,7 +209,24 @@ export function selectContext(payload, user, action) {
       if (!recall) break;
     }
   }
-  return {...payload,messages:[...policy,...selected,...messages.slice(start)]};
+  let hint;
+  if (/\b(?:links?|url|clickable|hyperlink)\b/i.test(query) &&
+      /\b(?:obsidian|notes?|vault)\b|\.md\b/i.test([query,...selected.map(m=>m.content)].join(' '))) {
+    hint = 'For a vault link, use dispatch_action with id obsidian__link_note and args containing path. Use the previously discussed relative .md path, or search_notes first if unknown. Return the exact Markdown from link_note. Only the tool can issue a working link to the PC. Never invent URLs or use obsidian://. Do not read note contents just to link.';
+  } else if ((phoneApps || /\b(?:galaxy|android|phone)\b/i.test(query)) && !/\b(?:desktop|windows|laptop|pc)\b/i.test(query)) {
+    hint = 'This is a Galaxy request. For requested device actions use galaxy_control. Inspect actual status, perform each requested step and report the verified outcome or concrete blocker. Acknowledgment alone is never a completed action. Do not repeat an uncertain action.';
+    if (phoneApps?.length) hint+=' Installed app packages matching the request: '+phoneApps.join(', ')+'. Use the matching exact package. Do not guess.';
+    if (/\b(?:calculator|calc)\b/i.test(query))
+      hint+=' To calculate on the device, open the calculator package first, then call galaxy_control action calculate with that package and an arithmetic expression using digits and operators. Report the display returned by the tool.';
+  }
+  if (hint) {
+    const index=policy.findIndex(m=>m.role==='system' && typeof m.content==='string');
+    if (index<0) policy.unshift({role:'system',content:hint});
+    else policy[index]={...policy[index],content:policy[index].content+'\n'+hint};
+  }
+  const live=messages.slice(start);
+  if (phoneApps && text) live[0]={...live[0],content:text};
+  return {...payload,messages:[...policy,...selected,...live]};
 }
 
 export function voiceRequest(ctx, user, payload) {
@@ -222,7 +253,10 @@ export function wakeRun(session, id, ts) {
   if (run.question === ts) return run;
 }
 
+export const acknowledgementText='I’m on it. Give me a moment.';
 const progressText = {
+  acknowledgement: acknowledgementText,
+  galaxy: 'I’m working on your Galaxy.',
   desktop: "I’m working on your PC now.",
   outlook: "I’m checking Outlook.",
   gmail: "I’m checking Gmail.",
@@ -246,6 +280,7 @@ function stage(data) {
     if (/gmail|mail\.google/.test(target)) return 'gmail';
     return name.includes('skydive') ? 'desktop' : 'browser';
   }
+  if (name==='galaxy_control') return 'galaxy';
   if (/obsidian/.test(name)) return 'notes';
   if (/exec|process|nodes|cron|create_goal/.test(name)) return 'work';
 }
@@ -296,7 +331,7 @@ export function registerTurns(api) {
     if (!next || run.stages.has(next) || (run.stages.size && ['work','desktop','browser'].includes(next))) return;
     run.stages.add(next);
     const message = progressText[next];
-    run.messages.push(message);
+    if (next!=='galaxy' || !run.wake) run.messages.push(message);
     run.talk?.progress(message);
     await post(sessionKey,message).catch(()=>api.logger.warn('Progress message was not delivered'));
   });

@@ -1,8 +1,9 @@
-import { post, reader, speakDirectly, shortVoiceRequest, rememberAction, wakeRun, stopCommand } from './turns.mjs';
+import { acknowledgementText, post, reader, speakDirectly, shortVoiceRequest, rememberAction, wakeRun, stopCommand } from './turns.mjs';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { join } from 'node:path';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { zstdDecompressSync } from 'node:zlib';
 
 export function mentionedApps(text,apps) {
@@ -45,11 +46,17 @@ export function localLaunch(app, capability) {
   return pkg;
 }
 
+export function needsProgress(text) {
+  return /\b(?:open|launch|start|look up|search|find|check|draft|prepare|create|read|compare|organize)\b/i.test(text) &&
+    /\b(?:and|then|afterwards|before|after|also)\b|[;!?]\s+\S/i.test(text);
+}
+
 let catalog;
-export async function voiceApp(text,node,call,options,signal) {
+export async function voiceApp(text,node,call,options,signal,targets=[]) {
   if (shortVoiceRequest({content:text},{})) return;
   // A single launch cannot satisfy a compound request.
-  if (/\b(?:and|then|afterwards|before|after|also)\b|[;!?]\s+\S/i.test(text)) return;
+  const compound=/\b(?:and|then|afterwards|before|after|also)\b|[;!?]\s+\S/i.test(text);
+  if (compound && !/\b(?:open|launch|start)\b/i.test(text)) return;
   if (!catalog || catalog.node!==node || catalog.until<Date.now()) {
     const result=await call('node.invoke',options,{nodeId:node,command:'device.apps',
       params:{limit:500,includeSystem:true},idempotencyKey:randomUUID()},
@@ -59,6 +66,11 @@ export async function voiceApp(text,node,call,options,signal) {
   }
   const matches=mentionedApps(text,catalog.apps);
   if (!matches.length) return;
+  for (const app of matches.slice(0,4)) {
+    const pkg=localLaunch(app,'launcher-v1');
+    if (pkg) targets.push(pkg);
+  }
+  if (compound) return;
   const response=await fetch('http://127.0.0.1:18791/api/chat',{
     method:'POST',signal:AbortSignal.any([signal,AbortSignal.timeout(6500)]),
     headers:{Authorization:'Bearer '+process.env.AWAC_ASSISTANT_KEY,'Content-Type':'application/json'},
@@ -73,7 +85,7 @@ export async function voiceApp(text,node,call,options,signal) {
 let button;
 export function buttonRun(ctx) {
   if (button && ctx?.runId===button.id && ctx.sessionKey===button.session && Date.now()<button.until)
-    return button.words;
+    return button;
 }
 
 export function latest(db, session, onWake) {
@@ -140,7 +152,40 @@ export function registerSpeaker(api, speech, phrases) {
   const path = '/plugins/awac-voice';
   const file = join(dir,'agents/main/agent/openclaw-agent.sqlite');
   const apk = join(dir,'../packages/WakeSpeaker.apk');
+  const grant=Symbol.for('assistant.galaxy.buttonRun');
+  globalThis[grant]=buttonRun;
+  api.lifecycle.onDispose(()=>{if(globalThis[grant]===buttonRun) delete globalThis[grant];});
   let delivered = Date.now(), primed = delivered, active = false, lastStandby = 0;
+  api.registerHttpRoute({path:path+'/note',auth:'plugin',async handler(req,res) {
+    if (req.method==='POST') {
+      res.setHeader('Cache-Control','no-store');
+      const token=req.headers['x-note-link'];
+      if (typeof token!=='string' || !/^[\w-]{24}$/.test(token)) {
+        res.writeHead(404).end(); return true;
+      }
+      try {
+        const ticket=join(dir,'note-links',token+'.link');
+        if (Date.now()-(await stat(ticket)).mtimeMs >= 1800000) {
+          res.writeHead(410).end(); return true;
+        }
+        const note=await readFile(ticket,'utf8');
+        if (!/^O:\\Vault\\(?!\.)(?!.*\\\.)(?!.*:).+\.md$/i.test(note) || await realpath(note)!==note) {
+          res.writeHead(404).end(); return true;
+        }
+        if ((await stat(note)).size>4194304) { res.writeHead(413).end(); return true; }
+        const text=await readFile(note,'utf8');
+        res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','X-Content-Type-Options':'nosniff'});
+        res.end(JSON.stringify({title:note.split('\\').at(-1),text}));
+      } catch { res.writeHead(404).end(); }
+      return true;
+    }
+    if (!['GET','HEAD'].includes(req.method)) { res.writeHead(405).end(); return true; }
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
+      'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
+      'Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"});
+    res.end(req.method==='HEAD' ? undefined : readFileSync(new URL('./note.html',import.meta.url)));
+    return true;
+  }});
   api.registerHttpRoute({ path: path + '/app.apk', auth:'plugin', handler(req,res) {
     if (req.method === 'HEAD') {
       const code = readFileSync(apk + '.version','utf8').trim();
@@ -159,7 +204,7 @@ export function registerSpeaker(api, speech, phrases) {
     const auth = Buffer.from('Bearer ' + key);
     if (req.method === 'POST' && input.length === auth.length && timingSafeEqual(input,auth)) return session;
   }
-  let listening, announcement, playback;
+  let listening, announcement, playback, acknowledgement;
   api.registerHttpRoute({path:path+'/button',auth:'plugin',async handler(req,res) {
     const session=authorize(req);
     if (!session) { res.writeHead(403).end(); return true; }
@@ -202,7 +247,18 @@ export function registerSpeaker(api, speech, phrases) {
         res.writeHead(202).end();
         return true;
       }
-      const command=await voiceApp(words,binding.nodeId,callGatewayFromCli,options,current.signal);
+      const progress=needsProgress(words);
+      if (progress) {
+        // Start speech before app discovery and model preparation. Cache only this public phrase.
+        const text=acknowledgementText;
+        acknowledgement ??= speech('audio',text,current.signal).catch(()=>{
+          acknowledgement=undefined;
+          return undefined;
+        });
+        announcement={text,clip:acknowledgement,until:Date.now()+12000};
+      }
+      const targets=[];
+      const command=await voiceApp(words,binding.nodeId,callGatewayFromCli,options,current.signal,targets);
       current.signal.throwIfAborted();
       if (command) {
         const pkg=localLaunch(command,req.headers['x-galaxy-launch']);
@@ -225,7 +281,7 @@ export function registerSpeaker(api, speech, phrases) {
         return true;
       }
       const id=randomUUID();
-      button={session,id,words,start:Date.now(),until:Date.now()+90000};
+      button={session,id,words,targets,start:Date.now(),until:Date.now()+90000};
       const expiry=setTimeout(()=>{if(button?.id===id) button=undefined;},90000);
       expiry.unref();
       await callGatewayFromCli('chat.send',options,{sessionKey:session,message:words,idempotencyKey:id},
@@ -285,7 +341,7 @@ export function registerSpeaker(api, speech, phrases) {
       });
       while (Date.now() < until && !signal.aborted) {
         if (announcement && announcement.until>Date.now()) {
-          const {text,prompt}=announcement;
+          const {text,prompt,clip}=announcement;
           announcement=undefined;
           if (prompt) {
             await streamReply(prompt,async (piece,pause,active)=>{
@@ -302,7 +358,9 @@ export function registerSpeaker(api, speech, phrases) {
             });
             break;
           }
-          const pcm=await speech('audio',text,signal);
+          const pcm=await (clip ?? speech('audio',text,signal));
+          signal.throwIfAborted();
+          if (!pcm) continue;
           if (!res.headersSent) res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/octet-stream'});
           res.write(pcm);
           break;
