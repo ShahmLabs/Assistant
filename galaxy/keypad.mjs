@@ -25,19 +25,30 @@ export function keypad(xml,pkg) {
 export function locate(xml,pkg,label) {
   const normalize=s=>s.trim().normalize('NFC').toLowerCase();
   const wanted=normalize(label);
-  let point;
+  const words=s=>normalize(s).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const terms=words(wanted);
+  const matches=[[],[],[]];
   for (const [node] of xml.matchAll(/<node\s[^>]*>/g)) {
     const attr=Object.fromEntries(Array.from(node.matchAll(/ ([\w-]+)="([^"]*)"/g),m=>[m[1],m[2]]));
     if (attr.package!==pkg || attr.enabled!=='true' || attr.password!=='false' || attr['visible-to-user']==='false') continue;
-    if (![attr.text,attr['content-desc']].some(s=>s && normalize(s.replaceAll('&amp;','&'))===wanted)) continue;
+    const labels=[attr.text,attr['content-desc']].filter(Boolean).map(s=>normalize(s.replaceAll('&amp;','&')));
+    const clickable=attr.clickable==='true';
+    const exact=labels.includes(wanted);
+    if (!exact) {
+      if (!clickable || !terms.length) continue;
+      const id=words((attr['resource-id']??'').split('/').at(-1));
+      if (!terms.every(t=>id.includes(t)) ||
+          !labels.some(s=>(' '+words(s).join(' ')+' ').includes(' '+terms.join(' ')+' '))) continue;
+    }
     const bounds=attr.bounds?.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/);
     if (!bounds) continue;
     const [,l,t,r,b]=bounds.map(Number);
     if (r<=l || b<=t) continue;
-    if (point) return {state:'ambiguous'};
-    point={state:'found',x:Math.floor((l+r)/2),y:Math.floor((t+b)/2)};
+    matches[exact ? (clickable ? 0 : 1) : 2].push({state:'found',x:Math.floor((l+r)/2),y:Math.floor((t+b)/2)});
   }
-  return point ?? {state:'not_found'};
+  const best=matches.find(group=>group.length);
+  if (!best) return {state:'not_found'};
+  return best.length===1 ? best[0] : {state:'ambiguous'};
 }
 
 export async function screenAction({package:pkg,action,expression,label},binding,discover,send,signal) {

@@ -244,11 +244,18 @@ export default {
         const messages=scoped.messages.map(m=>m.role==='assistant' && typeof m.content==='string' &&
           m.tool_calls?.length && m.tool_calls.every(call=>call.function?.name==='galaxy_control')
           ? {...m,content:''} : m);
-        const instruction='Voice task. Call tools silently. Progress is announced separately. Give only the verified outcome or one clarification in one or two short spoken sentences. Omit planning, reasoning, retries and tutorials.';
+        const instruction=request?.lookupBlocked
+          ? 'The screen lookup did not yield a unique control. Stop here. Ask for the exact visible label in one sentence.'
+          : 'Voice task. Call tools silently. Progress is announced separately. Give only the verified outcome or one clarification in one or two short spoken sentences. Omit planning, reasoning, retries and tutorials.';
         const i=messages.findIndex(m=>m.role==='system' && typeof m.content==='string');
         if (i<0) messages.unshift({role:'system',content:instruction});
         else messages[i]={...messages[i],content:messages[i].content+'\n'+instruction};
-        return {payload:{...scoped,messages,think:false}};
+        const next={...scoped,messages,think:false};
+        if (request?.lookupBlocked) {
+          delete next.tools;
+          delete next.tool_choice;
+        }
+        return {payload:next};
       }
       if ((wake || origin?.kind === 'realtime_voice') && scoped?.think && scoped.think !== 'off')
         return { payload: { ...scoped, think: false } };

@@ -201,8 +201,11 @@ export function bridge(api, binding, isConnected) {
       }
       if (button && params?.action!=='status') delete button.match;
       const result=await dispatch(params,signal);
-      if (button && params.action==='find' && result.details.state==='found')
-        button.match={...result.details,package:params.package,until:Date.now()+10000};
+      if (button && params.action==='find') {
+        if (result.details.state==='found')
+          button.match={...result.details,package:params.package,until:Date.now()+10000};
+        else button.lookupBlocked=true;
+      }
       return result;
     },
   }),{name:'galaxy_control',optional:true});

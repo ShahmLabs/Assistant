@@ -90,6 +90,11 @@ test('screen lookup returns only unambiguous visible labels in the requested app
   const xml='<node package="example.app" enabled="true" password="false" content-desc="Search" bounds="[20,32][60,52]"/>';
   assert.deepEqual(locate(xml,'example.app','search'),{state:'found',x:40,y:42});
   assert.equal(locate(xml+xml,'example.app','Search').state,'ambiguous');
+  const button=xml.replace('Search','Open or Search').replace('enabled=', 'clickable="true" resource-id="example.app:id/search_field" enabled=');
+  assert.equal(locate(button,'example.app','Search').state,'found');
+  assert.equal(locate(button,'example.app','Open').state,'not_found');
+  assert.equal(locate(button+button,'example.app','Search').state,'ambiguous');
+  assert.equal(locate(button+button+xml,'example.app','Search').state,'found');
   for (const other of [xml.replace('false','true'),xml.replace('example.app','example.other'),xml.replace('Search','Search results')])
     assert.equal(locate(other,'example.app','Search').state,'not_found');
 });
