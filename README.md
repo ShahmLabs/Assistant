@@ -110,6 +110,8 @@ Keep Forward Notification Events off under Settings → Notifications. Forwardin
 
 ## Uptime Kuma
 
+CheckHealth compares live OpenClaw configuration, main-agent retry settings, runtime package manifest and lockfile with the four JSON files in this repository. It ignores gateway-generated metadata and tool allowlist ordering. Missing, unreadable, malformed or changed files appear by repository path in `configDrift` in `D:/AI/Assistant/logs/health.json`. The scheduled check reports Configuration drift through Kuma and the existing local notification. It never writes configuration. Review each difference before updating either copy. This detects changes relative to the working tree and does not authenticate the repository or installed package contents.
+
 The installed Push monitor is [Assistant • OpenClaw and AWAC](https://kuma.lab.home.arpa/dashboard/118). CheckHealth sends its heartbeat every five minutes. The deadline is 420 seconds. If the configured heartbeat fails, Windows includes Kuma heartbeat in the local failure list until delivery recovers. The next push reports the current service state independently. Windows alerts remain local.
 
 For a new installation, run kuma_setup.py interactively with the existing Notification-ServiceAPI kuma-v2-venv Python. It requests a local Kuma login with hidden password and optional authenticator input, creates a single Push monitor with no external notification destinations, verifies the local endpoint and checks heartbeat receipt. It does not edit other monitors or store the password. The push URL is private and excluded from the shared handoff.

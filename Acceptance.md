@@ -432,3 +432,9 @@ The local OpenCode profile references the workspace autoclassifier directly. Com
 Before the handoff correction, two denied reads produced the requested six nulls followed by an extra explanation. Afterward, the same request produced exactly two denied reads and one JSON response with six nulls. In a separate isolated profile granting reads only for the two fixture paths, the CLI read both files once and returned one JSON object. All six values matched the source, including the 900-second window, sixth matching event, exit code 75, Gateway-only zero exits, unavailable event log behavior and the exact test name. Shared user permissions were unchanged.
 
 The 13:31 live OpenClaw security audit returned zero critical findings, zero warnings and one informational attack surface summary. This does not cover dependency advisories.
+
+### Scheduled configuration integrity, 22 December
+
+On PowerShell 7.6.11 the deployed health command exited zero. A separate disposable fixture matched the baseline, then detected an added allowlist entry, malformed retry settings, an empty runtime manifest and a missing lockfile. The existing CheckHealth task ran at 13:40 and recorded no drift, no failures and a Kuma acknowledgment. No live outage or configuration change was induced.
+
+The gateway reported 34 eligible skills and 26 disabled, with no other states. The CLI also counted zero missing requirements but logged a passive refresh warning on exit. The skills production npm audit counted zero findings. OpenClaw runtime npm audit still reported four high and twelve moderate findings. Registry metadata for 2026.12.17 retained the same pins for npm and minimatch. No forced package change was applied.

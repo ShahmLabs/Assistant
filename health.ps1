@@ -5,6 +5,31 @@ function Get-AssistantHealth($Url) {
     try { Invoke-RestMethod $Url -TimeoutSec 6 -NoProxy }
     catch { return $null }
 }
+function Get-AssistantConfigDrift($Source, $Runtime) {
+    $files = [ordered]@{
+        'openclaw.json' = 'state/openclaw.json'
+        'runtime/main-settings.json' = 'state/agents/main/agent/settings.json'
+        'runtime/package.json' = 'runtime/package.json'
+        'runtime/package-lock.json' = 'runtime/package-lock.json'
+    }
+    foreach ($file in $files.Keys) {
+        try {
+            $expected = [System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText("$Source/$file"))
+            $live = [System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText("$Runtime/$($files[$file])"))
+            if ($file -eq 'openclaw.json') {
+                # Gateway migrations update metadata and reorder the tool allowlist.
+                foreach ($node in $expected, $live) {
+                    $null = $node.Remove('meta')
+                    $names = [string[]]@($node['tools']['allow'] | ForEach-Object ToJsonString)
+                    [Array]::Sort($names, [StringComparer]::Ordinal)
+                    $node['tools']['allow'] = [System.Text.Json.Nodes.JsonNode]::Parse('[' + ($names -join ',') + ']')
+                }
+            }
+            if (![System.Text.Json.Nodes.JsonNode]::DeepEquals($expected, $live)) { $file }
+        } catch { $file }
+    }
+}
+$configDrift = @(Get-AssistantConfigDrift $PSScriptRoot $root)
 $gateway = Get-AssistantHealth 'http://127.0.0.1:18789/readyz'
 $tailnetStatus = $null
 $tailnet = try {
@@ -49,6 +74,7 @@ $inference = if ($awacUnavailable -or !$router.status) { 'unavailable' }
     else { 'admitting' }
 $report = [ordered]@{
     time = Get-Date -Format o
+    configDrift = $configDrift
     gatewayReady = [bool]$gateway.ready
     tailnetLive = $tailnetLive
     tailnetHttpStatus = $tailnetStatus
@@ -113,6 +139,7 @@ if ($Monitor) {
     }
     # The desktop overlay is started on demand. An absent app is not an outage.
     $failed = @(
+        if ($configDrift.Count) { 'Configuration drift' }
         if (!$gateway.ready) { 'OpenClaw' }
         if (!$tailnetLive -and !$upstreamDown) { 'Tailscale Serve' }
         if (!$router.status) { 'Inference router' }
@@ -157,4 +184,4 @@ if ($Monitor) {
     exit 0
 }
 $report | ConvertTo-Json -Depth 4
-if (!$gateway.ready -or !$tailnetLive -or $inference -in 'unavailable','AWAC telemetry unavailable' -or !$awac.models -or !$connected) { exit 1 }
+if ($configDrift.Count -or !$gateway.ready -or !$tailnetLive -or $inference -in 'unavailable','AWAC telemetry unavailable' -or !$awac.models -or !$connected) { exit 1 }
