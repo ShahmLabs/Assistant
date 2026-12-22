@@ -227,9 +227,10 @@ export default {
       if (provider !== 'awac') return;
       const user = messages.findLast(m => m?.role === 'user');
       const origin = user?.provenance;
-      const wake = origin?.sourceTool === 'gateway.voice.transcript' || buttonRun(ctx);
+      const buttonPrompt = buttonRun(ctx);
+      const wake = origin?.sourceTool === 'gateway.voice.transcript' || !!buttonPrompt;
       if (wake) markWake(ctx);
-      const short = voiceRequest(ctx, user, payload);
+      const short = voiceRequest(ctx, buttonPrompt ? {content:buttonPrompt} : user, payload);
       if (short) return { payload: short };
       const scoped = selectContext(payload, user);
       if ((wake || origin?.kind === 'realtime_voice') && scoped?.think && scoped.think !== 'off')

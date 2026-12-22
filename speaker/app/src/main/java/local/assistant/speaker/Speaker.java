@@ -193,7 +193,15 @@ public class Speaker extends Service {
         AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
         AudioFocusRequest focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(attrs).setOnAudioFocusChangeListener(change->{ if (change<0) silence(); }).build();
+            .setAudioAttributes(attrs).setOnAudioFocusChangeListener(change->{
+                AudioTrack track=player;
+                if (track==null) return;
+                try {
+                    if (change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) track.setVolume(0.45f);
+                    else if (change==AudioManager.AUDIOFOCUS_GAIN) track.setVolume(1f);
+                    else if (change==AudioManager.AUDIOFOCUS_LOSS || change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) silence();
+                } catch (IllegalStateException ignored) {} // Playback already ended.
+            }).build();
         if (audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
         PowerManager.WakeLock lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"assistant:reply");
         lock.acquire(180000);

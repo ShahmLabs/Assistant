@@ -14,7 +14,8 @@ export function appCommand(text) {
 
 let button;
 export function buttonRun(ctx) {
-  return button && ctx?.runId===button.id && ctx.sessionKey===button.session && Date.now()<button.until;
+  if (button && ctx?.runId===button.id && ctx.sessionKey===button.session && Date.now()<button.until)
+    return button.words;
 }
 
 export function latest(db, session, onWake) {
@@ -35,7 +36,6 @@ export function latest(db, session, onWake) {
             message.content?.find(c=>c.type==='text')?.text;
           if (text?.trim()!==button.words) return;
           button.ts=row.ts;
-          delete button.words;
         }
         if (button.ts!==row.ts) return;
       }
