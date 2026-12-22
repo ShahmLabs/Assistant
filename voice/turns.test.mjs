@@ -100,6 +100,11 @@ test('a direct phone result takes precedence over an unrelated prior exchange',(
   const previous=[policy,{role:'user',content:'Who are you?'},{role:'assistant',content:'An assistant.'}];
   const action={request:'Launch my calendar',result:'Android did not confirm the launch.'};
   const question={role:'user',content:'And why is that?'};
+  const brief=shortVoiceRequest(question,{messages:previous.concat(question)},new Date(),action);
+  assert.equal(brief.messages.length,2);
+  assert.deepEqual(JSON.parse(brief.messages[1].content).record,action);
+  for(const content of ['Why did it fail and try again?','Is it open now?', 'What time is it in London?'])
+    assert.equal(shortVoiceRequest({content},{},new Date(),action),undefined);
   const notice={role:'assistant',content:action.result};
   const user={role:'user',content:action.request};
   for(const history of [previous,[...previous,notice]]) {

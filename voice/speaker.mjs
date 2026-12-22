@@ -146,10 +146,10 @@ export function registerSpeaker(api, speech, phrases) {
       current.signal.throwIfAborted();
       if (command) {
         const launch=globalThis[Symbol.for('assistant.galaxy.launch')];
-        const text=await launch?.(command,AbortSignal.any([current.signal,AbortSignal.timeout(9000)])).catch(()=>undefined)
+        const text=await launch?.(command,AbortSignal.any([current.signal,AbortSignal.timeout(12500)])).catch(()=>undefined)
           ?? 'Galaxy control is unavailable. Check Termux and Wireless debugging.';
         current.signal.throwIfAborted();
-        rememberAction(session,words,text);
+        rememberAction(session,words,text,'Galaxy control uses Termux and local ADB. Only a foreground check confirms an open app.');
         announcement={text,until:Date.now()+15000};
         void post(session,text).catch(()=>{});
         res.writeHead(202).end();

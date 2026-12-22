@@ -120,11 +120,23 @@ export function bridge(api, binding, isConnected) {
     } finally {busy=false;}
   }
   async function launch(app,signal) {
-    return launchApp(app,async params=>{
-      // Termux posts each response before opening its next long poll.
-      for (let i=0;!listener && i<15;i++) await wait(100,undefined,{signal});
-      return (await dispatch(params,signal)).details;
-    });
+    let submitted=false;
+    try {
+      return await launchApp(app,async params=>{
+        // After a gateway restart the phone can still be backing off its long poll.
+        const deadline=Date.now()+(submitted?1500:6500);
+        while (!listener && Date.now()<deadline) await wait(100,undefined,{signal});
+        if (!listener) throw Error('Termux offline');
+        if (params.action==='open') submitted=true;
+        return (await dispatch(params,signal)).details;
+      });
+    } catch (error) {
+      if (error.message==='Invalid launcher app') throw error;
+      if (submitted) return 'I lost contact with your Galaxy during the launch. I couldn’t confirm whether '+app.label+' opened.';
+      if (!listener) return 'Termux hasn’t reconnected yet. No launch was sent.';
+      if (error.name==='TimeoutError') return 'The Galaxy status check timed out before launch.';
+      throw error;
+    }
   }
   const key=Symbol.for('assistant.galaxy.launch');
   if (api.lifecycle) {

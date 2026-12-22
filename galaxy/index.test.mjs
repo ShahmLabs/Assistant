@@ -29,7 +29,8 @@ test('voice launch is restricted to launcher entries and requires a live connect
   const key=Symbol.for('assistant.galaxy.launch');
   try {
     await assert.rejects(globalThis[key]({packageName:'com.example.test',enabled:true}),/Invalid launcher/);
-    await assert.rejects(globalThis[key]({label:'Sample',packageName:'com.example.sample',enabled:true,launchable:true}),/No live Termux/);
+    const offline=await globalThis[key]({label:'Sample',packageName:'com.example.sample',enabled:true,launchable:true},AbortSignal.timeout(50));
+    assert.match(offline,/No launch was sent/);
   } finally {dispose();}
   assert.equal(globalThis[key],undefined);
 });
