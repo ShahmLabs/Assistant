@@ -115,7 +115,7 @@ function Send-AssistantHeartbeat([string]$Endpoint, [string]$Failed) {
         return 'invalid endpoint'
     }
     $state = if ($Failed) { 'down' } else { 'up' }
-    $message = if ($Failed) { "Unavailable components — $Failed" } else { 'Assistant ready' }
+    $message = if ($Failed) { "Unavailable components — $Failed" } elseif ($inference -eq 'model switching') { 'AWAC model switching' } else { 'Assistant ready' }
     $path = $Endpoint.Split('?')[0]
     $uri = "${path}?status=$state&msg=$([uri]::EscapeDataString($message))"
     try {

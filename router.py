@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 sys.path.insert(0, r'D:\Projects\AWAC\MCP')
-from server import awac_status, MODELS, OLLAMA_LOOPBACK
+from server import _request, awac_residency_progress, awac_status, MODELS, OLLAMA_LOOPBACK
 
 ROOT = Path(r'D:\AI\Assistant')
 keys = {owner: 'Bearer ' + (ROOT / 'state' / f'{owner}.key').read_text().strip()
@@ -129,7 +129,21 @@ def admission_blocker(status, *, own_stream=False, requested_speech=False):
 
 
 def capacity():
-    status = awac_status(True)
+    try:
+        status = awac_status(True)
+    except RuntimeError:
+        # Monitoring only. The storage pipe can wait on a model transition.
+        # Never use this partial snapshot for an inference admission decision.
+        progress = awac_residency_progress()
+        elapsed = progress.get('elapsed_seconds')
+        if (progress.get('state') not in ('loading', 'unloading')
+                or not isinstance(elapsed, (int, float)) or not 0 <= elapsed <= 240):
+            raise
+        controller = _request('AWAC-Production', 'status', timeout=4)
+        if controller != {'mode': 'normal', 'ready': True, 'fault': False, 'target': None}:
+            raise
+        return {'controllerReady': True, 'fault': False, 'active': None, 'blocker': 'model switching',
+                'transition': progress['state'], 'elapsedSeconds': elapsed}
     resources = status['resources']
     host, gpu = resources['host'], resources['nvidia']
     return {

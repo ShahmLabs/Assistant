@@ -513,6 +513,21 @@ class RoutingTests(unittest.TestCase):
                 host[field] -= 1
                 self.assertIsNone(self.choose())
 
+    def test_monitor_distinguishes_a_live_handoff_from_a_dead_pipe(self):
+        progress = {'state': 'loading', 'stage': 'load:rtx-27b', 'elapsed_seconds': 31}
+        ready = {'mode': 'normal', 'ready': True, 'fault': False, 'target': None}
+        with patch.object(router, 'awac_status', side_effect=RuntimeError('busy')), patch.object(
+                router, 'awac_residency_progress', return_value=progress), patch.object(
+                router, '_request', return_value=ready):
+            self.assertEqual(router.capacity()['blocker'], 'model switching')
+            for change in [{'state': 'loaded'}, {'elapsed_seconds': 241}, {'elapsed_seconds': None}]:
+                with patch.dict(progress, change), self.assertRaises(RuntimeError):
+                    router.capacity()
+            with patch.dict(ready, fault=True), self.assertRaises(RuntimeError):
+                router.capacity()
+            with self.assertRaises(RuntimeError):
+                router.choose(self.body, {})
+
     def test_contention(self):
         self.status['storage']['gateway']['active'] = 1
         self.assertIsNone(self.choose())
