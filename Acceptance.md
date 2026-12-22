@@ -528,3 +528,11 @@ The reviewed cache release was installed after idle checks and a protected backu
 | First visible token from client request | 26.775 s | 0.680 s |
 
 These are separate process starts on the same Windows boot. The full second maintenance cycle took about 111 seconds including service pauses and restores. The cache held 23 files totaling 20,416,312 bytes after each request. OpenClaw, the tailnet endpoint and all 38 containers returned healthy. See the standalone CUDA cache section of README.md for rollback using assistant-cache-v1. A new GPU driver or an empty cache may require another cold start.
+
+## Galaxy voice and power check, December 22
+
+The unplugged Galaxy fell from 89% to 76% over 60 minutes of mixed use with power saving enabled. This measures the entire phone. In a separate 89-minute since-charge window, Android attributed 12 percentage points to screen-on use and one to screen-off use. OpenClaw and Wake Speaker were estimated at 0.57 and 0.30 mAh respectively. This was not an idle endurance test.
+
+A wireless Side button request produced a verified 19 and steady volume. The first calculator attempt rejected spaces around the operator and the period between two commands prevented early acknowledgement. The updated adapter accepts spaces around operators, recognizes sentence breaks and waits for the final result instead of reading intermediate model attempts during compound actions.
+
+Active speech RMS spread across 12 synthetic phrases decreased from 2.8 to 0.64 dB. The updated echo filter recognized Stop at nine simulated playback gains from 0 to 1 and ignored playback alone. These are synthetic tests. For rollback of these voice changes restore the router, voice and Galaxy source files from 1e83e62 and restart the idle StartRouter and StartGateway tasks. This preserves the standalone CUDA cache.
