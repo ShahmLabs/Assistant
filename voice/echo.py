@@ -18,18 +18,26 @@ def subtract_echo(samples, reference):
     aligned = reference[delay + lo:delay + hi]
     taps = np.lib.stride_tricks.sliding_window_view(np.pad(aligned, 16), 33).copy()
     target = samples[lo:hi]
-    gram = taps.T @ taps
-    gram.flat[::len(gram) + 1] += 0.001 * gram[0, 0] + 1e-8
-    residual = target - taps @ np.linalg.solve(gram, taps.T @ target)
+
+    def fit(x, y):
+        gram = x.T @ x
+        gram.flat[::len(gram) + 1] += 0.001 * gram[0, 0] + 1e-8
+        return target - taps @ np.linalg.solve(gram, x.T @ y)
+
+    residual = fit(taps, target)
+    # A loud command biases the fit. Refine it using 10 ms frames dominated by playback.
+    starts = np.arange(0, len(target), 160)
+    energy = np.add.reduceat(target ** 2, starts)
+    matched = np.add.reduceat(residual ** 2, starts) < 0.5 * energy
+    if matched.sum() >= 8 and not matched.all():
+        keep = np.repeat(matched, 160)[:len(target)]
+        residual = fit(taps[keep], target[keep])
     removed = (target @ target) - (residual @ residual)
-    if removed <= max(0.02, 100 / len(target)) * (samples @ samples):
+    quiet = np.add.reduceat(residual ** 2, starts) < 0.1 * energy
+    if removed <= max(0.02, 100 / len(target)) * (samples @ samples) and quiet.sum() < 8:
         return samples
     # Recognition can amplify even a faint residual into the original word.
-    for start in range(0, len(target), 160):
-        frame = target[start:start + 160]
-        rest = residual[start:start + 160]
-        if rest @ rest < 0.10 * (frame @ frame):
-            rest.fill(0)
+    residual[np.repeat(quiet, 160)[:len(target)]] = 0
     cleaned = samples.copy()
     cleaned[lo:hi] = residual
     return cleaned
