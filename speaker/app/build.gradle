@@ -6,8 +6,8 @@ android {
         applicationId 'local.assistant.speaker'
         minSdk 31
         targetSdk 35
-        versionCode 16
-        versionName '1.15'
+        versionCode 19
+        versionName '1.18'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

@@ -1,6 +1,12 @@
 package local.assistant.speaker;
 
 import android.app.*;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.WindowManager;
+import android.widget.TextView;
+import android.provider.Settings;
+import android.graphics.PixelFormat;
 import android.content.Intent;
 import android.media.*;
 import android.media.audiofx.AcousticEchoCanceler;
@@ -24,11 +30,65 @@ public class Speaker extends Service {
     private volatile float focusVolume=1f;
     private Thread worker;
     private NotificationManager manager;
-    private volatile ResultReceiver progress;
+    private volatile Object progress;
 
-    private synchronized void phase(ResultReceiver indicator,int step) {
+    private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
+
+    private TextView pill;
+    private boolean pillDismissed;
+    private void showIndicator(int phase) {
+        WindowManager wm=getSystemService(WindowManager.class);
+        if (phase==1) pillDismissed=false;
+        if (phase==0 || pillDismissed || closed || !Settings.canDrawOverlays(this)) {
+            if (pill!=null) {
+                wm.removeView(pill);
+                pill=null;
+            }
+            return;
+        }
+        String text=phase==1?"Listening…":phase==2?"Thinking…":"Generating…";
+        if (pill!=null) {
+            pill.setText(text);
+            return;
+        }
+        TextView label=new TextView(this);
+        label.setText(text);
+        label.setTextSize(15);
+        label.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
+        label.setTextColor(0xfff3faf8);
+        label.setGravity(Gravity.CENTER);
+        label.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_audio,0,0,0);
+        label.getCompoundDrawables()[0].mutate().setTint(0xff83ebce);
+        label.setCompoundDrawablePadding(dp(10));
+        label.setPadding(dp(18),dp(12),dp(20),dp(12));
+        GradientDrawable background=new GradientDrawable();
+        background.setColor(0xff171a1b);
+        background.setCornerRadius(dp(36));
+        background.setStroke(dp(1),0xff383e40);
+        label.setBackground(background);
+        label.setElevation(dp(6));
+        label.setOnClickListener(v -> {
+            pillDismissed=true;
+            showIndicator(0);
+        });
+        WindowManager.LayoutParams params=new WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT);
+        params.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
+        params.y=dp(40);
+        try {
+            wm.addView(label,params);
+            pill=label;
+        } catch (SecurityException | WindowManager.BadTokenException denied) {
+            // The notification remains available if overlay access changes.
+        }
+    }
+
+    private synchronized void phase(Object indicator,int step) {
         if (indicator==null || progress!=indicator) return;
-        indicator.send(step,null);
+        new Handler(Looper.getMainLooper()).post(()->showIndicator(step));
         if (step==0) progress=null;
     }
 
@@ -63,13 +123,15 @@ public class Speaker extends Service {
             worker.start();
         }
         if ("listen".equals(intent.getAction())) {
-            ResultReceiver indicator=intent.getParcelableExtra("indicator");
+            ResultReceiver started=intent.getParcelableExtra("started");
+            if (started!=null) started.send(0,null);
             if (capturing.compareAndSet(false,true)) {
                 phase(progress,0);
+                Object indicator=new Object();
                 progress=indicator;
                 if (player!=null) silence();
                 new Thread(()->capture(indicator),"Side button").start();
-            } else if (indicator!=null) indicator.send(0,null);
+            }
         }
         return START_NOT_STICKY;
     }
@@ -85,7 +147,7 @@ public class Speaker extends Service {
         lastRequest="Side button · "+message;
         android.util.Log.i("WakeRequest",lastRequest);
     }
-    private void capture(ResultReceiver indicator) {
+    private void capture(Object indicator) {
         HttpURLConnection c=null;
         boolean accepted=false, uploaded=false;
         requestStatus("Starting microphone");
@@ -129,7 +191,7 @@ public class Speaker extends Service {
         }
     }
 
-    private byte[] recordRequest(ResultReceiver indicator) throws IOException {
+    private byte[] recordRequest(Object indicator) throws IOException {
         int channel=AudioFormat.CHANNEL_IN_MONO, format=AudioFormat.ENCODING_PCM_16BIT;
         int size=AudioRecord.getMinBufferSize(24000,channel,format);
         AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,24000,channel,format,Math.max(size,9600));
@@ -149,7 +211,7 @@ public class Speaker extends Service {
                     AudioRecordingConfiguration config=mic.getActiveRecordingConfiguration();
                     muted=config!=null && config.isClientSilenced();
                 }
-                if (i==0 && indicator!=null) indicator.send(1,null);
+                if (i==0) phase(indicator,1);
                 if (i==8 && muted) hint("Microphone busy");
                 double power=0;
                 for (int j=0;j<n;j++) {
@@ -417,6 +479,7 @@ public class Speaker extends Service {
     @Override public synchronized void onDestroy() {
         phase(progress,0);
         closed=true;
+        showIndicator(0);
         running=false;
         if (!status.equals("Playback key rejected")) status="Disabled";
         silence();

@@ -84,6 +84,12 @@ public class Main extends Activity {
         });
         add(levels,6);
         diagnostic=label("",14,0xff8be3c4,8);
+        Button overlay = new Button(this);
+        overlay.setText("Voice pill display permission");
+        overlay.setAllCaps(false);
+        overlay.setOnClickListener(v -> startActivity(new Intent(
+            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));
+        add(overlay,16);
         Button update = new Button(this);
         update.setAllCaps(false);
         update.setText("Check for updates on PC");
