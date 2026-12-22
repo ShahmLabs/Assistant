@@ -58,8 +58,13 @@ $upstreamDown = !$gateway.ready -and $tailnetStatus -in 502,503,504
 $capacity = try {
     & 'D:\Projects\AWAC\MCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\router.py" --status 2>$null | ConvertFrom-Json
 } catch { $null }
-$desktop = Get-Process openskydive -ErrorAction SilentlyContinue |
-    Where-Object Path -EQ "$root\openSkydive\openskydive.exe"
+$processes = Get-Process -Name openskydive,'Memory Compression',vmmemWSL -ErrorAction SilentlyContinue
+$desktop = $processes | Where-Object { $_.ProcessName -eq 'openskydive' -and $_.Path -eq "$root\openSkydive\openskydive.exe" }
+$workingSet = [ordered]@{ compression = $null; wsl = $null }
+foreach ($process in $processes) {
+    if ($process.ProcessName -eq 'Memory Compression') { $workingSet.compression = [int]($process.WorkingSet64 / 1MB) }
+    if ($process.ProcessName -eq 'vmmemWSL') { $workingSet.wsl = [int]($process.WorkingSet64 / 1MB) }
+}
 $connected = $false
 if ($desktop -and (Test-Path "$root\desktop\mcp.json")) {
     try {
@@ -86,6 +91,7 @@ $report = [ordered]@{
     speechFloorMiB = $router.speechFloorMiB
     inference = $inference
     capacity = $capacity
+    workingSetMiB = $workingSet
     android = $null
     resident = @($awac.models | Select-Object name,context_length,residency_epoch)
     desktopListener = $connected
