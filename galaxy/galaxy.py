@@ -115,6 +115,17 @@ def post(key, message):
         conn.close()
 
 
+def ensure_node(shell):
+    services = shell("dumpsys", "activity", "services", "ai.openclaw.app")
+    if re.search(r"ServiceRecord\{[^}]*\bu0 ai\.openclaw\.app/(?:ai\.openclaw\.app)?\.NodeForegroundService\b", services):
+        return True
+    status = execute(shell, {"action": "status"}, 0)
+    if status.get("foreground") != "com.sec.android.app.launcher":
+        return False
+    shell("am", "start", "--user", "0", "-n", "ai.openclaw.app/.MainActivity")
+    return True
+
+
 def serve(background):
     key = (Path.home() / ".galaxy-termux.key").read_text().strip()
     target = connect(sys.argv[1:] == ["pair"], background, key)
@@ -130,18 +141,15 @@ def serve(background):
     if shell("getprop", "ro.product.model").strip() != "SM-A546E":
         raise SystemExit("Expected the paired Galaxy A54.")
     print("Galaxy control running. Ctrl+C stops this session.")
-    if background:
-        try:
-            shell("pidof", "ai.openclaw.app")
-        except subprocess.CalledProcessError:
-            status = execute(shell, {"action": "status"}, 0)
-            if status.get("foreground") == "com.sec.android.app.launcher":
-                shell("am", "start", "--user", "0", "-n", "ai.openclaw.app/.MainActivity")
+    startup_deadline = time.monotonic() + 180
+    waiting_for_home = background and not ensure_node(shell)
     while True:
         job = post(key, {"op": "poll"})
         if job is None:
             if background:
                 check_transport()
+                if waiting_for_home and time.monotonic() < startup_deadline:
+                    waiting_for_home = not ensure_node(shell)
             continue
         try:
             result = execute(shell, job["params"], job["expires"])
