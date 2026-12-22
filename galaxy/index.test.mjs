@@ -94,6 +94,7 @@ test('Side button authorization is scoped to its live run and does not apply to 
   globalThis[key]=ctx=>ctx.runId===live.runId && ctx.sessionKey===live.sessionKey;
   try {
     const status=ctx=>factory(ctx).execute('test',{action:'status'});
+    await assert.rejects(factory(live).execute('test',{action:'type',text:'14+9'}),/action calculate with package and expression/);
     await assert.rejects(status(live),/No live Termux/);
     for (const changed of [{runId:'old'},{sessionKey:'other'},{backgroundRun:{}},{inputProvenance:{kind:'internal_system'}}])
       await assert.rejects(status({...live,...changed}),/signed-in/);

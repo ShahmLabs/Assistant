@@ -221,7 +221,7 @@ export function selectContext(payload, user, action, phoneApps) {
     hint = 'This is a Galaxy request. For requested device actions use galaxy_control. Inspect actual status, perform each requested step and report the verified outcome or concrete blocker. Acknowledgment alone is never a completed action. Do not repeat an uncertain action.';
     if (phoneApps?.length) hint+=' Installed app packages matching the request: '+phoneApps.join(', ')+'. Use the matching exact package. Do not guess.';
     if (/\b(?:calculator|calc)\b/i.test(query))
-      hint+=' To calculate on the device, open the calculator package first, then call galaxy_control action calculate with that package and an arithmetic expression using digits and operators. Report the display returned by the tool.';
+      hint+=' For arithmetic, open Calculator, then call galaxy_control with {"action":"calculate","package":"<exact package>","expression":"<digits and operators>"}. Never type or tap arithmetic. Report the verified display.';
   }
   if (hint) {
     const index=policy.findIndex(m=>m.role==='system' && typeof m.content==='string');

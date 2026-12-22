@@ -116,7 +116,11 @@ export function bridge(api, binding, isConnected) {
     return reply(204);
   }});
   async function dispatch(params,signal) {
-    if (!validate(params)) throw Error('Invalid Android parameters.');
+    if (!validate(params)) {
+      if (params?.action==='type' && typeof params.text==='string' && /\d *[+*/-] *\d/.test(params.text))
+        throw Error('Nothing typed. For Calculator use action calculate with package and expression. Type accepts only letters, digits and spaces.');
+      throw Error('Invalid Android parameters.');
+    }
     if (busy) throw Error('Another Android action is in progress.');
     busy=true;
     try {
