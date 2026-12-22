@@ -54,7 +54,7 @@ For recovery, recreate D:/AI/Assistant/packages/speech/venv with Python 3.13 and
 
 ## Android
 
-Wake Speaker 1.15 shows Listening while recording, Thinking while submitting the request and Generating while waiting for reply audio. Double-press the Side button again for a replacement request. The gateway uses interrupt mode within a conversation. Cancellation cannot undo an action already performed.
+Wake Speaker 1.22 shows Listening while recording, Thinking while submitting the request and Generating while waiting for reply audio. Double-press the Side button again for a replacement request. The gateway uses interrupt mode within a conversation. Cancellation cannot undo an action already performed.
 
 For a single voice launch the gateway checks the paired node, caches its launcher catalog for one minute, and passes only matching labels to AWAC. Termux opens the selected package and checks the foreground app. Multi-step tasks stay with the agent. New apps can take a minute to appear. Disabled skills are listed separately from missing requirements.
 
@@ -201,11 +201,13 @@ Stop background tasks with Exit in the Termux notification. To disable autostart
 
 ## Side button voice shortcut
 
-OpenClaw Talk launches a signature-protected Wake Speaker activity. Keep wake listening off. With the Galaxy unlocked, double press and speak after the Listening indicator. Wake Speaker records one request at 24 kHz, releases the mic after silence and sends the clip over Tailscale to local speech recognition. Maximum capture is 29 seconds. During playback, short microphone samples support interruption. Chat stays in the background. The private Wake Speaker key now authorizes voice submissions to the configured session while the paired node is online. Protect it like a gateway credential. Build :app:assembleRelease and :talk:assembleRelease under speaker and sign both with the Wake Speaker signing key. Under Samsung Settings → Advanced features → Side button → Double press → Apps, use the gear to select OpenClaw Talk. Select Slack again to restore the previous shortcut.
+Wake Speaker handles both settings and speech. The app icon opens settings. Samsung double press targets local.assistant.speaker/.Listen directly. The separate OpenClaw Talk helper is retired. Keep wake listening off. With the Galaxy unlocked, double press and speak after the Listening indicator. Wake Speaker records one request at 24 kHz, releases the mic after silence and sends the clip over Tailscale to local speech recognition. Maximum capture is 29 seconds. During playback, short microphone samples support interruption. Chat stays in the background. The private Wake Speaker key now authorizes voice submissions to the configured session while the paired node is online. Protect it like a gateway credential. Build :app:assembleRelease under speaker and sign with the existing Wake Speaker key. Preserve the package and both activity names.
+
+Samsung stores the exact component. Selecting Wake Speaker again in the Apps picker selects .Main and opens settings. If the binding is lost, use a higher-version signed setup build with the launcher filter temporarily moved from .Main to .Listen and a no-recording .Listen stub that immediately finishes. Select another action first if Samsung disables the current selection. Select Wake Speaker in Side button → Double press → Apps. Install the normal protected build with a higher version code. Verify both entry points. Alternatively reinstall the saved OpenClaw-Talk.apk from the private packages folder and select OpenClaw Talk. No key reset is needed.
 
 ### Direct actions and follow-ups
 
-For a Side button launch, the gateway waits up to 6.5 seconds for the Termux poll to return. It checks the foreground before launching, sends at most one launch command, and checks the foreground up to three times afterward. An already-visible target needs no launch. An unverified action may have completed. Check the phone before retrying.
+For a Side button launch, the gateway waits up to 6.5 seconds for the Termux poll to return. It checks the foreground before launching, retries only when Termux confirms the command was never issued and the screen is ready, and checks the foreground up to three times afterward. An already-visible target needs no launch. An unverified action may have completed. Check the phone before retrying.
 
 The next run in the same phone session can use the direct request and its observed result for five minutes. A later action replaces it. The pending exchange is held in memory and clears on gateway restart. For brief questions about that action the adapter omits tools and unrelated history. This is separate from the ordinary chat transcript.
 

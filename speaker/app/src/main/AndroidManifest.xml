@@ -11,6 +11,7 @@
     <application android:label="Wake Speaker" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar" android:icon="@mipmap/ic_launcher">
         <activity android:name=".Main" android:exported="true">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
         <activity android:name=".Listen" android:exported="true" android:excludeFromRecents="true"
