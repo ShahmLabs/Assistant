@@ -45,6 +45,7 @@ public class Speaker extends Service {
         if ("disable".equals(intent.getAction())) { stopSelf(); return START_NOT_STICKY; }
         if ("silence".equals(intent.getAction())) { silence(); return START_NOT_STICKY; }
         if (worker==null) {
+            sensitivity=getSharedPreferences("private",0).getInt("sensitivity",1);
             manager=getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel("speaker","Wake replies",NotificationManager.IMPORTANCE_LOW));
             status="Connecting…";
@@ -256,6 +257,7 @@ public class Speaker extends Service {
                 c.setRequestProperty("Authorization","Bearer "+getSharedPreferences("private",0).getString("key",""));
                 try (OutputStream out=c.getOutputStream()) { out.write(pcm); }
                 int result=c.getResponseCode();
+                android.util.Log.i("WakeRequest","Stop check "+pcm.length/32+" ms · HTTP "+result);
                 synchronized (this) {
                     if (closed || player!=track || silent.get()) return;
                     if (result==200) {
@@ -335,12 +337,15 @@ public class Speaker extends Service {
                 for (int i=0;i<n;i++) sum+=(double)samples[i]*samples[i];
                 double rms=Math.sqrt(sum/n);
                 peak=Math.max(peak,(int)rms);
-                if (++frames<=10 || rms<floor*1.8) floor=0.86*floor+0.14*rms;
-                if (frames<=10) continue;
+                if (++frames<=5) continue;
+                // The first playback frames can contain the speaker's own audio.
+                // Avoid teaching that transient to the detector as the room floor.
+                if (rms<floor) floor+=0.20*(rms-floor);
+                else if (!candidate && rms<floor*1.6) floor+=0.04*(rms-floor);
                 // The consonants in “stop” can split the vowel into short bursts.
                 int level=sensitivity;
                 double threshold=level==0 ? Math.max(420,floor*3)
-                        : level==1 ? Math.max(185,floor*2.6) : Math.max(85,floor*2);
+                        : level==1 ? Math.max(85,floor*1.95) : Math.max(55,floor*1.65);
                 window=((window<<1) | (rms>threshold ? 1 : 0)) & 0x3fff;
                 int voice=Integer.bitCount(window);
                 maxVoice=Math.max(maxVoice,voice);
@@ -348,14 +353,18 @@ public class Speaker extends Service {
                     System.arraycopy(clip,used-11520,clip,0,11520);
                     used=11520;
                 }
+                if (used==clip.length) {
+                    System.arraycopy(clip,640,clip,0,used-640);
+                    used-=640;
+                }
                 for (int i=0;i<n && used+1<clip.length;i++) {
                     clip[used++]=(byte)samples[i];
                     clip[used++]=(byte)(samples[i]>>8);
                 }
-                if (voice>=(level==0 ? 9 : level==1 ? 5 : 4)) candidate=true;
+                if (voice>=(level==0 ? 9 : level==1 ? 3 : 2)) candidate=true;
                 quiet=rms>threshold ? 0 : quiet+1;
-                if (candidate && (quiet>=8 || used==clip.length)) {
-                    if (!checking.get()) checkCommand(track,java.util.Arrays.copyOf(clip,used));
+                if (candidate && (quiet>=8 || used==clip.length) && !checking.get()) {
+                    checkCommand(track,java.util.Arrays.copyOf(clip,used));
                     candidate=false;
                     used=window=quiet=0;
                 }
@@ -366,6 +375,7 @@ public class Speaker extends Service {
             lastMic = "Microphone access failed";
             update("Tap Silence to interrupt",true);
         } finally {
+            android.util.Log.i("WakeRequest","Playback · "+lastMic);
             if (echo!=null) echo.release();
             if (rec!=null) rec.release();
         }
