@@ -140,9 +140,31 @@ def capacity():
     }
 
 
-def choose(body):
+def record_admission(event, status, reason):
+    storage = status.get('storage', {})
+    gates = storage.get('gates', {})
+    resources = status['resources']
+    host, gpu = resources['host'], resources['nvidia']
+    def mib(source, key):
+        value = (source or {}).get(key)
+        return value // 1048576 if isinstance(value, (int, float)) else None
+
+    sample = dict(gates=[name for name in ('hevc', 'photoprism', 'whisper') if gates.get(name, {}).get('active')],
+                  active=storage.get('gateway', {}).get('active'),
+                  rp=(status['residency'] or {}).get('pocketrisu'),
+                  ramMiB=mib(host, 'available_ram_bytes'),
+                  commitMiB=mib(host, 'commit_headroom_bytes'),
+                  vramMiB=mib(gpu, 'free_bytes'))
+    if reason:
+        sample['blocked'] = reason
+    event.setdefault('admission', []).append(sample)
+
+
+def choose(body, event):
     status = awac_status(True)
-    if blocker := admission_blocker(status):
+    blocker = admission_blocker(status)
+    record_admission(event, status, blocker)
+    if blocker:
         return None, blocker
     residency = status['residency']
     need = {'completion'}
@@ -304,7 +326,7 @@ async def chat(request):
             leave(ticket)
     streaming = False
     try:
-        row, reason = await asyncio.to_thread(choose, body)
+        row, reason = await asyncio.to_thread(choose, body, event)
         if not row:
             return fail(reason)
         body['model'] = row['name']
@@ -555,6 +577,8 @@ async def speech(request):
                 status = await asyncio.to_thread(awac_status, True)
                 reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream,
                                            requested_speech=not preloading)
+                if reason or mode != 'standby':
+                    record_admission(event, status, reason)
                 if reason != 'AWAC busy or reserved' or mode not in ('audio', 'listen') or attempt == 2:
                     break
                 if await request.is_disconnected():

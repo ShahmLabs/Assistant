@@ -356,7 +356,8 @@ class RoutingTests(unittest.TestCase):
         client = httpx.Client(base_url=router.OLLAMA_LOOPBACK, transport=httpx.MockTransport(handle))
         with patch.object(router, 'awac_status', return_value=self.status), patch.object(
                 router.httpx, 'Client', return_value=client):
-            return router.choose(self.body)[0]
+            self.event = {}
+            return router.choose(self.body, self.event)[0]
 
     def test_prefer_resident_then_fall_back_on_lease_expiry(self):
         self.assertEqual(self.choose(), self.large)
@@ -445,3 +446,5 @@ class RoutingTests(unittest.TestCase):
         self.status['storage']['gateway']['active'] = 0
         self.status['storage']['gates']['hevc']['active'] = 1
         self.assertIsNone(self.choose())
+        self.assertEqual(self.event['admission'][0]['gates'], ['hevc'])
+        self.assertEqual(self.event['admission'][0]['blocked'], 'AWAC busy or reserved')
