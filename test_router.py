@@ -152,11 +152,29 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             yield b'1'
 
         request.stream = body
-        for worker, room in ((Mock(returncode=None), 8100), (None, 9100)):
+        for worker, room in ((Mock(returncode=None), 6143), (None, 10751)):
             with patch.object(router, 'speech_worker', worker), patch.object(
                     router, 'idle_headroom_mib', return_value=room), patch.object(router, 'awac_status') as probe:
                 self.assertEqual((await router.speech(request)).status_code, 204)
                 probe.assert_not_called()
+
+    async def test_standby_can_retain_but_not_reload_at_six_gib(self):
+        app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
+        host = self.capacity['resources']['host']
+        with patch.object(router, 'log'), patch.object(router, 'idle_headroom_mib', return_value=6144), \
+                patch.object(router, 'awac_status', return_value=self.capacity), \
+                patch.object(router, 'admission_blocker', return_value=None), \
+                patch.object(router, 'convert_speech', return_value=b'ready') as convert:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
+                                         headers={'Authorization': router.keys['assistant']}) as client:
+                async def poll():
+                    return (await client.post('/v1/speech/standby', content=b'1')).status_code
+                with patch.object(router, 'speech_worker', Mock(returncode=None)):
+                    self.assertEqual(await poll(), 200)
+                    with patch.dict(host, commit_headroom_bytes=6143 << 20):
+                        self.assertEqual(await poll(), 204)
+                self.assertEqual(await poll(), 204)
+                convert.assert_awaited_once()
 
     @patch.object(router, 'idle_headroom_mib', lambda: 12000)
     async def test_preloads_yield_to_foreground_during_telemetry(self):
@@ -225,7 +243,10 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.capacity['residency']['rp_ram_reserve_mib'] = 3222
                 resources['host']['commit_headroom_bytes'] = 4200 << 20
                 self.assertEqual(await standby(), 204)
-                resources['host']['commit_headroom_bytes'] = 10 << 30
+                resources['host']['commit_headroom_bytes'] = 12 << 30
+                resources['host']['available_ram_bytes'] = 10751 << 20
+                self.assertEqual(await standby(), 204)
+                resources['host']['available_ram_bytes'] = 10752 << 20
                 guard.return_value = 'reserved'
                 self.assertEqual(await standby(), 204)
                 convert.assert_not_awaited()
@@ -235,12 +256,13 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 with patch.dict(self.capacity['residency'], target='large', state='loaded',
                                 desired=True, pocketrisu=False):
                     resources['host']['commit_headroom_bytes'] = 5 << 30
-                    self.assertEqual(await standby(), 200)
-                    self.capacity['residency']['pocketrisu'] = True
                     self.assertEqual(await standby(), 204)
+                    self.assertEqual((await client.post('/v1/speech/warm', content=b'1')).status_code, 200)
+                    self.capacity['residency']['pocketrisu'] = True
+                    self.assertEqual((await client.post('/v1/speech/warm', content=b'1')).status_code, 204)
                     self.capacity['residency']['pocketrisu'] = False
                     resources['host']['commit_headroom_bytes'] = 4 << 30
-                    self.assertEqual(await standby(), 204)
+                    self.assertEqual((await client.post('/v1/speech/warm', content=b'1')).status_code, 204)
         self.assertFalse(router.speech_line)
         self.assertFalse(router.line)
 

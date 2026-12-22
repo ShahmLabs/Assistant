@@ -465,7 +465,8 @@ speech_expiry = None
 playback_until = 0
 # Leave more than the measured ~1.3 GiB working set between eviction and preloading.
 PRELOAD_MARGIN_MIB = 2560
-STANDBY_RESERVE_MIB = 8192
+STANDBY_RETAIN_MIB = 6144
+STANDBY_LOAD_MIB = 8192 + PRELOAD_MARGIN_MIB
 speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'B'}
 
 
@@ -486,7 +487,7 @@ def check_speech_cache(idle_since):
     global speech_expiry
     # This timer exists only between worker requests. A new conversion cancels it.
     headroom = idle_headroom_mib()
-    ttl = 300 if headroom >= MIN_HEADROOM_MIB + 4096 else 90
+    ttl = 300 if headroom >= STANDBY_RETAIN_MIB else 90
     if headroom < MIN_HEADROOM_MIB or time.monotonic() - idle_since >= ttl:
         unload_speech()
         return
@@ -579,7 +580,7 @@ async def speech(request):
         # Phone heartbeats are not voice activity. Let the idle timer expire
         # under pressure and reserve space for a cold load before polling AWAC.
         cached = speech_worker is not None and speech_worker.returncode is None
-        if idle_headroom_mib() < STANDBY_RESERVE_MIB + (0 if cached else PRELOAD_MARGIN_MIB):
+        if idle_headroom_mib() < (STANDBY_RETAIN_MIB if cached else STANDBY_LOAD_MIB):
             return Response(status_code=204)
     stream = assistant_stream if mode == 'prime' else None
     if preloading:
@@ -657,6 +658,9 @@ async def speech(request):
                 threshold = MIN_HEADROOM_MIB if loaded_non_rp(residency) else max(4096, residency['rp_ram_reserve_mib'] + 768)
                 if not warm:
                     threshold += PRELOAD_MARGIN_MIB
+                if mode == 'standby':
+                    # The worker can expire while the telemetry request is in flight.
+                    threshold = max(threshold, STANDBY_RETAIN_MIB if warm else STANDBY_LOAD_MIB)
                 if available < MIN_HEADROOM_MIB:
                     unload_speech()
                 if (reason or available < threshold
