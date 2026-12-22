@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import struct
 import sys
+import time
 
 # ONNX owns inference threads. Avoid reserving a second pool in NumPy.
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
@@ -14,6 +15,8 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import numpy as np
 import onnxruntime as ort
 import soundfile
+
+from echo import subtract_echo
 
 assets = Path("D:/AI/Assistant/packages/speech")
 options = ort.SessionOptions()
@@ -54,13 +57,23 @@ def prepare_playback(engine):
     engine.create('Ready.', voice='af_heart', speed=1.03)
 
 
+# Keep synthesized audio only, in memory, at the interruption microphone rate.
+reference = np.empty(0, dtype='float32')
+last_audio = 0
+
+
 def convert(mode, data, phrase):
+    global reference, last_audio
+    if mode == b'P' or time.monotonic() - last_audio > 16:
+        reference = np.empty(0, dtype='float32')
     if mode in (b'T', b'P', b'I'):
         if mode != b'T':
             samples = np.frombuffer(data, dtype='<i2').astype('float32') / 32768
             rate = 16000 if mode == b'I' else 24000
         else:
             samples, rate = soundfile.read(io.BytesIO(data), dtype='float32')
+        if mode == b'I' and reference.size:
+            samples = subtract_echo(samples, reference)
         # Boost quiet microphones before feature extraction without clipping.
         peak = np.max(np.abs(samples), initial=0)
         if 0.001 < peak < 0.5:
@@ -94,6 +107,9 @@ def convert(mode, data, phrase):
     samples = np.concatenate(segments) if len(segments) > 1 else segments[0]
     if mode == b'A':
         assert rate == 24000
+        reduced = np.interp(np.arange(0, len(samples), 1.5), np.arange(len(samples)), samples)
+        reference = np.concatenate((reference, reduced.astype('float32')))[-16 * 16000:].copy()
+        last_audio = time.monotonic()
         return (np.clip(samples, -1, 1) * 32767).astype('<i2').tobytes()
     with io.BytesIO() as wav:
         soundfile.write(wav, samples, rate, format="WAV", subtype="PCM_16")
