@@ -202,3 +202,9 @@ Stop background tasks with Exit in the Termux notification. To disable autostart
 ## Side button voice shortcut
 
 OpenClaw Talk launches a signature-protected Wake Speaker activity. Keep wake listening off. With the Galaxy unlocked, double press and speak after the Listening indicator. Wake Speaker records one request at 24 kHz, releases the mic after silence and sends the clip over Tailscale to local speech recognition. Maximum capture is 29 seconds. During playback, short microphone samples support interruption. Chat stays in the background. The private Wake Speaker key now authorizes voice submissions to the configured session while the paired node is online. Protect it like a gateway credential. Build :app:assembleRelease and :talk:assembleRelease under speaker and sign both with the Wake Speaker signing key. Under Samsung Settings → Advanced features → Side button → Double press → Apps, use the gear to select OpenClaw Talk. Select Slack again to restore the previous shortcut.
+
+### Direct actions and follow-ups
+
+For a Side button launch, the gateway waits up to 6.5 seconds for the Termux poll to return. It checks the foreground before launching, sends at most one launch command, and checks the foreground up to three times afterward. An already-visible target needs no launch. An unverified action may have completed. Check the phone before retrying.
+
+The next run in the same phone session can use the direct request and its observed result for five minutes. A later action replaces it. The pending exchange is held in memory and clears on gateway restart. For brief questions about that action the adapter omits tools and unrelated history. This is separate from the ordinary chat transcript.
