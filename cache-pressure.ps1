@@ -3,10 +3,10 @@
 param([switch]$Inspect)
 $ErrorActionPreference='Stop'
 
-function Get-ReclaimMiB($available,$inactive,$gaming,$busy) {
+function Get-ReclaimMiB($available,$gaming,$busy) {
     if ($busy -or $available -ge 4096) {return 0}
     $cap = if ($gaming) {128} elseif ($available -lt 2048) {512} else {256}
-    $amount = [Math]::Min([double]$cap,[Math]::Min([double](4096-$available),[Math]::Floor($inactive/2)))
+    $amount = [Math]::Min([double]$cap,[double](4096-$available))
     if ($amount -lt 64) {return 0}
     return [int]$amount
 }
@@ -29,20 +29,68 @@ if (!$Inspect -and ($pressure.Available -ge 4096 -or $pressure.Busy)) {return}
 if (!(Get-Process vmmemWSL -ErrorAction SilentlyContinue)) {return}
 $running=(& wsl.exe --list --running --quiet | Out-String).Replace([string][char]0,'')
 if ($LASTEXITCODE -ne 0 -or $running -notmatch '(?m)^\s*docker-desktop\s*$') {return}
-$group='/sys/fs/cgroup/docker'
-$stat=& wsl.exe -d docker-desktop -u root -- cat "$group/memory.stat"
-$entry=@($stat -match '^inactive_file \d+$')
-if ($LASTEXITCODE -ne 0 -or $entry.Count -ne 1) {return}
-$inactive=[math]::Floor([long]($entry[0].Split(' ')[1])/1MB)
+# Inspect only background applications. Never reclaim the parent cgroup,
+# inference workers, databases, network services or the monitoring stack.
+$targets=@('open-webui','nextcloud-aio-collabora','kavita','photoprism','seerr',
+           'local-lidarr','local-radarr','local-sonarr','local-prowlarr','local-audiobookshelf')
+$names=@{}
+$paths=foreach ($row in (& docker.exe ps --no-trunc --format '{{.ID}} {{.Names}}')) {
+    if ($row -cmatch '^([a-f0-9]{64}) (\S+)$' -and $Matches[2] -cin $targets) {
+        $id=$Matches[1]
+        $names[$id]=$Matches[2]
+        "/sys/fs/cgroup/docker/$id/cpu.stat"
+        "/sys/fs/cgroup/docker/$id/memory.stat"
+    }
+}
+if ($LASTEXITCODE -or !$paths) {return}
+
+function Read-Usage {
+    $usage=@{}
+    $rows=& wsl.exe -d docker-desktop -u root --exec grep -HE '^(usage_usec|inactive_file|file_dirty|file_writeback) ' @paths
+    if ($LASTEXITCODE) {return $usage}
+    foreach ($row in $rows) {
+        if ($row -cmatch '^/sys/fs/cgroup/docker/([a-f0-9]{64})/(cpu|memory)\.stat:(\w+) (\d+)$') {
+            $id=$Matches[1]
+            if (!$usage[$id]) {$usage[$id]=@{}}
+            $usage[$id][$Matches[3]]=[long]$Matches[4]
+        }
+    }
+    return $usage
+}
+
+$first=Read-Usage
+Start-Sleep -Seconds 1
+$last=Read-Usage
 $gaming=[bool](Get-Process Client-Win64-Shipping -ErrorAction SilentlyContinue)
 $current=Get-Pressure
-$amount=Get-ReclaimMiB ([Math]::Max($current.Available,$pressure.Available)) $inactive $gaming ($current.Busy -or $pressure.Busy)
-$result=[ordered]@{Time=(Get-Date -Format o);AvailableBeforeMiB=$current.Available;InactiveMiB=$inactive;Gaming=$gaming;RequestedMiB=$amount}
+$available=[Math]::Max($current.Available,$pressure.Available)
+$budget=Get-ReclaimMiB $available $gaming ($current.Busy -or $pressure.Busy)
+$plan=[ordered]@{}
+foreach ($id in ($names.Keys | Sort-Object {$last[$_].inactive_file} -Descending)) {
+    $m=$last[$id]
+    if ($m.Count -ne 4 -or $first[$id].Count -ne 4 -or $m.file_dirty -or $m.file_writeback) {continue}
+    $cpu=$m.usage_usec-$first[$id].usage_usec
+    if ($cpu -lt 0 -or $cpu -gt 50000) {continue}
+    $cold=[Math]::Min([long]$m.inactive_file,[long]$first[$id].inactive_file)
+    $size=[Math]::Min($budget,[int][Math]::Floor($cold/2MB))
+    if ($size -lt 8) {continue}
+    $plan[$names[$id]]=$size
+    $budget-=$size
+}
+$amount=($plan.Values | Measure-Object -Sum).Sum
+$result=[ordered]@{Time=(Get-Date -Format o);AvailableBeforeMiB=$current.Available;Gaming=$gaming;RequestedMiB=$amount;Targets=$plan}
 if ($Inspect) {return [pscustomobject]$result}
 if (!$amount) {return}
 $result|ConvertTo-Json|Set-Content -LiteralPath $state
-& wsl.exe -d docker-desktop -u root -- sh -c "echo $($amount*1MB) swappiness=0 > $group/memory.reclaim"
-$result.ExitCode=$LASTEXITCODE
+$result.ExitCode=0
+foreach ($id in $names.Keys) {
+    $size=$plan[$names[$id]]
+    if (!$size) {continue}
+    $now=Get-Pressure
+    if ($now.Busy -or $now.Available -ge 4096) {break}
+    & wsl.exe -d docker-desktop -u root --exec sh -c "echo $($size*1MB) swappiness=0 > /sys/fs/cgroup/docker/$id/memory.reclaim"
+    if ($LASTEXITCODE) {$result.ExitCode=$LASTEXITCODE;break}
+}
 Start-Sleep -Seconds 5
 $result.AvailableAfterMiB=(Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes
 $result|ConvertTo-Json|Set-Content -LiteralPath $state
