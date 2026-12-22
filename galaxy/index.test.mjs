@@ -1,4 +1,6 @@
 import {test} from 'node:test';
+import {keypad} from './keypad.mjs';
+import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
 import {advertisedPort,bridge,launchApp} from './index.mjs';
 
@@ -65,4 +67,33 @@ test('only signed-in interactive requests can reach Galaxy dispatch',async ()=>{
     {backgroundRun:{}},{memoryFlush:{}},{inputProvenance:{kind:'inter_session'}},
     {inputProvenance:{kind:'internal_system'}},{inputProvenance:{kind:'external_user',sourceTool:'sessions_send'}}])
     await assert.rejects(status({...chat,...overrides}),/signed-in/);
+});
+
+test('calculator uses visible button bounds and reads only an unambiguous numeric display',()=>{
+  const pkg='example.calculator';
+  const node=(text,kind='Button')=>'<node class="android.widget.'+kind+'" package="'+pkg+'" enabled="true" clickable="true" text="'+text+'" bounds="[20,32][60,52]"/>';
+  const xml=[...'0123456789+C=×÷−'].map(k=>node(k)).join('');
+  const pad=keypad(xml+node('42 Calculation result','EditText'),pkg);
+  assert.equal(pad.display,'42');
+  assert.deepEqual(pad.keys.get('*'),{x:40,y:42});
+  assert.throws(()=>keypad(xml+node('9'),pkg));
+  assert.throws(()=>keypad(xml,'example.other'));
+  assert.equal(keypad(xml+node('8+2','EditText'),pkg).display,undefined);
+  const input=expression=>validate({action:'calculate',package:pkg,expression});
+  assert.ok(input('3*14'));
+  for(const invalid of ['1;2','', '1+2=', '1+'.repeat(20)+'9']) assert.equal(input(invalid),false);
+});
+
+test('Side button authorization is scoped to its live run and does not apply to background tasks',async()=>{
+  let factory;
+  bridge({registerHttpRoute(){},registerTool(f){factory=f;}},{key:'0'.repeat(64),nodeId:'test'},async()=>true);
+  const key=Symbol.for('assistant.galaxy.buttonRun');
+  const live={runId:'active',sessionKey:'phone'};
+  globalThis[key]=ctx=>ctx.runId===live.runId && ctx.sessionKey===live.sessionKey;
+  try {
+    const status=ctx=>factory(ctx).execute('test',{action:'status'});
+    await assert.rejects(status(live),/No live Termux/);
+    for (const changed of [{runId:'old'},{sessionKey:'other'},{backgroundRun:{}},{inputProvenance:{kind:'internal_system'}}])
+      await assert.rejects(status({...live,...changed}),/signed-in/);
+  } finally {delete globalThis[key];}
 });

@@ -1,24 +1,26 @@
 export const parameters = {
   type:'object', additionalProperties:false, required:['action'],
   properties:{
-    action:{type:'string',enum:['status','open','home','back','recents','tap','swipe','type']},
+    action:{type:'string',enum:['status','open','home','back','recents','tap','swipe','type','calculate']},
     package:{type:'string',description:'Exact Android package name. Required except for status, home and recents.'},
     x:{type:'integer',minimum:0,maximum:9999},
     y:{type:'integer',minimum:0,maximum:9999},
     direction:{type:'string',enum:['up','down','left','right']},
+    expression:{type:'string',description:'For calculate only. Arithmetic on the foreground calculator. Use digits and + - * / only. Clears the previous entry and presses equals.'},
     text:{type:'string',description:'Non-sensitive English letters, numbers and spaces only. Up to 120 characters.'},
   },
 };
 
 export function validate(p) {
   const fields = {status:[],home:[],recents:[],back:['package'],open:['package'],
-    tap:['package','x','y'],swipe:['package','direction'],type:['package','text']};
+    tap:['package','x','y'],swipe:['package','direction'],type:['package','text'],calculate:['package','expression']};
   if (!p || !Object.hasOwn(fields,p.action) || typeof p.action !== 'string') return false;
   const required = fields[p.action];
   if (Object.keys(p).length !== required.length+1) return false;
   return required.every(k => {
     const v=p[k];
     if (k==='package') return typeof v==='string' && v.length<=160 && /^[A-Za-z]\w*(?:\.\w+)+$/.test(v);
+    if (k==='expression') return typeof v==='string' && v.length<=32 && /^\d+(?:[+*/-]\d+)+$/.test(v);
     if (k==='text') return typeof v==='string' && /^[a-zA-Z0-9 ]{1,120}$/.test(v) && v.trim().length>0;
     if (k==='direction') return parameters.properties.direction.enum.includes(v);
     return Number.isInteger(v) && v>=0 && v<=9999;

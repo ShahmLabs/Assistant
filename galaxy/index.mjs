@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {validate,parameters} from './actions.mjs';
+import {calculator} from './keypad.mjs';
 
 function reachable(host,port) {
   return new Promise(resolve=>{
@@ -117,30 +118,40 @@ export function bridge(api, binding, isConnected) {
   async function dispatch(params,signal) {
     if (!validate(params)) throw Error('Invalid Android parameters.');
     if (busy) throw Error('Another Android action is in progress.');
-    if (!listener) throw Error('No live Termux session. Ask the owner to start galaxy.');
-    const active=listener;
     busy=true;
     try {
-      if (!await isConnected()) throw Error('Paired Galaxy disconnected.');
-      signal?.throwIfAborted();
-      if (listener!==active) throw Error('Termux connection changed. No action sent.');
-      const details=await new Promise((resolve,reject)=>{
-        const id=randomUUID();
-        function finish(result) {
-          clearTimeout(timer);
-          signal?.removeEventListener('abort',abort);
-          pending=undefined;
-          if (result) resolve(result);
-          else reject(Error('Android result unknown. Do not repeat the action.'));
-        }
-        const abort=()=>finish();
-        const timer=setTimeout(abort,15000);
-        signal?.addEventListener('abort',abort,{once:true});
-        pending={id,finish};
-        listener({id,params,expires:Date.now()+10000});
-      });
+      if (params.action!=='calculate') return await step(params,signal);
+      const send=async command=>{
+        const end=Date.now()+1500;
+        while (!listener && Date.now()<end) await wait(60,undefined,{signal});
+        return (await step(command,signal)).details;
+      };
+      const details=await calculator(params,binding,advertisedPort,send,signal);
       return {content:[{type:'text',text:JSON.stringify(details)}],details};
     } finally {busy=false;}
+  }
+  async function step(params,signal) {
+    if (!listener) throw Error('No live Termux session. Ask the owner to start galaxy.');
+    const active=listener;
+    if (!await isConnected()) throw Error('Paired Galaxy disconnected.');
+    signal?.throwIfAborted();
+    if (listener!==active) throw Error('Termux connection changed. No action sent.');
+    const details=await new Promise((resolve,reject)=>{
+      const id=randomUUID();
+      function finish(result) {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort',abort);
+        pending=undefined;
+        if (result) resolve(result);
+        else reject(Error('Android result unknown. Do not repeat the action.'));
+      }
+      const abort=()=>finish();
+      const timer=setTimeout(abort,15000);
+      signal?.addEventListener('abort',abort,{once:true});
+      pending={id,finish};
+      listener({id,params,expires:Date.now()+10000});
+    });
+    return {content:[{type:'text',text:JSON.stringify(details)}],details};
   }
   async function launch(app,signal) {
     let submitted=false;
@@ -168,13 +179,14 @@ export function bridge(api, binding, isConnected) {
   }
   api.registerTool(ctx=>({
     name:'galaxy_control',
-    description:'Read the live foreground Android package with status. Open apps or navigate the paired Galaxy. Check status before and after actions. Only plain non-sensitive text.',
+    description:'Read the live foreground Android package with status. Open apps or navigate the paired Galaxy. For arithmetic, open the Calculator app then use calculate with its package and expression. Check status before and after actions. Only plain non-sensitive text.',
     parameters,
     async execute(_id,params,signal) {
       // Gateway chat tools run as delegated reads even for authenticated, interactive owners.
       const chat=ctx.messageChannel==='webchat' && ctx.senderIsOwner===true && !!ctx.requesterSenderId;
       const direct=ctx.conversationReadOrigin==='direct-operator';
-      if (!(chat || direct) || ctx.backgroundRun || ctx.memoryFlush ||
+      const button=globalThis[Symbol.for('assistant.galaxy.buttonRun')]?.(ctx);
+      if (!(chat || direct || button) || ctx.backgroundRun || ctx.memoryFlush ||
           (ctx.inputProvenance && ctx.inputProvenance.kind!=='external_user') || ctx.inputProvenance?.sourceTool==='sessions_send')
         throw Error('Use a signed-in OpenClaw chat.');
       return dispatch(params,signal);
