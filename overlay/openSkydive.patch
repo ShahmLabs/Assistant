@@ -249,7 +249,7 @@ index d30c87c..47ff8a4 100644
 -windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 +windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
 diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
-index 9fbc456..bb6d5ee 100644
+index 9fbc456..be774f1 100644
 --- a/src-tauri/src/app.rs
 +++ b/src-tauri/src/app.rs
 @@ -40,6 +40,29 @@ use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
@@ -360,7 +360,7 @@ index 9fbc456..bb6d5ee 100644
  fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
      use tauri::window::{Effect, EffectState, EffectsBuilder};
      let effect = if cfg!(target_os = "macos") {
-@@ -822,8 +864,9 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+@@ -822,14 +864,22 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
          // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
          .content_protected(hidden_from_capture())
          .accept_first_mouse(true)
@@ -372,7 +372,20 @@ index 9fbc456..bb6d5ee 100644
      // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
      // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
      // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
-@@ -1097,7 +1140,7 @@ const MASCOT_MARGIN: f64 = 16.0;
+     #[cfg(target_os = "linux")]
+     let bar = bar.resizable(true);
+     let bar = bar.build()?;
++    // The tray and global shortcut depend on this one persistent webview.
++    #[cfg(windows)]
++    bar.on_window_event(|event| {
++        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
++            api.prevent_close();
++        }
++    });
+     round_corners(&bar);
+     let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
+         .title("openSkydive ink")
+@@ -1097,7 +1147,7 @@ const MASCOT_MARGIN: f64 = 16.0;
  /// Shows Beebou in the bottom-right corner of the screen, or hides it.
  fn show_mascot(app: &AppHandle, on: bool) {
      let Some(mascot) = window(app, MASCOT) else { return };
@@ -381,7 +394,7 @@ index 9fbc456..bb6d5ee 100644
          let _ = mascot.hide();
          return;
      }
-@@ -1137,6 +1180,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
+@@ -1137,6 +1187,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
      };
      menu.separator()
          .text("open", "Open openSkydive")
@@ -389,7 +402,7 @@ index 9fbc456..bb6d5ee 100644
          .text("history", "History")
          .text("settings", "Settings…")
          .text("welcome", "Permissions and key…")
-@@ -1181,6 +1225,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+@@ -1181,6 +1232,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                  eprintln!("openSkydive: {error}");
              }
          }
@@ -398,7 +411,7 @@ index 9fbc456..bb6d5ee 100644
          "quit" => app.exit(0),
          _ => {}
      })
-@@ -1469,7 +1515,11 @@ pub fn run() {
+@@ -1469,7 +1522,11 @@ pub fn run() {
                      .unwrap_or(data.join("mcp.json")),
                  marks: Mutex::new(Marks::default()),
              });
@@ -410,7 +423,7 @@ index 9fbc456..bb6d5ee 100644
              build_tray(&handle)?;
              let settings = handle.state::<Core>().store.load();
              bind_shortcuts(&handle, &settings);
-@@ -1491,6 +1541,9 @@ pub fn run() {
+@@ -1491,6 +1548,9 @@ pub fn run() {
          })
          .invoke_handler(tauri::generate_handler![
              send_command,
