@@ -515,3 +515,16 @@ The pinned OpenClaw runtime now overrides its direct minimatch 10.2.6 dependency
 The npm audit still counts four high and twelve moderate findings. The direct minimatch path is absent from the audit, but npm 12.2.3 bundles a separate affected copy. Do not replace files inside npm by hand. Recheck bundled glob, minimatch, promzard and tar on the next compatible npm release.
 
 For rollback when idle, stop StartGateway in the Assistant task folder. Restore minimatch into runtime/node_modules, package.json and package-lock.json into runtime and .package-lock.json into runtime/node_modules from the before-minimatch-11 backup. Revert the corresponding repository package files. Start the gateway and verify configuration, readiness, Galaxy connectivity and inference. Rollback restores the old direct dependency finding.
+
+### Standalone 4B CUDA cache, 22 December 2026
+
+The reviewed cache release was installed after idle checks and a protected backup. A second maintenance cycle stopped the first process and loaded a new one. Both used CUDA0 and 262144 tokens. The same local streaming request used 16 input tokens, returned OK and completed with HTTP 200 both times.
+
+| Measurement | Empty cache (718) | Reused cache (719) |
+|---|---:|---:|
+| Controller start of model load to worker ready | 60.57 s | 6.84 s |
+| Controller start of model load to residency restored | 63.46 s | 9.66 s |
+| First prompt evaluation | 26.177 s | 0.282 s |
+| First visible token from client request | 26.775 s | 0.680 s |
+
+These are separate process starts on the same Windows boot. The full second maintenance cycle took about 111 seconds including service pauses and restores. The cache held 23 files totaling 20,416,312 bytes after each request. OpenClaw, the tailnet endpoint and all 38 containers returned healthy. See the standalone CUDA cache section of README.md for rollback using assistant-cache-v1. A new GPU driver or an empty cache may require another cold start.
