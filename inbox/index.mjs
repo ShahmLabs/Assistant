@@ -7,26 +7,38 @@ const homePages = new Set([
   gmailHome,
   'https://web.whatsapp.com/',
 ]);
+const inboxHosts = new Set([...homePages].map(url => new URL(url).hostname));
 const readActions = new Set(['status', 'start', 'stop', 'tabs', 'focus', 'snapshot', 'text', 'screenshot', 'close']);
 
 export function review({ params }, account) {
   const profile = String(params.profile ?? '').trim().toLowerCase();
-  if (profile !== 'inbox' && !params.browser) return;
-  if (params.targetUrl && params.url && params.targetUrl !== params.url) {
+  const action = String(params.action ?? '').trim().toLowerCase();
+  const navigating = action === 'open' || action === 'navigate';
+  if (profile !== 'inbox') {
+    if (navigating && [params.targetUrl, params.url].some(value =>
+      typeof value === 'string' && inboxHosts.has(URL.parse(value)?.hostname.replace(/\.$/, '')))) {
+      return { block: true, blockReason: 'Use the inbox profile on the PC for this service.' };
+    }
+    if (!params.browser) return;
+  }
+  if (profile === 'inbox' && (params.node || (params.target && params.target !== 'host'))) {
+    return { block: true, blockReason: 'The inbox profile is available only on the PC.' };
+  }
+  if (params.targetUrl != null && params.url != null && params.targetUrl !== params.url) {
     return { block: true, blockReason: 'Use one inbox destination.' };
   }
-  const action = String(params.action ?? '').trim().toLowerCase();
-  if (readActions.has(action)) return;
-  if (['open', 'navigate'].includes(action)) {
+  const local = profile === 'inbox' ? { params: { ...params, target: 'host' } } : {};
+  if (readActions.has(action)) return local;
+  if (navigating) {
     const target = params.targetUrl ?? params.url;
     if (target === gmailHome && profile === 'inbox') {
       if (!account) return { block: true, blockReason: 'Configure the Gmail account first.' };
       const url = new URL('mail/', gmailHome);
       url.searchParams.set('authuser', account);
-      const key = params.targetUrl != null ? 'targetUrl' : 'url';
-      return { params: { ...params, [key]: url.href } };
+      if (params.url != null) local.params.url = url.href;
+      if (params.targetUrl != null) local.params.targetUrl = url.href;
     }
-    if (homePages.has(target)) return;
+    if (homePages.has(target)) return local;
   }
   if (action !== 'act') {
     return { block: true, blockReason: 'Use an inbox home page and the visible browser controls.' };
@@ -37,6 +49,7 @@ export function review({ params }, account) {
     return { block: true, blockReason: 'Use one visible inbox interaction at a time.' };
   }
   return {
+    ...local,
     requireApproval: {
       title: 'Review inbox action',
       description: 'Allow one browser ' + kind + '? This could send a message. Check the target and draft in chat first.',
