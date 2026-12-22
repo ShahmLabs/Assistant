@@ -49,7 +49,7 @@
   "agents": {"entries": {"main": {}}, "defaults": {
     "modelPolicy": {"allow": ["awac/assistant"]},
     "workspace": "D:/AI/Assistant/workspace", "model": {"primary": "awac/assistant"},
-    "models": {"awac/assistant": {}}, "maxConcurrent": 1, "thinkingDefault": "off",
+    "models": {"awac/assistant": {}}, "maxConcurrent": 2, "thinkingDefault": "off",
     "compaction": {"enabled":false},
     "skipBootstrap": true
   }},
@@ -79,7 +79,7 @@
     "toolSearch": {"mode":"tools","exclude":[{"source":"openclaw","name":"galaxy_control"},{"source":"openclaw","name":"get_goal"},{"source":"openclaw","name":"update_goal"},{"source":"openclaw","name":"memory_search"},{"source":"openclaw","name":"memory_get"},{"source":"openclaw","name":"session_status"}]},
     "allow": ["group:fs","skills_search","skills_read","memory_search","memory_get","exec","process","browser","nodes","galaxy_control","bundle-mcp","cron","get_goal","create_goal","update_goal","session_status"],
     "fs": {"workspaceOnly": true}, "elevated": {"enabled": false},
-    "exec": {"mode": "ask","timeoutSeconds": 90},
+    "exec": {"mode": "allowlist","timeoutSeconds": 90},
     "loopDetection": {"enabled": true}
   },
   "mcp": {"sessionIdleTtlMs": 120000, "servers": {"obsidian": {
