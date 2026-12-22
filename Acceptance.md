@@ -10,7 +10,13 @@
 
 With approval, Tailscale became the Always-on VPN with lockdown off. A Wi-Fi debugging trust prompt appeared and wireless debugging returned. The owner approved battery exemptions for Termux and Termux:Boot. Android marked the job ready but kept batching it. Manually running the ready job started the Python controller and ADB. The controller checks only the OpenClaw process, which already existed for notifications. Opening OpenClaw manually started NodeForegroundService and restored the gateway connection at 00:35:23. Power saving stayed on. The second boot above tested the updated configuration.
 
-The post-update YouTube voice run remains unverified. The earlier local replay used simulated results. To test, unplug USB, start from Home on trusted Wi-Fi, double-press the Side button and ask to open YouTube, go to Shorts, scroll down three times and open comments. Confirm the screen and spoken result without posting.
+## Galaxy navigation, 23 December
+
+The first spoken attempts exposed two problems. The gateway rejected the tool schema override from f5720d0, superseded by 163b1c9. Android also failed to launch nested activities. Commit fde6c87 delegates launcher resolution to Android. After a signed-in chat run supplied both a label and coordinates, 7e39f81 added a fresh label check before accepting those taps.
+
+At 01:01 OpenClaw swiped before entering Shorts and failed to open Comments. At 01:03 the signed-in Android chat retry explicitly requested the steps in order. OpenClaw opened YouTube, tapped Shorts, completed three upward gestures and tapped Comments. A separate wireless UI check confirmed the Shorts player and comment controls. The run took about 52 seconds, including about 27 seconds finding and tapping Comments. No comment was entered or posted.
+
+At 01:04 a synthetic recording of the original request reached the Side button endpoint. The transcript was accurate but the agent skipped tab selection. Commit 1e8333f instructs the agent to enter named tabs before scrolling. Intermediate runs encountered a reconnect delay and memory pressure. No admission limits changed. At 01:08 and 01:09 the agent selected Shorts and opened Comments but swiped down rather than up. An experimental direction hint led to repeated sideways gestures in another run. Two incomplete typing requests were rejected before dispatch. The run was aborted and the experimental change removed. The voice test failed despite agent success messages. Synthetic speech exercised transcription and the actual gateway and device, excluding the physical microphone and speaker matching.
 
 ## Voice and tool startup, 22 December at 23:51
 
