@@ -1,12 +1,23 @@
 import {randomUUID,timingSafeEqual} from 'node:crypto';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {validate,parameters} from './actions.mjs';
 
+export function advertisedPort(records, service) {
+  const ports=new Set();
+  for (const line of records.split(/\r?\n/)) {
+    const m=/^(\S+)\s+_adb-tls-connect\._tcp\.?\s+\S+:(\d{4,5})\s*$/.exec(line);
+    if (m && m[1]===service && +m[2]>=1024 && +m[2]<=65535) ports.add(+m[2]);
+  }
+  return ports.size===1 ? [...ports][0] : undefined;
+}
+
 export function bridge(api, binding, isConnected) {
   if (!/^[a-f0-9]{64}$/.test(binding.key) || !binding.nodeId)
     throw Error('Invalid Galaxy binding.');
-  let listener, pending, busy=false;
+  let listener, pending, busy=false, nextLookup=0;
   const expected=Buffer.from('Bearer '+binding.key);
   api.registerHttpRoute({path:'/plugins/galaxy-termux/session',auth:'plugin',async handler(req,res) {
     const auth=Buffer.from(req.headers.authorization || '');
@@ -23,6 +34,15 @@ export function bridge(api, binding, isConnected) {
     }
     let msg;
     try { msg=JSON.parse(data); } catch { return reply(400); }
+    if (msg?.op==='discovery') {
+      if (!binding.adbPath || !binding.adbService || Date.now()<nextLookup) return reply(204);
+      nextLookup=Date.now()+5000;
+      try {
+        const {stdout}=await promisify(execFile)(binding.adbPath,['mdns','services'],{windowsHide:true,timeout:5000});
+        const port=advertisedPort(stdout,binding.adbService);
+        return port ? reply(200,{port}) : reply(204);
+      } catch { return reply(204); }
+    }
     if (msg?.op==='poll') {
       if (listener || pending) return reply(409);
       return await new Promise(resolve=>{

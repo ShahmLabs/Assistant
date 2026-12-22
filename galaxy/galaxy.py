@@ -21,7 +21,7 @@ def port(label):
     return "127.0.0.1:" + str(int(value))
 
 
-def connect(pair, background):
+def connect(pair, background, key):
     if pair:
         subprocess.run(["adb", "pair", port("Pairing dialog")], check=True)
     devices = subprocess.check_output(["adb", "devices"], text=True, timeout=10)
@@ -29,11 +29,12 @@ def connect(pair, background):
     if len(local) == 1 and not pair:
         return local[0]
     if background:
-        services = subprocess.check_output(["adb", "mdns", "services"], text=True, timeout=8)
-        ports = set(re.findall(r"_adb-tls-connect\._tcp\.?\s+\S+:(\d{4,5})\s*$", services, re.M))
-        if len(ports) != 1:
+        # Termux's adb has no mDNS support. Only accept a port, never a host.
+        service = post(key, {"op": "discovery"})
+        number = service.get("port") if isinstance(service, dict) else None
+        if type(number) is not int or not 1024 <= number <= 65535:
             raise ConnectionError("Waiting for local wireless debugging")
-        target = "127.0.0.1:" + ports.pop()
+        target = "127.0.0.1:" + str(number)
     else:
         target = port("Main Wireless debugging screen, connection")
     subprocess.run(["adb", "connect", target], check=True, timeout=10, capture_output=True)
@@ -116,10 +117,15 @@ def post(key, message):
 
 def serve(background):
     key = (Path.home() / ".galaxy-termux.key").read_text().strip()
-    target = connect(sys.argv[1:] == ["pair"], background)
+    target = connect(sys.argv[1:] == ["pair"], background, key)
 
     def shell(*args):
         return subprocess.check_output(["adb", "-s", target, "shell", *args], text=True, timeout=5)
+
+    def check_transport():
+        state = subprocess.check_output(["adb", "-s", target, "get-state"], text=True, timeout=5)
+        if state.strip() != "device":
+            raise ConnectionError("Galaxy transport unavailable")
 
     if shell("getprop", "ro.product.model").strip() != "SM-A546E":
         raise SystemExit("Expected the paired Galaxy A54.")
@@ -135,7 +141,7 @@ def serve(background):
         job = post(key, {"op": "poll"})
         if job is None:
             if background:
-                subprocess.run(["adb", "-s", target, "get-state"], check=True, timeout=5, capture_output=True)
+                check_transport()
             continue
         try:
             result = execute(shell, job["params"], job["expires"])
@@ -143,6 +149,8 @@ def serve(background):
             result = {"state": "failed"}
         print(job["params"]["action"], result["state"])
         post(key, {"id": job["id"], "result": result})
+        if background and result["state"] == "failed":
+            check_transport()
 
 
 def main():

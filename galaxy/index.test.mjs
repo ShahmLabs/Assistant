@@ -1,6 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {bridge} from './index.mjs';
+import {advertisedPort,bridge} from './index.mjs';
+
+test('discovery requires a unique TLS connection port for the bound service',()=>{
+  const line='adb-test\t_adb-tls-connect._tcp\t192.0.2.1:42001';
+  assert.equal(advertisedPort(line+'\r\n'+line,'adb-test'),42001);
+  for (const invalid of [line.replace('test','other'),line.replace('connect','pairing'),
+      line.replace('42001','99999'),line.replace('42001','1023'),line+'\n'+line.replace('42001','42002')])
+    assert.equal(advertisedPort(invalid,'adb-test'),undefined);
+});
 
 test('only signed-in interactive requests can reach Galaxy dispatch',async ()=>{
   let factory;
