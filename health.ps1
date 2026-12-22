@@ -6,7 +6,13 @@ function Get-AssistantHealth($Url) {
     catch { return $null }
 }
 $gateway = Get-AssistantHealth 'http://127.0.0.1:18789/readyz'
-$tailnet = Get-AssistantHealth 'https://pc.example.invalid:9446/healthz'
+$tailnetStatus = $null
+$tailnet = try {
+    Invoke-RestMethod 'https://pc.example.invalid:9446/healthz' -TimeoutSec 6 -NoProxy -MaximumRedirection 0 -SkipHttpErrorCheck -StatusCodeVariable tailnetStatus
+} catch { $null }
+$tailnetLive = $tailnetStatus -eq 200 -and $tailnet.ok
+# A proxy reporting its local upstream is down is itself reachable.
+$upstreamDown = !$gateway.ready -and $tailnetStatus -in 502,503,504
 $router = Get-AssistantHealth 'http://127.0.0.1:18791/health'
 $awac = Get-AssistantHealth 'http://127.0.0.1:11434/api/ps'
 $capacity = try {
@@ -44,7 +50,8 @@ $inference = if ($awacUnavailable -or !$router.status) { 'unavailable' }
 $report = [ordered]@{
     time = Get-Date -Format o
     gatewayReady = [bool]$gateway.ready
-    tailnetLive = [bool]$tailnet.ok
+    tailnetLive = $tailnetLive
+    tailnetHttpStatus = $tailnetStatus
     router = $router.status
     waiting = $router.waiting
     speechCached = $router.speechCached
@@ -107,7 +114,7 @@ if ($Monitor) {
     # The desktop overlay is started on demand. An absent app is not an outage.
     $failed = @(
         if (!$gateway.ready) { 'OpenClaw' }
-        if (!$tailnet.ok) { 'Tailscale Serve' }
+        if (!$tailnetLive -and !$upstreamDown) { 'Tailscale Serve' }
         if (!$router.status) { 'Inference router' }
         if ($awacUnavailable) { 'AWAC' }
         if ($desktop -and !$connected) { 'Desktop bridge' }
@@ -142,4 +149,4 @@ if ($Monitor) {
     exit 0
 }
 $report | ConvertTo-Json -Depth 4
-if (!$gateway.ready -or !$tailnet.ok -or $inference -eq 'unavailable' -or !$awac.models -or !$connected) { exit 1 }
+if (!$gateway.ready -or !$tailnetLive -or $inference -eq 'unavailable' -or !$awac.models -or !$connected) { exit 1 }

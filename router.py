@@ -568,6 +568,8 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--status']:
         print(json.dumps(capacity()))
         sys.exit(0)
+    from startup_limit import check_restarts
+    check_restarts('Router', ROOT / 'logs')
     app = Starlette(routes=[Route('/v1/chat/completions', chat, methods=['POST']),
                             Route('/api/chat', chat, methods=['POST']),
                             Route('/v1/speech/{mode}', speech, methods=['POST']), Route('/health', health)])

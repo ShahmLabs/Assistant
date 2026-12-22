@@ -6,8 +6,10 @@ import sys
 
 import win32api
 import win32job
+from startup_limit import check_restarts
 
 root = Path(r'D:\AI\Assistant')
+check_restarts('Gateway', root / 'logs')
 state = root / 'state'
 job = win32job.CreateJobObject(None, f"OpenClaw-{os.getpid()}")
 kind = win32job.JobObjectExtendedLimitInformation
