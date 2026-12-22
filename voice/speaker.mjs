@@ -1,4 +1,4 @@
-import { post, reader, wakeRun, stopCommand } from './turns.mjs';
+import { post, reader, rememberAction, wakeRun, stopCommand } from './turns.mjs';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -149,6 +149,7 @@ export function registerSpeaker(api, speech, phrases) {
         const text=await launch?.(command,AbortSignal.any([current.signal,AbortSignal.timeout(9000)])).catch(()=>undefined)
           ?? 'Galaxy control is unavailable. Check Termux and Wireless debugging.';
         current.signal.throwIfAborted();
+        rememberAction(session,words,text);
         announcement={text,until:Date.now()+15000};
         void post(session,text).catch(()=>{});
         res.writeHead(202).end();

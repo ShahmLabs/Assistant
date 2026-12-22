@@ -95,6 +95,23 @@ test('scope chat history to one relevant text pair and retain current tool calls
   assert.deepEqual(select('Earlier discussion about lemons').slice(1,-3),[]);
 });
 
+test('a direct phone result takes precedence over an unrelated prior exchange',()=>{
+  const policy={role:'system',content:'policy'};
+  const previous=[policy,{role:'user',content:'Who are you?'},{role:'assistant',content:'An assistant.'}];
+  const action={request:'Launch my calendar',result:'Android did not confirm the launch.'};
+  const question={role:'user',content:'And why is that?'};
+  const notice={role:'assistant',content:action.result};
+  const user={role:'user',content:action.request};
+  for(const history of [previous,[...previous,notice]]) {
+    assert.deepEqual(selectContext({messages:[...history,question]},question,action).messages,
+      [policy,user,notice,question]);
+  }
+  assert.deepEqual(selectContext({messages:[...previous,notice,question]},question).messages,
+    [policy,notice,question]);
+  const fresh={role:'user',content:'Describe a sunflower.'};
+  assert.deepEqual(selectContext({messages:[...previous,fresh]},fresh,action).messages,[policy,fresh]);
+});
+
 test('speak the full answer beyond the previous character limit', () => {
   const chunks = [];
   const output = reader(piece=>chunks.push(piece));

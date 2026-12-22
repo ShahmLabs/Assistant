@@ -4,6 +4,17 @@ import { join } from 'node:path';
 
 const talk = new AsyncLocalStorage();
 const runs = new Map();
+// Direct phone actions bypass chat.send. Keep one short-lived exchange for the next turn.
+let phoneAction;
+export function rememberAction(session,request,result) {
+  const action={session,request,result};
+  phoneAction=action;
+  setTimeout(()=>{if(phoneAction===action) phoneAction=undefined;},300000).unref();
+}
+export function priorAction(ctx) {
+  const run=runs.get(ctx?.sessionKey);
+  if (run && run.runId===ctx.runId) return run.action;
+}
 export const consult = (reader, run) => talk.run(reader, run);
 
 export const stopCommand = /^(?:please\s+)?(?:stop(?:[,.!]?\s+stop){0,2}|cancel|quiet|pause|stop talking|be quiet)(?:\s+please)?[.!?\s]*$/i;
@@ -118,11 +129,11 @@ export function reader(emit) {
 }
 
 // Select prior conversation only. Keep policy and the entire live tool exchange intact.
-export function selectContext(payload, user) {
+export function selectContext(payload, user, action) {
   const messages = payload?.messages;
   if (!Array.isArray(messages)) return payload;
   const start = messages.findLastIndex(m => m.role === 'user');
-  if (start < 1) return payload;
+  if (start < 0) return payload;
   const prior = messages.slice(0,start);
   const policy = prior.filter(m => m.role === 'system' || m.role === 'developer');
   const raw = user?.content ?? messages[start].content;
@@ -135,11 +146,24 @@ export function selectContext(payload, user) {
     const terms = new Set(query.toLowerCase().match(/[a-z0-9]{4,}/g));
     for (const word of ['previous','earlier','said','discussed','mentioned','last','time','what','about','that','were','with','from']) terms.delete(word);
     const recall = terms.size > 0 && /\b(?:previous|earlier|you said|we discussed|you mentioned|last time)\b/i.test(query);
+    if (action && !recall) {
+      return {...payload,messages:[...policy,
+        {role:'user',content:action.request},
+        {role:'assistant',content:action.result},
+        ...messages.slice(start)]};
+    }
     let best = recall ? 0 : -1;
     let answer;
     for (let i = start-1; i >= 0; i--) {
       const m = messages[i];
-      if (m.role === 'assistant' && !m.tool_calls?.length && m.content) answer ??= m;
+      if (m.role === 'assistant' && !m.tool_calls?.length && m.content) {
+        if (answer && !recall) {
+          // A separate assistant notice is newer than the preceding question/answer pair.
+          if (typeof answer.content==='string') selected.push({role:'assistant',content:answer.content.slice(-1200)});
+          break;
+        }
+        answer ??= m;
+      }
       // OpenClaw inserts a separate metadata user message before each new question.
       if (m.role !== 'user' || !answer) continue;
       const pair = [m, answer];
@@ -233,6 +257,10 @@ export function registerTurns(api) {
     let run = runs.get(key);
     if (stream==='lifecycle' && data.phase==='start') {
       run = {runId, id:sessionId, start:ts, stages:new Set(), messages:[], text:'', talk:talk.getStore()};
+      if (phoneAction?.session===key) {
+        run.action=phoneAction;
+        phoneAction=undefined;
+      }
       runs.set(key,run);
     }
     if (!run || run.runId!==runId || run.ended) return;

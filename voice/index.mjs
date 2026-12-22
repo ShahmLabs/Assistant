@@ -1,4 +1,4 @@
-import { consult, markWake, reader, selectContext, registerTurns, voiceRequest, stopCommand, speakDirectly } from './turns.mjs';
+import { consult, markWake, priorAction, reader, selectContext, registerTurns, voiceRequest, stopCommand, speakDirectly } from './turns.mjs';
 import { buttonRun, registerSpeaker } from './speaker.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -237,7 +237,7 @@ export default {
       if (wake) markWake(ctx);
       const short = voiceRequest(ctx, buttonPrompt ? {content:buttonPrompt} : user, payload);
       if (short) return { payload: short };
-      const scoped = selectContext(payload, user);
+      const scoped = selectContext(payload, user, priorAction(ctx));
       if ((wake || origin?.kind === 'realtime_voice') && scoped?.think && scoped.think !== 'off')
         return { payload: { ...scoped, think: false } };
       if (scoped !== payload) return { payload: scoped };
