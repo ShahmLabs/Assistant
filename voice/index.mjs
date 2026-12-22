@@ -16,10 +16,10 @@ async function speech(mode, body, signal) {
 }
 
 // Generate the next phrase while the current one plays.
-function phrases(text) {
+export function phrases(text, pause = false) {
   const items = text.split(/^[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+/m).map(s => s.trim()).filter(Boolean);
   return items.flatMap((item, index) => splitPhrase(item).map((text, i) => ({
-    text, pause: index > 0 && i === 0,
+    text, pause: (pause || index > 0) && i === 0,
   })));
 }
 
@@ -96,14 +96,14 @@ export function createBridge(req) {
       let playback = Promise.resolve(), next = playback, deadline = 0;
       const output = reader((piece, pause) => {
         if (signal.aborted) return;
-        for (const part of phrases(piece)) {
+        for (const part of phrases(piece, pause)) {
           const samplesReady = next.then(() => speech('audio', part.text, signal));
           samplesReady.catch(() => {});
           next = playback;
           playback = playback.then(async () => {
             signal.throwIfAborted();
             const samples = await samplesReady;
-            const audio = pause || part.pause ? Buffer.concat([Buffer.alloc(320 * 48), samples]) : samples;
+            const audio = part.pause ? Buffer.concat([Buffer.alloc(320 * 48), samples]) : samples;
             signal.throwIfAborted();
             if (!speaking) {
               speaking = true;

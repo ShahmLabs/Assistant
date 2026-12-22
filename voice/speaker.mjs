@@ -156,9 +156,7 @@ export function registerSpeaker(api, speech, phrases) {
       let until = Date.now() + 25000;
       const pending = [];
       const output = reader((piece, pause) => {
-        const parts = phrases(piece);
-        if (pause && parts.length) parts[0].pause = true;
-        pending.push(...parts);
+        pending.push(...phrases(piece,pause));
       });
       while (Date.now() < until && !signal.aborted) {
         const stamp = revision.get().data_version;

@@ -3,6 +3,13 @@ import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
 import { appCommand, latest } from './speaker.mjs';
+import { phrases } from './index.mjs';
+
+test('a long bullet pauses once even when synthesis splits it into several phrases',()=>{
+  const parts=phrases('2. First sentence. The remainder of the second item continues for several more words.\n3. Next item.',true);
+  assert.ok(parts.length>=3);
+  assert.deepEqual(parts.filter(p=>p.pause).map(p=>p.text),['First sentence.','Next item.']);
+});
 
 test('speak stable text before completion and never replay its prefix', () => {
   const chunks = [];
