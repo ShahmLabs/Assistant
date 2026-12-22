@@ -29,7 +29,6 @@ public class Speaker extends Service {
     private volatile AudioTrack player;
     private final AtomicBoolean silent = new AtomicBoolean();
     private final AtomicBoolean checking = new AtomicBoolean();
-    private volatile float focusVolume=1f;
     private Thread worker;
     private final Semaphore reconnect = new Semaphore(0);
     private NotificationManager manager;
@@ -346,10 +345,9 @@ public class Speaker extends Service {
                 AudioTrack track=player;
                 if (track==null) return;
                 try {
-                    if (change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) focusVolume=0.45f;
-                    else if (change==AudioManager.AUDIOFOCUS_GAIN) focusVolume=1f;
+                    if (change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) track.setVolume(0.45f);
+                    else if (change==AudioManager.AUDIOFOCUS_GAIN) track.setVolume(1f);
                     else { silence(); return; }
-                    if (!checking.get()) track.setVolume(focusVolume);
                 } catch (IllegalStateException ignored) {} // Playback already ended.
             }).build();
         if (audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
@@ -361,7 +359,6 @@ public class Speaker extends Service {
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(24000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setBufferSizeInBytes(Math.max(12000,AudioTrack.getMinBufferSize(24000,4,2))).build();
-            focusVolume=1f;
             player=track;
             lastMic = "Opening microphone…";
             update("Speaking · say stop to interrupt",true);
@@ -396,8 +393,6 @@ public class Speaker extends Service {
             HttpURLConnection c=null;
             try {
                 if (closed || player!=track || silent.get()) return;
-                // Make room for the command while the PC confirms it. Keep playing on noise.
-                track.setVolume(0.22f);
                 c=(HttpURLConnection)new URL(BASE+"interrupt").openConnection();
                 c.setConnectTimeout(2000);
                 c.setReadTimeout(4500);
@@ -423,10 +418,7 @@ public class Speaker extends Service {
                 if (player==track && !silent.get()) update("Stop check unavailable · tap Silence",true);
             } finally {
                 if (c!=null) c.disconnect();
-                synchronized (this) {
-                    checking.set(false);
-                    if (player==track && !silent.get()) track.setVolume(focusVolume);
-                }
+                checking.set(false);
             }
         },"Playback command").start();
     }
