@@ -90,8 +90,9 @@ $report = [ordered]@{
     resident = @($awac.models | Select-Object name,context_length,residency_epoch)
     desktopListener = $connected
 }
-function Stop-IdleBrowser([ValidateSet('inbox','openclaw')]$ProfileName, [datetime]$IdleBefore) {
-    $port = if ($ProfileName -eq 'inbox') { 18801 } else { 18800 }
+function Stop-IdleBrowser([datetime]$IdleBefore) {
+    $port = 18800
+    $ProfileName = 'openclaw'
     $marker = "$root\state\$ProfileName.activity"
     $last = (Get-Item -LiteralPath $marker -ErrorAction SilentlyContinue).LastWriteTimeUtc
     if (!$last -or $last -gt $IdleBefore) { return }
@@ -160,8 +161,7 @@ $report.android = $android
 if ($Monitor) {
     if ($gateway.ready) {
         $cutoff = [datetime]::UtcNow.AddMinutes(-2)
-        $report.inboxCleanup = try { Stop-IdleBrowser inbox $cutoff } catch { 'unavailable' }
-        $report.browserCleanup = try { Stop-IdleBrowser openclaw $cutoff } catch { 'unavailable' }
+        $report.browserCleanup = try { Stop-IdleBrowser $cutoff } catch { 'unavailable' }
     }
     $route = "$root\state\phone-reminders.json"
     if ($android.connected -and (Test-Path $route)) {
