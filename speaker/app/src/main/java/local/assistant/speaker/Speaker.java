@@ -21,6 +21,7 @@ public class Speaker extends Service {
     private volatile AudioTrack player;
     private final AtomicBoolean silent = new AtomicBoolean();
     private final AtomicBoolean checking = new AtomicBoolean();
+    private volatile float focusVolume=1f;
     private Thread worker;
     private NotificationManager manager;
 
@@ -54,9 +55,12 @@ public class Speaker extends Service {
             worker=new Thread(this::listen,"Wake replies");
             worker.start();
         }
-        if ("listen".equals(intent.getAction()) && capturing.compareAndSet(false,true)) {
-            if (player!=null) silence();
-            new Thread(this::capture,"Side button").start();
+        if ("listen".equals(intent.getAction())) {
+            ResultReceiver indicator=intent.getParcelableExtra("indicator");
+            if (capturing.compareAndSet(false,true)) {
+                if (player!=null) silence();
+                new Thread(()->capture(indicator),"Side button").start();
+            } else if (indicator!=null) indicator.send(0,null);
         }
         return START_NOT_STICKY;
     }
@@ -72,11 +76,13 @@ public class Speaker extends Service {
         lastRequest="Side button · "+message;
         android.util.Log.i("WakeRequest",lastRequest);
     }
-    private void capture() {
+    private void capture(ResultReceiver indicator) {
         HttpURLConnection c=null;
         requestStatus("Starting microphone");
         try {
-            byte[] audio=recordRequest();
+            byte[] audio;
+            try { audio=recordRequest(indicator); }
+            finally { if (indicator!=null) indicator.send(0,null); }
             if (closed) return;
             if (audio==null) { hint(lastRequest); return; }
             requestStatus("Uploading "+audio.length/48+" ms of speech");
@@ -104,7 +110,7 @@ public class Speaker extends Service {
         }
     }
 
-    private byte[] recordRequest() throws IOException {
+    private byte[] recordRequest(ResultReceiver indicator) throws IOException {
         int channel=AudioFormat.CHANNEL_IN_MONO, format=AudioFormat.ENCODING_PCM_16BIT;
         int size=AudioRecord.getMinBufferSize(24000,channel,format);
         AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,24000,channel,format,Math.max(size,9600));
@@ -124,7 +130,8 @@ public class Speaker extends Service {
                     AudioRecordingConfiguration config=mic.getActiveRecordingConfiguration();
                     muted=config!=null && config.isClientSilenced();
                 }
-                if (i==8) hint(muted?"Microphone busy":"Listening…");
+                if (i==0 && indicator!=null) indicator.send(1,null);
+                if (i==8 && muted) hint("Microphone busy");
                 double power=0;
                 for (int j=0;j<n;j++) {
                     power+=(double)frame[j]*frame[j];
@@ -198,9 +205,10 @@ public class Speaker extends Service {
                 AudioTrack track=player;
                 if (track==null) return;
                 try {
-                    if (change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) track.setVolume(0.45f);
-                    else if (change==AudioManager.AUDIOFOCUS_GAIN) track.setVolume(1f);
-                    else if (change==AudioManager.AUDIOFOCUS_LOSS || change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) silence();
+                    if (change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) focusVolume=0.45f;
+                    else if (change==AudioManager.AUDIOFOCUS_GAIN) focusVolume=1f;
+                    else { silence(); return; }
+                    if (!checking.get()) track.setVolume(focusVolume);
                 } catch (IllegalStateException ignored) {} // Playback already ended.
             }).build();
         if (audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
@@ -212,6 +220,7 @@ public class Speaker extends Service {
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(24000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setBufferSizeInBytes(Math.max(12000,AudioTrack.getMinBufferSize(24000,4,2))).build();
+            focusVolume=1f;
             player=track;
             lastMic = "Opening microphone…";
             update("Speaking · say stop to interrupt",true);
@@ -246,6 +255,8 @@ public class Speaker extends Service {
             HttpURLConnection c=null;
             try {
                 if (closed || player!=track || silent.get()) return;
+                // Make room for the command while the PC confirms it. Keep playing on noise.
+                track.setVolume(0.22f);
                 c=(HttpURLConnection)new URL(BASE+"interrupt").openConnection();
                 c.setConnectTimeout(2000);
                 c.setReadTimeout(4500);
@@ -267,11 +278,14 @@ public class Speaker extends Service {
                         update("Stop check unavailable · tap Silence",true);
                     }
                 }
-            } catch (IOException failure) {
+            } catch (IOException | IllegalStateException failure) {
                 if (player==track && !silent.get()) update("Stop check unavailable · tap Silence",true);
             } finally {
                 if (c!=null) c.disconnect();
-                checking.set(false);
+                synchronized (this) {
+                    checking.set(false);
+                    if (player==track && !silent.get()) track.setVolume(focusVolume);
+                }
             }
         },"Playback command").start();
     }
@@ -363,7 +377,7 @@ public class Speaker extends Service {
                 }
                 if (voice>=(level==0 ? 9 : level==1 ? 3 : 2)) candidate=true;
                 quiet=rms>threshold ? 0 : quiet+1;
-                if (candidate && (quiet>=8 || used==clip.length) && !checking.get()) {
+                if (candidate && (quiet>=5 || used==clip.length) && !checking.get()) {
                     checkCommand(track,java.util.Arrays.copyOf(clip,used));
                     candidate=false;
                     used=window=quiet=0;
