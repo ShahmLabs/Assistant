@@ -31,8 +31,33 @@ collector = Path(r'D:\Docker\Maintenance\Kuma-Collectors\Collect-KumaHealth.ps1'
 reviewed = '4722B68E7AA1E4AF3BE272CD96B4A55E55FF5765B849C17E79447AB592C3233F'
 
 
-def project(context, gaming=False, monitor=False):
-    if monitor:
+def project(context, gaming=False, monitor=False, storage=False):
+    if storage:
+        check(context == 262144 and not (gaming or monitor), 'Expected installed monitoring release')
+        old_probe = collector.read_bytes()
+        check(digest(old_probe) == reviewed, 'Collector changed')
+        probe = old_probe.replace(
+            b"    $dockerInfo = docker info --format '{{.ServerVersion}}' 2>&1\n"
+            b"    if ($LASTEXITCODE -ne 0) { throw 'Docker Engine unavailable' }\n", b'')
+        probe = probe.replace(b'    if ($names.Count -gt 0) {',
+                              b'    $dockerInfo = $true\n    if ($names.Count -gt 0) {')
+        probe = probe.replace(b'"Docker Engine version: $dockerInfo"', b"'Docker Engine responding'")
+        check(digest(probe) == 'CF0EA224076EDB69544681621BA20D62133990959FF62B862D9ADA3E62C7FFFF',
+              'Unexpected Docker status probe')
+        data = gate.read_bytes().replace(b'(REVIEWED, ', f"(REVIEWED, '{digest(probe)}', ".encode())
+        runner = code / 'native_runner.py'
+        devices = runner.read_bytes().replace(b'text=True, check=True, timeout=15)',
+                                               b'text=True, check=True, timeout=45)')
+        sources = [
+            (gate, data, 'C0C47D5BF2CD1BBE456B5304B80D78D52F07729591E37E04B6D847D5B2CCB410',
+             'C7B2120FDC2EB1796BB38CCB8FBFC1DD08DCFA00443FB8D441882CFFD3425E8E', 2),
+            (runner, devices, '4EFC9BB1AC6B168855CF6E1FDEE1F5EEA4D793633788A18C51DAB8C053215C77',
+             '9423A79DCE4C546E21C02EAEE817BAEFD851F02D23F5B18265642F9C062BB074', 1),
+        ]
+        original = 'DAADB00B6E6720394052A939007D536F71BF4315B90EFC20C56EDD10719951E1'
+        target = '8E160FC02555C353CCA57BDC631221B628BCB311B54C6CB30CC86EC4F0ED5E54'
+        package_pin = 'FC7EF018986976B83FD2AF1DC1B77F5E70482D51F7F2D3C85104AD09FF772083'
+    elif monitor:
         check(context == 262144 and not gaming, 'Expected installed gaming release')
         check(host.sha(collector) == reviewed, 'Collector changed')
         data = gate.read_bytes().replace(b'(REVIEWED, ', f"(REVIEWED, '{reviewed}', ".encode())
@@ -85,6 +110,8 @@ def project(context, gaming=False, monitor=False):
     for name, pin in json.loads(hashes).items():
         path = wud / name
         check((digest(updated[path]) if path in updated else host.sha(path)) == pin, name)
+    if storage:
+        prior[collector], updated[collector] = old_probe, probe
     return prior, updated
 
 
@@ -132,7 +159,7 @@ def switch(before, after):
     with host.wud_lock():
         fence()
         check(all(path.read_bytes() == data for path, data in before.items()), 'Release changed')
-        if gate in after and reviewed.encode() in after[gate]:
+        if gate in after and collector not in after and reviewed.encode() in after[gate]:
             check(host.sha(collector) == reviewed, 'Collector changed during maintenance')
         stop()
         try:
@@ -158,7 +185,7 @@ def deploy(prior, updated, context):
     backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
     previous = 262144 if gaming else 131072 if context == 262144 else 32768
     if gate in updated:
-        backup = STATE / 'rollback' / 'assistant-monitor-v1'
+        backup = STATE / 'rollback' / ('assistant-storage-v1' if collector in updated else 'assistant-monitor-v1')
         previous = 262144
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
@@ -227,8 +254,9 @@ if __name__ == '__main__':
     parser.add_argument('--context', type=int, choices=(131072, 262144), default=131072)
     parser.add_argument('--gaming', action='store_true')
     parser.add_argument('--monitor', action='store_true')
+    parser.add_argument('--storage', action='store_true')
     args = parser.parse_args()
-    prior, updated = project(args.context, args.gaming, args.monitor)
+    prior, updated = project(args.context, args.gaming, args.monitor, args.storage)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
         deploy(prior, updated, args.context)
