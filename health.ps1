@@ -1,9 +1,15 @@
 param([switch]$Monitor)
 $ErrorActionPreference = 'Stop'
 $root = 'D:\AI\Assistant'
-function Get-AssistantHealth($Url) {
-    try { Invoke-RestMethod $Url -TimeoutSec 6 -NoProxy }
-    catch { return $null }
+function Read-Probe($Request) {
+    try {
+        $response = $Request.GetAwaiter().GetResult()
+        try {
+            if ($response.IsSuccessStatusCode) {
+                $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+            }
+        } finally { $response.Dispose() }
+    } catch { return $null }
 }
 function Get-AssistantConfigDrift($Source, $Runtime) {
     $files = [ordered]@{
@@ -29,33 +35,29 @@ function Get-AssistantConfigDrift($Source, $Runtime) {
         } catch { $file }
     }
 }
-$configDrift = @(Get-AssistantConfigDrift $PSScriptRoot $root)
-$gateway = Get-AssistantHealth 'http://127.0.0.1:18789/readyz'
-$tailnetStatus = $null
-$tailnet = try {
-    Invoke-RestMethod 'https://pc.example.invalid:9446/healthz' -TimeoutSec 6 -NoProxy -MaximumRedirection 0 -SkipHttpErrorCheck -StatusCodeVariable tailnetStatus
-} catch { $null }
+# Share one timeout window. A slow endpoint must not delay starting the other probes.
+$handler = [Net.Http.HttpClientHandler]::new()
+$handler.UseProxy = $false
+$handler.AllowAutoRedirect = $false
+$client = [Net.Http.HttpClient]::new($handler)
+$client.Timeout = [TimeSpan]::FromSeconds(15)
+try {
+    $localProbe = $client.GetAsync('http://127.0.0.1:18789/readyz')
+    $tailProbe = $client.GetAsync('https://pc.example.invalid:9446/healthz')
+    $routerProbe = $client.GetAsync('http://127.0.0.1:18791/health')
+    $modelProbe = $client.GetAsync('http://127.0.0.1:11434/api/ps')
+    $configDrift = @(Get-AssistantConfigDrift $PSScriptRoot $root)
+    $gateway = Read-Probe $localProbe
+    $router = Read-Probe $routerProbe
+    $awac = Read-Probe $modelProbe
+    $tailnet = Read-Probe $tailProbe
+    $tailnetStatus = if ($tailProbe.IsCompletedSuccessfully) { [int]$tailProbe.Result.StatusCode }
+} finally { $client.Dispose() }
 $tailnetLive = $tailnetStatus -eq 200 -and $tailnet.ok
-# A proxy reporting its local upstream is down is itself reachable.
 $upstreamDown = !$gateway.ready -and $tailnetStatus -in 502,503,504
-$router = Get-AssistantHealth 'http://127.0.0.1:18791/health'
-$awac = Get-AssistantHealth 'http://127.0.0.1:11434/api/ps'
 $capacity = try {
     & 'D:\Projects\AWAC\MCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\router.py" --status 2>$null | ConvertFrom-Json
 } catch { $null }
-$android = if ($gateway.ready) {
-    try {
-        $list = & "$PSScriptRoot\claw.ps1" gateway call node.list --timeout 5000 --json 2>$null | ConvertFrom-Json
-        if ($null -ne $list.nodes) {
-            $phones = @($list.nodes | Where-Object platform -EQ 'android')
-            [ordered]@{
-                paired = @($phones | Where-Object paired).Count
-                connected = @($phones | Where-Object connected).Count
-                versions = @($phones | Where-Object connected | Select-Object -ExpandProperty version -Unique)
-            }
-        }
-    } catch { $null }
-}
 $desktop = Get-Process openskydive -ErrorAction SilentlyContinue |
     Where-Object Path -EQ "$root\openSkydive\openskydive.exe"
 $connected = $false
@@ -84,7 +86,7 @@ $report = [ordered]@{
     speechFloorMiB = $router.speechFloorMiB
     inference = $inference
     capacity = $capacity
-    android = $android
+    android = $null
     resident = @($awac.models | Select-Object name,context_length,residency_epoch)
     desktopListener = $connected
 }
@@ -116,27 +118,13 @@ function Send-AssistantHeartbeat([string]$Endpoint, [string]$Failed) {
     $path = $Endpoint.Split('?')[0]
     $uri = "${path}?status=$state&msg=$([uri]::EscapeDataString($message))"
     try {
-        $reply = Invoke-RestMethod -Uri $uri -TimeoutSec 6 -NoProxy -MaximumRedirection 0
+        $reply = Invoke-RestMethod -Uri $uri -TimeoutSec 12 -NoProxy -MaximumRedirection 0
         if ($reply.ok -eq $true) { return 'acknowledged' }
         return 'rejected'
     } catch { return 'unavailable' }
 }
 
 if ($Monitor) {
-    if ($gateway.ready) {
-        $cutoff = [datetime]::UtcNow.AddMinutes(-2)
-        $report.inboxCleanup = try { Stop-IdleBrowser inbox $cutoff } catch { 'unavailable' }
-        $report.browserCleanup = try { Stop-IdleBrowser openclaw $cutoff } catch { 'unavailable' }
-    }
-    $route = "$root\state\phone-reminders.json"
-    if ($android.connected -and (Test-Path $route)) {
-        $report.reminders = try {
-            $target = Get-Content $route -Raw | ConvertFrom-Json
-            if ($phones | Where-Object { $_.connected -and $_.paired -and $_.nodeId -eq $target.nodeId }) {
-                & "$PSScriptRoot\reminders.ps1" -NodeId $target.nodeId -JobId $target.jobId
-            } else { 'offline' }
-        } catch { 'unavailable' }
-    }
     # The desktop overlay is started on demand. An absent app is not an outage.
     $failed = @(
         if ($configDrift.Count) { 'Configuration drift' }
@@ -151,6 +139,37 @@ if ($Monitor) {
     if (Test-Path -LiteralPath $push) {
         $report.kuma = try {
             Send-AssistantHeartbeat (Get-Content -LiteralPath $push -Raw).Trim() $failed
+        } catch { 'unavailable' }
+    }
+}
+# CLI startup, phone inventory and idle cleanup are optional and can be slow on a busy SSD.
+$android = if ($gateway.ready) {
+    try {
+        $list = & "$PSScriptRoot\claw.ps1" gateway call node.list --timeout 12000 --json 2>$null | ConvertFrom-Json
+        if ($null -ne $list.nodes) {
+            $phones = @($list.nodes | Where-Object platform -EQ 'android')
+            [ordered]@{
+                paired = @($phones | Where-Object paired).Count
+                connected = @($phones | Where-Object connected).Count
+                versions = @($phones | Where-Object connected | Select-Object -ExpandProperty version -Unique)
+            }
+        }
+    } catch { $null }
+}
+$report.android = $android
+if ($Monitor) {
+    if ($gateway.ready) {
+        $cutoff = [datetime]::UtcNow.AddMinutes(-2)
+        $report.inboxCleanup = try { Stop-IdleBrowser inbox $cutoff } catch { 'unavailable' }
+        $report.browserCleanup = try { Stop-IdleBrowser openclaw $cutoff } catch { 'unavailable' }
+    }
+    $route = "$root\state\phone-reminders.json"
+    if ($android.connected -and (Test-Path $route)) {
+        $report.reminders = try {
+            $target = Get-Content $route -Raw | ConvertFrom-Json
+            if ($phones | Where-Object { $_.connected -and $_.paired -and $_.nodeId -eq $target.nodeId }) {
+                & "$PSScriptRoot\reminders.ps1" -NodeId $target.nodeId -JobId $target.jobId
+            } else { 'offline' }
         } catch { 'unavailable' }
     }
     $file = "$root\logs\health.json"
