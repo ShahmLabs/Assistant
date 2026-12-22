@@ -260,3 +260,9 @@ The owner confirmed the 1.14 phone test worked. The interrupted audio stream was
 The Windows scheduler restarted the idle inference router after exit 4294967295 in 15.3 seconds, then restarted the gateway after exit 0 in 36.3 seconds. Times include detection and readiness polling. Each surviving service retained its PID and answered its health probe. MonitorRemote kept the same PID and returned the expected unauthenticated 401 through Serve. AWAC retained epoch 699 throughout. Serve returned 502 while its gateway backend was down. Recovery returned HTTP 200, with one Android node connected. No Windows reboot was performed.
 
 Twenty-one router and restart tests passed. The burst limit used simulated event batches to avoid intentionally exhausting the live restart allowance. Both services also read real Task Scheduler events during recovery. The bound covers matching event-trigger exit codes. Ordinary retry settings remain in Task Scheduler. Missing event history is logged and permits normal startup.
+
+### Galaxy cancellation · 22 December 2026
+
+The owner confirmed spoken Stop on both the Side button and in-app Talk, plus cancellation while streaming typed chat. Wake Speaker reported PC confirmation and the server cancelled the next synthesis job. Chat generation ended as cancelled after 2.004 seconds. In-app Talk took 337 ms to transcribe and 765 ms to first model byte. The first PCM chunk completed about 1.94 seconds from server-side transcription start, excluding capture and phone playback. No reboot was needed.
+
+The earlier Side button request took about 10 seconds from transcription start to model dispatch. Self-contained questions now skip app inventory lookup. Device actions retain live app discovery. Eighteen voice and Galaxy checks passed. Roll back the lookup change by reverting the speaker module change and restarting StartGateway.

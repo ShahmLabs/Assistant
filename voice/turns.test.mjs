@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand } from './turns.mjs';
-import { mentionedApps, latest } from './speaker.mjs';
+import { mentionedApps, latest, voiceApp } from './speaker.mjs';
 import { createBridge, phrases } from './index.mjs';
 
 test('a newer Talk request cancels a waiting consult and clears its audio',async t=>{
@@ -165,4 +165,13 @@ test('resolve installed app labels across word boundaries without matching subst
 test('voice reads Markdown labels without formatting characters',()=>{
   assert.deepEqual(phrases('## **Hello**\n* _One_\n* [Two](https://example.org)').map(p=>p.text),
     ['Hello','One','Two']);
+});
+
+test('self-contained voice questions skip Galaxy app enumeration', async () => {
+  const calls=[];
+  const call=async method=>{calls.push(method);};
+  await voiceApp('List one hundred cities','phone',call,{});
+  assert.deepEqual(calls,[]);
+  await voiceApp('Open the camera','phone',call,{});
+  assert.deepEqual(calls,['node.invoke']);
 });

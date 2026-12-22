@@ -1,4 +1,4 @@
-import { post, reader, rememberAction, wakeRun, stopCommand } from './turns.mjs';
+import { post, reader, shortVoiceRequest, rememberAction, wakeRun, stopCommand } from './turns.mjs';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -21,6 +21,7 @@ export function mentionedApps(text,apps) {
 
 let catalog;
 export async function voiceApp(text,node,call,options,signal) {
+  if (shortVoiceRequest({content:text},{})) return;
   // A single launch cannot satisfy a compound request.
   if (/\b(?:and|then|afterwards|before|after|also)\b|[;!?]\s+\S/i.test(text)) return;
   if (!catalog || catalog.node!==node || catalog.until<Date.now()) {
