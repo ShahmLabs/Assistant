@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {EventEmitter} from 'node:events';
-import {keypad,locate,toolbar,iconCell,screenAction} from './keypad.mjs';
+import {keypad,locate,toolbar,iconCell,screenAction,checkedTap} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
 import {advertisedPort,bridge,launchApp,openApp,swipeSteps} from './index.mjs';
@@ -137,7 +137,13 @@ test('label taps and control discovery use only visible foreground controls',()=
   const tap={action:'tap',package:pkg,label:'Next'};
   assert.ok(validate(tap));
   assert.ok(validate({action:'find',package:pkg}));
-  assert.ok(!validate({...tap,x:1,y:2}));
+  assert.ok(validate({...tap,x:1,y:2}));
+  assert.ok(!validate({...tap,x:1}));
+  assert.ok(!validate({...tap,y:2}));
+  assert.ok(validate({action:'open',package:pkg,label:'Player'}));
+  const match={state:'found',x:1,y:2};
+  assert.deepEqual(checkedTap(pkg,match,1,2),{action:'tap',package:pkg,x:1,y:2});
+  assert.throws(()=>checkedTap(pkg,match,1,3),/No tap sent/);
   assert.ok(!validate({...tap,label:''}));
   const node='<node package="example.app" enabled="true" clickable="true" password="false" text="Next" bounds="[0,0][32,48]"/>';
   const xml=node+node.replace('Next','Secret').replace('false','true')+

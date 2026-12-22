@@ -19,8 +19,9 @@ export const fields = {status:[],home:[],recents:[],back:['package'],open:['pack
     tap:['package','x','y'],swipe:['package','direction'],type:['package','text'],calculate:['package','expression']};
 export function validate(p) {
   if (!p || !Object.hasOwn(fields,p.action) || typeof p.action !== 'string') return false;
-  const required = p.action==='find' && !Object.hasOwn(p,'label') ? ['package']
-    : p.action==='tap' && Object.hasOwn(p,'label') ? ['package','label']
+  const required = p.action==='open' && Object.hasOwn(p,'label') ? ['package','label']
+    : p.action==='find' && !Object.hasOwn(p,'label') ? ['package']
+    : p.action==='tap' && Object.hasOwn(p,'label') ? (Object.hasOwn(p,'x') ? ['package','label','x','y'] : ['package','label'])
     : p.action==='swipe' && Object.hasOwn(p,'count') ? ['package','direction','count'] : fields[p.action];
   if (Object.keys(p).length !== required.length+1) return false;
   return required.every(k => {

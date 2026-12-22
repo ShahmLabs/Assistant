@@ -52,7 +52,7 @@ export async function openApp(open,send) {
     if (before.state==='locked') return before;
     if (before.state!=='ready') continue;
     if (before.foreground===pkg) return {state:'verified',foreground:pkg,alreadyOpen:true};
-    const result=await send(open);
+    const result=await send({action:'open',package:pkg});
     // Only unavailable guarantees that Termux never called am start.
     if (result.state==='unavailable') continue;
     if (result.state==='locked') return result;

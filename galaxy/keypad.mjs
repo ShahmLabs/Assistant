@@ -114,7 +114,13 @@ async function visualLookup(bar,label,capture,signal) {
     return {state:'found',x:cell.x+(cell.w>>1),y:cell.y+(cell.h>>1)};
 }
 
-export async function screenAction({package:pkg,action,expression,label},binding,discover,send,signal) {
+export function checkedTap(pkg,result,x,y) {
+  if (x!==undefined && (x!==result.x || y!==result.y))
+    throw Error('Control coordinates changed. No tap sent. Refresh the control before continuing.');
+  return {action:'tap',package:pkg,x:result.x,y:result.y};
+}
+
+export async function screenAction({package:pkg,action,expression,label,x,y},binding,discover,send,signal) {
   const check=async()=>{
     const status=await send({action:'status'});
     if (status.state==='locked') throw Error('Galaxy is locked. Unlock it first.');
@@ -150,7 +156,7 @@ export async function screenAction({package:pkg,action,expression,label},binding
     if (await check()!==size) throw Error('Screen changed during lookup.');
     if (action==='tap' && result.state==='found') {
       signal?.throwIfAborted();
-      return send({action:'tap',package:pkg,x:result.x,y:result.y});
+      return send(checkedTap(pkg,result,x,y));
     }
     return result;
   }
