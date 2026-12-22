@@ -161,15 +161,17 @@ export function selectContext(payload, user, action, phoneApps) {
   const raw = user?.content ?? messages[start].content;
   const text = messageText(raw);
   const query = text.trim().split('\n').at(-1).trim().replace(/^\[[^\]]{1,80}\]\s*/, '').replace(/[.!?]+$/,'');
-  const follow = /^(?:yes|no|ok(?:ay)?|sure|go ahead|continue|proceed|retry|repeat|why|how so|what about|how about|and|also|instead|more|shorter|longer|clarify|elaborate|explain further|the (?:first|second|third|last|other|next)|do so)\b|\b(?:it|its|this|that|those|these|them|there|same|previous|earlier|again|above|you said|we discussed|you mentioned|last time|follow up)\b/i.test(query);
+  const follow = /^(?:yes|no|ok(?:ay)?|sure|go ahead|continue|proceed|retry|repeat|why(?: not)?$|why did you|how so|what about|how about|and|also|instead|more|shorter|longer|clarify|elaborate|explain further|the (?:first|second|third|last|other|next)|do so)\b|\b(?:it|its|this|that|those|these|them|there|same|previous|earlier|again|above|you said|we discussed|you mentioned|last time|follow up)\b/i.test(query);
   const selected = [];
   // Elliptical questions often repeat a subject without using a pronoun.
   const fragment = query.length <= 120 && query.split(/\s+/).length <= 10 &&
     !/^(?:open|launch|start|list|count|define|create|delete|send|run|search|switch|write|new topic)\b/i.test(query);
-  if ((follow || fragment) && !localClock(query)) {
+  const why = /^why\b/i.test(query);
+  if ((follow || fragment || why) && !localClock(query)) {
     const terms = topicWords(query);
     const recall = terms.size > 0 && /\b(?:previous|earlier|you said|we discussed|you mentioned|last time)\b/i.test(query);
-    if (action && follow && !recall) {
+    const actionWords = action && why && topicWords(action.request+' '+action.result);
+    if (action && !recall && (follow || (why && [...terms].some(word => actionWords.has(word))))) {
       return {...payload,messages:[...policy,
         {role:'user',content:action.request},
         {role:'assistant',content:[action.result,action.method].filter(Boolean).join(' ')},

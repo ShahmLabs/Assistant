@@ -290,3 +290,20 @@ test('an empty app lookup does not turn a voice question into a Galaxy command',
   assert.match(voice('What app is open on my phone?')[0].content,/galaxy_control/);
   assert.equal(voice('Open an app on my desktop')[0],policy);
 });
+
+test('a new why question drops an unrelated action but a clarification keeps it',()=>{
+  const policy={role:'system',content:'policy'};
+  const previous=[{role:'user',content:'Find the receipt'},{role:'assistant',content:'Found the receipt.'}];
+  const action={request:'Open the browser',result:'Launch failed.'};
+  const question={role:'user',content:'Why does a rainbow form in the sky?'};
+  const select=(user,last)=>selectContext({messages:[policy,...previous,user]},user,last).messages;
+  assert.deepEqual(select(question),[policy,question]);
+  assert.deepEqual(select(question,action),[policy,question]);
+  for (const content of ['Why?', 'Why did it fail?', 'Why did the browser fail?']) {
+    const user={role:'user',content};
+    assert.deepEqual(select(user,action),[policy,{role:'user',content:action.request},
+      {role:'assistant',content:action.result},user]);
+  }
+  const user={role:'user',content:'Why is the receipt missing?'};
+  assert.deepEqual(select(user,action),[policy,...previous,user]);
+});
