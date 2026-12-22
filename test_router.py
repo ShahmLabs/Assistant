@@ -47,6 +47,23 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(router.omit_inactive_voice_tools(body), 1)
         self.assertNotIn('tools', body)
 
+    def test_phone_schema_selection_keeps_discovery_and_expands_after_search(self):
+        hint = 'Galaxy. Installed app packages matching the request: example.app.'
+        user = {'role': 'user', 'content': hint}
+        messages = [{'role': 'system', 'content': hint}, user]
+        tools = [{'function': {'name': name}} for name in (
+            'galaxy_control', 'tool_search', 'tool_describe', 'dispatch_action', 'exec', 'read')]
+        def call(tool):
+            return {'role': 'assistant', 'tool_calls': [tool]}
+        for live in (messages, messages + [call(tools[0])]):
+            body = dict(messages=live, tools=tools)
+            self.assertEqual(router.omit_inactive_voice_tools(body), 2)
+            self.assertEqual(body['tools'], tools[:4])
+        for body in (dict(messages=[user], tools=tools), dict(messages=messages, tools=tools[1:]),
+                     dict(messages=messages, tools=tools, tool_choice='required'),
+                     dict(messages=messages + [call(tools[1])], tools=tools)):
+            self.assertEqual(router.omit_inactive_voice_tools(body), 0)
+
     async def test_idle_speech_cache_adapts_to_pressure(self):
         worker = Mock(returncode=None)
         with patch.object(router, 'speech_worker', worker), patch.object(router, 'speech_expiry', None), \

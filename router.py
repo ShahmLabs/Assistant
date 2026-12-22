@@ -233,6 +233,29 @@ def omit_inactive_voice_tools(body):
             and isinstance(messages[0].get('content'), str)
             and messages[0]['content'].startswith('Answer directly without using tools or taking actions. ')):
         return len(body.pop('tools'))
+    # The Side button adds this hint only after resolving installed launcher packages.
+    # Keep discovery available. A search or other non-phone tool restores the full
+    # catalog on the next model call, without changing gateway authorization.
+    tools = body.get('tools')
+    if not isinstance(tools, list) or body.get('tool_choice') or not any(
+            m.get('role') == 'system' and isinstance(m.get('content'), str)
+            and ' Installed app packages matching the request: ' in m['content'] for m in messages):
+        return 0
+    for message in messages:
+        calls = message.get('tool_calls') or []
+        if not isinstance(calls, list):
+            return 0
+        for call in calls:
+            fn = call.get('function') if isinstance(call, dict) else None
+            if not isinstance(fn, dict) or fn.get('name') != 'galaxy_control':
+                return 0
+    keep = {'galaxy_control', 'tool_search', 'tool_describe', 'dispatch_action'}
+    if not all(isinstance(t, dict) and isinstance(t.get('function'), dict)
+               and isinstance(t['function'].get('name'), str) for t in tools):
+        return 0
+    if keep.issubset(t['function'].get('name') for t in tools):
+        body['tools'] = [t for t in tools if t['function'].get('name') in keep]
+        return len(tools) - len(body['tools'])
     return 0
 
 
