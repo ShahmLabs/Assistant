@@ -62,6 +62,19 @@ reference = np.empty(0, dtype='float32')
 last_audio = 0
 
 
+def level_playback(samples, rate):
+    # One gain per phrase. Exclude quiet 20 ms frames so pauses do not affect it.
+    width = rate // 50
+    frames = np.pad(samples, (0, -len(samples) % width)).reshape(-1, width)
+    power = np.mean(frames ** 2, axis=1)
+    active = power[power > 1e-5]
+    if not active.size:
+        return samples
+    # Match the voice's normal sentence level (-21 dBFS) without boosting quiet audio.
+    gain = min(1.0, 10 ** (-21 / 20) / np.sqrt(active.mean()))
+    return samples * gain
+
+
 def convert(mode, data, phrase):
     global reference, last_audio
     if mode == b'P' or time.monotonic() - last_audio > 16:
@@ -103,7 +116,7 @@ def convert(mode, data, phrase):
         samples, rate = engine.create(item.strip(), voice="af_heart", speed=1.03)
         if segments:
             segments.append(np.zeros(round(rate * 0.32), dtype=samples.dtype))
-        segments.append(samples)
+        segments.append(level_playback(samples, rate))
     samples = np.concatenate(segments) if len(segments) > 1 else segments[0]
     if mode == b'A':
         assert rate == 24000
