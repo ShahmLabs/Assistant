@@ -99,7 +99,7 @@ def fits_context(body, context, vision):
     return size + output + 512 + 32 * len(body['messages']) <= context
 
 
-def admission_blocker(status, *, own_stream=False):
+def admission_blocker(status, *, own_stream=False, requested_speech=False):
     controller, storage = status['controller'], status['storage']
     gateway, resources = storage['gateway'], status['resources']
     if (controller['mode'] != 'normal' or not controller['ready'] or controller['fault']
@@ -110,7 +110,8 @@ def admission_blocker(status, *, own_stream=False):
     host = resources['host']
     if host is None or resources['nvidia'] is None or residency is None:
         return 'AWAC telemetry unavailable'
-    if (min(host['available_ram_bytes'], host['commit_headroom_bytes']) < max(3072, residency['rp_ram_reserve_mib']) * 1048576
+    floor = SPEECH_FLOOR_MIB if requested_speech else max(3072, residency['rp_ram_reserve_mib'])
+    if (min(host['available_ram_bytes'], host['commit_headroom_bytes']) < floor * 1048576
             or resources['nvidia']['free_bytes'] < 512 * 1048576 or residency.get('pressure_hold')):
         return 'memory pressure'
     return None
@@ -401,7 +402,7 @@ async def chat(request):
 # The existing admission queue serializes access to a single, pipe-only CPU worker.
 speech_worker = None
 speech_expiry = None
-speech_floor_mib = 4096
+SPEECH_FLOOR_MIB = 2048
 # Leave more than the measured ~1.3 GiB working set between eviction and preloading.
 PRELOAD_MARGIN_MIB = 2560
 speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'B'}
@@ -424,8 +425,8 @@ def check_speech_cache(idle_since):
     global speech_expiry
     # This timer exists only between worker requests. A new conversion cancels it.
     headroom = idle_headroom_mib()
-    ttl = 300 if headroom >= speech_floor_mib + 4096 else 90
-    if headroom < speech_floor_mib or time.monotonic() - idle_since >= ttl:
+    ttl = 300 if headroom >= SPEECH_FLOOR_MIB + 4096 else 90
+    if headroom < SPEECH_FLOOR_MIB or time.monotonic() - idle_since >= ttl:
         unload_speech()
         return
     speech_expiry = asyncio.get_running_loop().call_later(5, check_speech_cache, idle_since)
@@ -466,7 +467,6 @@ async def convert_speech(mode, data):
 
 
 async def speech(request):
-    global speech_floor_mib
     if not hmac.compare_digest(request.headers.get('authorization', '').encode(), keys['assistant'].encode()):
         return Response(status_code=401)
     mode = request.path_params['mode']
@@ -480,6 +480,7 @@ async def speech(request):
         data.extend(part)
     if not data or (mode == 'transcribe' and not data.startswith(b'RIFF')):
         return Response(status_code=400)
+    preloading = mode in ('standby', 'warm', 'prime')
     if mode == 'standby' and (line or speech_line):
         return Response(status_code=204)
     try:
@@ -503,7 +504,8 @@ async def speech(request):
             # AWAC can still be releasing the last model stream when the next phrase arrives.
             for attempt in range(3):
                 status = await asyncio.to_thread(awac_status, True)
-                reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream)
+                reason = admission_blocker(status, own_stream=stream is not None and stream is assistant_stream,
+                                           requested_speech=not preloading)
                 if reason != 'AWAC busy or reserved' or mode not in ('audio', 'listen') or attempt == 2:
                     break
                 if await request.is_disconnected():
@@ -515,17 +517,15 @@ async def speech(request):
             host = resources['host']
             if host is None or resources['nvidia'] is None or status['residency'] is None:
                 event['result'] = 'AWAC telemetry unavailable'
-                return Response(status_code=204 if mode in ('standby', 'warm', 'prime') else 503)
+                return Response(status_code=204 if preloading else 503)
             available = min(host['available_ram_bytes'], host['commit_headroom_bytes']) >> 20
-            reserve = status['residency']['rp_ram_reserve_mib']
-            speech_floor_mib = max(4096, reserve + 768)
             warm = speech_worker is not None and speech_worker.returncode is None
-            if available < max(3072, reserve) + (0 if warm else 1792):
-                reason = 'memory pressure'
-            if mode in ('standby', 'warm', 'prime'):
+            if preloading:
                 utilization = resources['nvidia']['gpu_utilization_pct']
-                threshold = speech_floor_mib if warm else speech_floor_mib + PRELOAD_MARGIN_MIB
-                if available < speech_floor_mib:
+                threshold = max(4096, status['residency']['rp_ram_reserve_mib'] + 768)
+                if not warm:
+                    threshold += PRELOAD_MARGIN_MIB
+                if available < SPEECH_FLOOR_MIB:
                     unload_speech()
                 if (reason or available < threshold
                         or (mode == 'standby' and (utilization is None or utilization >= 70))):
@@ -576,7 +576,7 @@ async def health(request):
     return JSONResponse({'status': 'busy' if line else 'up', 'waiting': max(0, len(line)-1),
                          'speech': 'busy' if speech_line else 'up', 'speechWaiting': max(0, len(speech_line)-1),
                          'speechCached': speech_worker is not None and speech_worker.returncode is None,
-                         'speechFloorMiB': speech_floor_mib})
+                         'speechFloorMiB': SPEECH_FLOOR_MIB})
 
 
 if __name__ == '__main__':

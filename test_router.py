@@ -15,7 +15,6 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             'resources': {'host': {'available_ram_bytes': 8 << 30, 'commit_headroom_bytes': 10 << 30},
                           'nvidia': {'gpu_utilization_pct': 0}}
         }
-        self.addCleanup(setattr, router, 'speech_floor_mib', router.speech_floor_mib)
 
     async def test_wake_list_stops_stream_after_complete_distinct_items(self):
         async def chunks():
@@ -55,7 +54,11 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             router.check_speech_cache(router.time.monotonic() - 120)
             self.assertFalse(worker.kill.called)
             router.speech_expiry.cancel()
-            room.return_value = 4095
+            room.return_value = 2048
+            router.check_speech_cache(router.time.monotonic())
+            self.assertFalse(worker.kill.called)
+            router.speech_expiry.cancel()
+            room.return_value = 2047
             router.check_speech_cache(router.time.monotonic())
             worker.stdin.close.assert_called_once()
             worker.kill.assert_called_once()
@@ -145,7 +148,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await standby(), 204)
                 self.capacity['residency']['rp_ram_reserve_mib'] = 3222
                 resources['host']['commit_headroom_bytes'] = 4200 << 20
-                self.assertEqual((await client.post('/v1/speech/audio', content=b'test')).status_code, 503)
+                self.assertEqual(await standby(), 204)
                 resources['host']['commit_headroom_bytes'] = 10 << 30
                 guard.return_value = 'reserved'
                 self.assertEqual(await standby(), 204)
@@ -181,7 +184,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                                          headers={'Authorization': router.keys['assistant']}) as client:
                 response = await asyncio.wait_for(client.post('/v1/speech/listen', content=bytes(2860 * 48)), 2)
             self.assertEqual(response.text, 'Stop.')
-            guard.assert_called_once_with(self.capacity, own_stream=True)
+            guard.assert_called_once_with(self.capacity, own_stream=True, requested_speech=True)
             self.assertEqual(list(router.line), [ticket])
 
     async def test_cancel_synthesis_drains_worker_before_reuse(self):
@@ -374,6 +377,17 @@ class RoutingTests(unittest.TestCase):
                 snapshot = router.capacity()
                 self.assertTrue(snapshot['controllerReady'])
                 self.assertEqual(snapshot['blocker'], 'AWAC telemetry unavailable')
+
+    def test_requested_speech_floor_does_not_lower_model_reserve(self):
+        host = self.status['resources']['host']
+        for field in ('available_ram_bytes', 'commit_headroom_bytes'):
+            with patch.dict(host, {field: 2048 << 20}):
+                self.assertIsNone(router.admission_blocker(self.status, requested_speech=True))
+                self.assertEqual(router.admission_blocker(self.status), 'memory pressure')
+                host[field] -= 1
+                self.assertEqual(router.admission_blocker(self.status, requested_speech=True), 'memory pressure')
+        self.status['residency']['pressure_hold'] = True
+        self.assertEqual(router.admission_blocker(self.status, requested_speech=True), 'memory pressure')
 
     def test_contention(self):
         self.status['storage']['gateway']['active'] = 1
