@@ -588,3 +588,17 @@ The owner heard the early acknowledgment and confirmed 14 + 9 displayed and spok
 The echo test recognized Stop at six offsets in synthetic reflected playback. This does not establish recognition in an actual room. The voice and Galaxy suite passed 38 tests after the context and launcher changes. For a matched rollback of the gateway and router, restore the voice, galaxy and router sources from f9759f2 together with its workspace skill and restart only idle services.
 
 At 23:02 Windows had 8,191 MiB available. The private working sets for Memory Compression and WSL were 4,747 and 3,586 MiB. At 23:04 Windows had 9,307 MiB available, and WSL reported a five-minute memory stall average of 0.00%. The health history now records total working sets in workingSetMiB alongside available RAM and model context. Missing processes yield null. These values overlap system memory accounting and must not be added to the Windows total. Restore health.ps1 from fde4a71 to remove those fields.
+
+### Voice match comparison, December 22 at 23:08
+
+The PC test verified the WeSpeaker model against the asset inside Wake Speaker 1.28. It used sherpa-onnx 2.0.4 on Windows with the app's normalization, three enrollment prompts, two-second windows and 1.5-second hop. Android uses 1.12.23. The owner's profile and microphone were never read.
+
+Kokoro generated the same three new requests in six voices (af_heart, am_michael, af_bella, am_adam, bf_emma and bm_george). Each request was compared with its own profile and all five others. Noise was Gaussian relative to whole-clip RMS. The counts below are repeated comparisons of the same voices.
+
+| Input | Matching rejected at 0.40 | Other accepted at 0.40 | Matching rejected at 0.58 | Other accepted at 0.58 |
+| --- | --- | --- | --- | --- |
+| Clean | 0/18 | 6/90 | 0/18 | 3/90 |
+| 20 dB SNR | 0/18 | 6/90 | 0/18 | 1/90 |
+| 10 dB SNR | 0/18 | 4/90 | 6/18 | 0/90 |
+
+At 0.40 the filter also accepted 4 of 30 clean requests with a speaker switch between sentences. Keep the current threshold pending a real Galaxy test. Compare the same harmless question spoken by the owner and a second consenting speaker, both in quiet and with ordinary room noise. Check the app's rejection status and confirm rejected requests produce no listen request at the router. Test interruption separately, since anyone may stop playback. Voice match alone cannot authorize a sensitive action.
