@@ -14,6 +14,7 @@ public class Speaker extends Service {
     static volatile String status = "Disabled";
     static volatile boolean running;
     static volatile String lastMic = "";
+    static volatile String lastRequest = "";
     static volatile int sensitivity = 1;
     private volatile boolean closed;
     private volatile HttpURLConnection request;
@@ -66,12 +67,18 @@ public class Speaker extends Service {
             android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_SHORT).show());
     }
 
+    private void requestStatus(String message) {
+        lastRequest="Side button · "+message;
+        android.util.Log.i("WakeRequest",lastRequest);
+    }
     private void capture() {
         HttpURLConnection c=null;
+        requestStatus("Starting microphone");
         try {
             byte[] audio=recordRequest();
             if (closed) return;
-            if (audio==null) { hint("No speech detected"); return; }
+            if (audio==null) { hint(lastRequest); return; }
+            requestStatus("Uploading "+audio.length/48+" ms of speech");
             update("Transcribing…",false);
             c=(HttpURLConnection)new URL(BASE+"button").openConnection();
             c.setConnectTimeout(5000);
@@ -84,9 +91,11 @@ public class Speaker extends Service {
             c.setFixedLengthStreamingMode(audio.length);
             try (OutputStream out=c.getOutputStream()) { out.write(audio); }
             int code=c.getResponseCode();
-            if (code!=202) hint(code==204?"No words recognized":code==409?"Reconnect OpenClaw":"Voice unavailable ("+code+")");
+            requestStatus(code==202?"Request accepted":code==204?"No words recognized":code==409?"Reconnect OpenClaw":"Voice unavailable ("+code+")");
+            if (code!=202) hint(lastRequest);
         } catch (IOException | RuntimeException e) {
-            hint("Check microphone and Tailscale");
+            requestStatus((c==null?"Microphone unavailable":"Upload failed")+" ("+e.getClass().getSimpleName()+")");
+            hint(lastRequest);
         } finally {
             if (c!=null) c.disconnect();
             capturing.set(false);
@@ -97,36 +106,38 @@ public class Speaker extends Service {
     private byte[] recordRequest() throws IOException {
         int channel=AudioFormat.CHANNEL_IN_MONO, format=AudioFormat.ENCODING_PCM_16BIT;
         int size=AudioRecord.getMinBufferSize(24000,channel,format);
-        AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,24000,channel,format,Math.max(size,9600));
+        AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,24000,channel,format,Math.max(size,9600));
         try {
             mic.startRecording();
             update("Listening…",false);
             // Signal readiness only after Android has supplied actual microphone frames.
             short[] frame=new short[480];
             ByteArrayOutputStream pcm=new ByteArrayOutputStream();
-            int quiet=0, voiced=0;
-            boolean speaking=false;
+            RequestDetector detector=new RequestDetector();
+            int peak=0;
+            boolean muted=false;
             for (int i=0;i<1450 && !closed;i++) {
                 int n=mic.read(frame,0,frame.length);
                 if (n<=0) throw new IOException();
-                if (i==8) hint("Listening…");
+                if (i%10==0) {
+                    AudioRecordingConfiguration config=mic.getActiveRecordingConfiguration();
+                    muted=config!=null && config.isClientSilenced();
+                }
+                if (i==8) hint(muted?"Microphone busy":"Listening…");
                 double power=0;
                 for (int j=0;j<n;j++) {
                     power+=(double)frame[j]*frame[j];
                     pcm.write(frame[j]);
                     pcm.write(frame[j]>>8);
                 }
-                if (Math.sqrt(power/n)>175) {
-                    quiet=0;
-                    if (++voiced==4) speaking=true;
-                } else {
-                    if (!speaking) voiced=0;
-                    quiet++;
-                }
-                if (!speaking && i>=250) return null;
-                if (speaking && quiet>=46) break;
+                double level=Math.sqrt(power/n);
+                peak=Math.max(peak,(int)level);
+                if (detector.update(level)) break;
             }
-            return speaking ? pcm.toByteArray() : null;
+            byte[] clip=detector.clip(pcm.toByteArray());
+            if (clip==null) requestStatus(muted?"Android muted the microphone":peak==0?"No microphone signal":"No speech detected · peak "+peak);
+            else requestStatus("Captured "+pcm.size()/48+" ms · peak "+peak);
+            return clip;
         } finally {
             mic.release();
         }

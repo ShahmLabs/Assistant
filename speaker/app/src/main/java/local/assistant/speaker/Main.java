@@ -157,7 +157,7 @@ public class Main extends Activity {
     private final Runnable refresh = new Runnable() {
         public void run() {
             status.setText(Speaker.status);
-            diagnostic.setText(Speaker.lastMic);
+            diagnostic.setText((Speaker.lastRequest+"\n"+Speaker.lastMic).trim());
             key.setEnabled(!Speaker.running);
             toggle.setText(Speaker.running?"Disable speaker":"Enable speaker");
             status.postDelayed(this,700);
