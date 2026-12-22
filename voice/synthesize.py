@@ -2,10 +2,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 import io
+import os
 from pathlib import Path
 import re
 import struct
 import sys
+
+# ONNX owns inference threads. Avoid reserving a second pool in NumPy.
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 import numpy as np
 import onnxruntime as ort
@@ -72,6 +76,7 @@ def convert(mode, data, phrase):
     if mode in (b'W', b'B'):
         recognizer()
     session, engine = playback.result()
+    phrase.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
     session.phrase = phrase
     if mode == b'B':
         prepare_playback(engine)
