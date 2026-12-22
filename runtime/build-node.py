@@ -23,6 +23,8 @@ if hashlib.sha512(data).digest() != base64.b64decode(expected):
 # This deployment runs Node, which invokes the system npm. Only Bun needs the bundled CLI.
 with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as upstream, tarfile.open(target, "w") as output:
     for item in upstream:
+        if item.name.startswith(("package/skills/gog/", "package/skills/himalaya/")):
+            continue
         content = upstream.extractfile(item)
         if item.name == "package/package.json":
             manifest = content.read()
@@ -33,4 +35,3 @@ with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as upstream, tarfile.op
             item.size = len(manifest)
             content = io.BytesIO(manifest)
         output.addfile(item, content)
-
