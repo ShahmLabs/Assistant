@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "openclaw": "2026.12.16"
+  },
+  "overrides": {
+    "openclaw": {
+      "parse5": "8.1.1",
+      "npm": "12.2.3"
+    }
+  }
+}
