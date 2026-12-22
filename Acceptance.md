@@ -1,4 +1,15 @@
-# Acceptance report, 21 December 2026
+# Acceptance report, 21–22 December 2026
+
+## Latest checks, 22 December at 23:42
+
+- The Galaxy owner confirmed a spoken interruption and rejection of another speaker. The earlier calculator run acknowledged the request and returned 23. These are individual successes. Group speech and noisy-room accuracy remain unmeasured.
+- A live WhatsApp lookup resolved Search without a tap. In a separate operator-driven wireless test, YouTube opened, Shorts was selected, three upward swipes were dispatched and the Comments panel appeared. No text was entered or posted. The local toolbar reader identified the unlabeled icon twice before tapping. The final check for a moving toolbar was added afterward. The 40 targeted Galaxy and voice checks passed. A full spoken multi-step replay and Galaxy startup after reboot remain separate checks.
+- Android estimated 2.55 mAh for Wake Speaker, 1.99 for OpenClaw, 2.03 for Termux and 0.047 for Galaxy Recovery over 3 h 17 min on battery. The screen was on for 78% of that interval. These UID estimates exclude shared system costs and cannot establish idle endurance.
+- Eight five-minute samples from 23:05 through 23:40 showed 5,336–10,229 MiB available on Windows, 3,361–4,235 MiB in the compression working set and 3,213–3,713 MiB in WSL. All 38 containers were running at the follow-up check. The last sample showed 4B at 262144 with no configuration drift. Post-optimization WuWa frame timing, overlay transitions in the game and hands-off desktop input still require live checks.
+- A clean offline Node install passed configuration validation. The production audit reported zero vulnerabilities after dropping the Bun-only npm dependency and resolving linkedom to htmlparser2 12 and domutils 4.1.2. No global npm changes. The two retired mail skills are absent. The CLI reported 32 ready and 25 disabled.
+- For rollback, stop the idle StartGateway task and preserve the live runtime. Restore the matching runtime and source manifests together from the pre-change backup and Git revision. Restart the task and verify readiness, the paired node and the audit. Older backups contain the retired skills and flagged packages. To roll back only toolbar vision, revert 7536c26 and reload the idle gateway.
+
+## Earlier measurements, starting 21 December
 
 Partial deployment on Windows 11 Pro, RTX 3090 24 GiB. Local tests and a paired Galaxy over Tailscale. No PC reboot, forced model swap or failure injection into AWAC. The network test interrupted only the assistant's Tailscale Serve route.
 
