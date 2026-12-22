@@ -1,4 +1,12 @@
-# Acceptance report, 21–22 December 2026
+# Acceptance report, 21–23 December 2026
+
+## Galaxy recovery, 23 December at 00:37
+
+**Automatic recovery failed on the first physical reboot.** The wireless reboot began at 00:25:49. After One UI optimized apps and the owner unlocked the phone, USB diagnostics confirmed a new boot and validated Wi-Fi. Android started OpenClaw’s notification listener at 00:28:59 and the Galaxy Recovery and Termux boot receivers around 00:30:10. Tailscale was offline. The Termux job was waiting and the OpenClaw node service was absent.
+
+With approval, Tailscale became the Always-on VPN with lockdown off. A Wi-Fi debugging trust prompt appeared and wireless debugging returned. The owner approved battery exemptions for Termux and Termux:Boot. Android marked the job ready but kept batching it. Manually running the ready job started the Python controller and ADB. The controller checks only the OpenClaw process, which already existed for notifications. Opening OpenClaw manually started NodeForegroundService and restored the gateway connection at 00:35:23. Power saving stayed on. These changes still need a fresh boot test.
+
+The post-update YouTube voice run remains unverified. The earlier local replay used simulated results. To test, unplug USB, start from Home on trusted Wi-Fi, double-press the Side button and ask to open YouTube, go to Shorts, scroll down three times and open comments. Confirm the screen and spoken result without posting.
 
 ## Voice and tool startup, 22 December at 23:51
 
