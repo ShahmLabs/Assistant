@@ -5,7 +5,8 @@ import java.util.Arrays;
 // The Side button starts a single recording, in 20 ms frames at 24 kHz.
 final class RequestDetector {
     private final double[] baseline=new double[8];
-    private double noise=45;
+    private final double[] recent=new double[34];
+    private double noise=45, peak;
     private int frames, calibrated, voiced, lastVoice;
     private int start=-1;
 
@@ -24,14 +25,23 @@ final class RequestDetector {
         } else {
             detect(rms);
         }
-        return start<0 ? frames>=250 : frames-lastVoice>=30;
+        if (start<0) return frames>=250;
+        if (frames-lastVoice>=30) return true;
+        recent[frames%recent.length]=rms;
+        peak=Math.max(peak,rms);
+        // The background may have risen since the initial calibration.
+        if (frames-start<recent.length+19) return false;
+        double[] tail=recent.clone();
+        Arrays.sort(tail);
+        return tail[3]>=85 && tail[30]<peak*0.45 && tail[30]<tail[3]*1.6;
     }
 
     private void detect(double rms) {
         double threshold=start<0 ? Math.max(105,noise*1.95) : Math.max(85,noise*1.45);
         if (rms>=threshold) {
-            if (start<0 && ++voiced>=3) start=Math.max(0,frames-19);
-            lastVoice=frames;
+            voiced++;
+            if (start<0 && voiced>=3) start=Math.max(0,frames-19);
+            if (voiced>=2) lastVoice=frames;
         } else {
             voiced=0;
             if (start<0 || rms<noise) noise+=0.08*(rms-noise);
