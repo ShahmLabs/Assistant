@@ -213,7 +213,7 @@ export function selectContext(payload, user, action, phoneApps) {
   if (/\b(?:links?|url|clickable|hyperlink)\b/i.test(query) &&
       /\b(?:obsidian|notes?|vault)\b|\.md\b/i.test([query,...selected.map(m=>m.content)].join(' '))) {
     hint = 'For a vault link, use dispatch_action with id obsidian__link_note and args containing path. Use the previously discussed relative .md path, or search_notes first if unknown. Return the exact Markdown from link_note. Only the tool can issue a working link to the PC. Never invent URLs or use obsidian://. Do not read note contents just to link.';
-  } else if ((phoneApps || /\b(?:galaxy|android|phone)\b/i.test(query)) && !/\b(?:desktop|windows|laptop|pc)\b/i.test(query)) {
+  } else if ((phoneApps?.length || /\b(?:galaxy|android|phone)\b/i.test(query)) && !/\b(?:desktop|windows|laptop|pc)\b/i.test(query)) {
     hint = 'This is a Galaxy request. For requested device actions use galaxy_control. Inspect actual status, perform each requested step and report the verified outcome or concrete blocker. Acknowledgment alone is never a completed action. Do not repeat an uncertain action.';
     if (phoneApps?.length) hint+=' Installed app packages matching the request: '+phoneApps.join(', ')+'. Use the matching exact package. Do not guess.';
     if (/\b(?:calculator|calc)\b/i.test(query))

@@ -56,7 +56,8 @@ export async function voiceApp(text,node,call,options,signal,targets=[]) {
   if (shortVoiceRequest({content:text},{})) return;
   // A single launch cannot satisfy a compound request.
   const compound=/\b(?:and|then|afterwards|before|after|also)\b|[;!?]\s+\S/i.test(text);
-  if (compound && !/\b(?:open|launch|start)\b/i.test(text)) return;
+  if (!/\b(?:open|launch|start|run|bring up|go to|switch to|take me to)\b/i.test(text) ||
+      /\b(?:desktop|windows|laptop|pc|do not|don['’]t|never)\b/i.test(text)) return;
   if (!catalog || catalog.node!==node || catalog.until<Date.now()) {
     const result=await call('node.invoke',options,{nodeId:node,command:'device.apps',
       params:{limit:500,includeSystem:true},idempotencyKey:randomUUID()},

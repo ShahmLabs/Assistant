@@ -216,6 +216,9 @@ test('self-contained voice questions skip Galaxy app enumeration', async () => {
   const calls=[];
   const call=async method=>{calls.push(method);};
   await voiceApp('List one hundred cities','phone',call,{});
+  await voiceApp('Why does a rainbow form in the sky?', 'phone',call,{});
+  await voiceApp('Open my notes on the PC', 'phone',call,{});
+  await voiceApp('Do not launch the browser', 'phone',call,{});
   assert.deepEqual(calls,[]);
   await voiceApp('Open the camera','phone',call,{});
   assert.deepEqual(calls,['node.invoke']);
@@ -276,4 +279,14 @@ test('early acknowledgement is reserved for multi-step work',()=>{
   assert.ok(needsProgress('Find the file then read the title'));
   assert.equal(needsProgress('Open my calendar'),false);
   assert.equal(needsProgress('List countries and capitals'),false);
+});
+
+test('an empty app lookup does not turn a voice question into a Galaxy command',()=>{
+  const policy={role:'system',content:'keep policy'};
+  const voice=content=>selectContext({messages:[policy,{role:'user',content:'transport'}]},
+    {content},undefined,[]).messages;
+  const question='Why does a rainbow form in the sky?';
+  assert.deepEqual(voice(question),[policy,{role:'user',content:question}]);
+  assert.match(voice('What app is open on my phone?')[0].content,/galaxy_control/);
+  assert.equal(voice('Open an app on my desktop')[0],policy);
 });
