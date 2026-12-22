@@ -175,6 +175,28 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await router.speech(request)).status_code, 204)
                 probe.assert_not_called()
 
+    async def test_repeated_standby_does_not_poll_or_renew_an_already_primed_worker(self):
+        request = AsyncMock(headers={'authorization': router.keys['assistant']},
+                            path_params={'mode': 'standby'})
+        async def body():
+            yield b'1'
+        request.stream = body
+        request.is_disconnected.return_value = False
+        worker = Mock(returncode=None)
+        with patch.object(router, 'log'), patch.object(router, 'speech_worker', worker), \
+                patch.object(router, 'idle_headroom_mib', return_value=12000), \
+                patch.object(router, 'awac_status', return_value=self.capacity) as probe, \
+                patch.object(router, 'admission_blocker', return_value=None), \
+                patch.object(router, 'convert_speech', return_value=b'ready') as convert:
+            self.assertEqual((await router.speech(request)).status_code, 200)
+            self.assertEqual((await router.speech(request)).status_code, 204)
+            probe.assert_called_once()
+            convert.assert_awaited_once()
+            with patch.object(router, 'standby_ready', (worker, 0)):
+                self.assertEqual((await router.speech(request)).status_code, 200)
+            with patch.object(router, 'speech_worker', Mock(returncode=None)):
+                self.assertEqual((await router.speech(request)).status_code, 200)
+
     async def test_standby_can_retain_but_not_reload_at_six_gib(self):
         app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
         host = self.capacity['resources']['host']

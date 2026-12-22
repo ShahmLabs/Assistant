@@ -485,6 +485,7 @@ async def chat(request):
 # The existing admission queue serializes access to a single, pipe-only CPU worker.
 speech_worker = None
 speech_expiry = None
+standby_ready = (None, 0)
 playback_until = 0
 # Leave more than the measured ~1.3 GiB working set between eviction and preloading.
 PRELOAD_MARGIN_MIB = 2560
@@ -518,7 +519,8 @@ def check_speech_cache(idle_since):
 
 
 def unload_speech():
-    global speech_worker, speech_expiry, playback_until
+    global speech_worker, speech_expiry, playback_until, standby_ready
+    standby_ready = (None, 0)
     playback_until = 0
     if speech_expiry:
         speech_expiry.cancel()
@@ -584,7 +586,7 @@ async def speech_response(request, mode, data, event):
 
 
 async def speech(request):
-    global playback_until, preload_pending
+    global playback_until, preload_pending, standby_ready
     if not hmac.compare_digest(request.headers.get('authorization', '').encode(), keys['assistant'].encode()):
         return Response(status_code=401)
     mode = request.path_params['mode']
@@ -604,6 +606,10 @@ async def speech(request):
         # under pressure and reserve space for a cold load before polling AWAC.
         cached = speech_worker is not None and speech_worker.returncode is None
         if idle_headroom_mib() < (STANDBY_RETAIN_MIB if cached else STANDBY_LOAD_MIB):
+            return Response(status_code=204)
+        # Coalesce phone heartbeats within the five-minute warm TTL. A skipped
+        # heartbeat never extends the idle deadline or authorizes a conversion.
+        if cached and speech_worker is standby_ready[0] and time.monotonic() < standby_ready[1]:
             return Response(status_code=204)
     stream = assistant_stream if mode == 'prime' else None
     if preloading:
@@ -699,6 +705,8 @@ async def speech(request):
             return Response(status_code=503)
         event['warm'] = warm
         result = await speech_response(request, mode, data, event)
+        if mode == 'standby' and result.status_code == 200:
+            standby_ready = (speech_worker, time.monotonic() + 150)
         if mode == 'audio' and result.status_code == 200:
             playback_until = time.monotonic() + 12
         return result
