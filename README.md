@@ -208,3 +208,5 @@ OpenClaw Talk launches a signature-protected Wake Speaker activity. Keep wake li
 For a Side button launch, the gateway waits up to 6.5 seconds for the Termux poll to return. It checks the foreground before launching, sends at most one launch command, and checks the foreground up to three times afterward. An already-visible target needs no launch. An unverified action may have completed. Check the phone before retrying.
 
 The next run in the same phone session can use the direct request and its observed result for five minutes. A later action replaces it. The pending exchange is held in memory and clears on gateway restart. For brief questions about that action the adapter omits tools and unrelated history. This is separate from the ordinary chat transcript.
+
+For PC tools, run `node D:/Projects/Assistant/galaxy/endpoint.mjs` each time a new ADB connection is needed. It returns the current Galaxy Tailscale IP and verified TLS port as one endpoint, or exits nonzero if discovery is inconclusive. Do not cache the port. This only resolves the endpoint. A tool still needs Android pairing. Termux uses the same resolver through the gateway and connects locally.
