@@ -26,8 +26,22 @@ def digest(data):
     return hashlib.sha256(data).hexdigest().upper()
 
 
-def project(context, gaming=False):
-    if gaming:
+gate = LIVE.parent / 'state' / 'boot_gate_resilient.py'
+collector = Path(r'D:\Docker\Maintenance\Kuma-Collectors\Collect-KumaHealth.ps1')
+reviewed = '4722B68E7AA1E4AF3BE272CD96B4A55E55FF5765B849C17E79447AB592C3233F'
+
+
+def project(context, gaming=False, monitor=False):
+    if monitor:
+        check(context == 262144 and not gaming, 'Expected installed gaming release')
+        check(host.sha(collector) == reviewed, 'Collector changed')
+        data = gate.read_bytes().replace(b'(REVIEWED, ', f"(REVIEWED, '{reviewed}', ".encode())
+        sources = [(gate, data, '38A5579761A7BA1EF92B7FD6B268A6F35B3D44CE6D98DBA3E23D02DC342C15AF',
+                    'C0C47D5BF2CD1BBE456B5304B80D78D52F07729591E37E04B6D847D5B2CCB410', 2)]
+        original = '1DE975AB679C9368E19E40CCA8DE153138A7E845D400C7DEA229DDF8F7950F22'
+        target = 'DAADB00B6E6720394052A939007D536F71BF4315B90EFC20C56EDD10719951E1'
+        package_pin = '6E300D8D817A28BF35FEBE3F16E22509902F4DC62377B74F24BB8CB9645CDC0A'
+    elif gaming:
         check(context == 262144, 'Gaming mode requires the 256K release')
         directory = stage.with_name('awac-gaming')
         sources = [(code / name, (directory / name).read_bytes(), host.sha(code / name), pin, 1)
@@ -118,6 +132,8 @@ def switch(before, after):
     with host.wud_lock():
         fence()
         check(all(path.read_bytes() == data for path, data in before.items()), 'Release changed')
+        if gate in after and reviewed.encode() in after[gate]:
+            check(host.sha(collector) == reviewed, 'Collector changed during maintenance')
         stop()
         try:
             for path, data in after.items():
@@ -141,6 +157,9 @@ def deploy(prior, updated, context):
     gaming = code / 'residency_runtime.py' in updated
     backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
     previous = 262144 if gaming else 131072 if context == 262144 else 32768
+    if gate in updated:
+        backup = STATE / 'rollback' / 'assistant-monitor-v1'
+        previous = 262144
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
           {'StartController': 'Running', 'RecoverController': 'Ready'}, 'Unexpected controller task state')
@@ -207,8 +226,9 @@ if __name__ == '__main__':
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--context', type=int, choices=(131072, 262144), default=131072)
     parser.add_argument('--gaming', action='store_true')
+    parser.add_argument('--monitor', action='store_true')
     args = parser.parse_args()
-    prior, updated = project(args.context, args.gaming)
+    prior, updated = project(args.context, args.gaming, args.monitor)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
         deploy(prior, updated, args.context)
