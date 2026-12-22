@@ -1,6 +1,26 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {advertisedPort,bridge} from './index.mjs';
+import {advertisedPort,bridge,launchApp} from './index.mjs';
+
+test('launch verifies the actual foreground and never replays an ambiguous action',async()=>{
+  const app={label:'Example',packageName:'example.app',launchable:true,enabled:true};
+  const visible={state:'ready',foreground:app.packageName};
+  const other={state:'ready',foreground:'example.other'};
+  for(const [states,expected,opens] of [
+    [[visible],/already open/,0], [[{state:'locked'}],/Unlock/,0],
+    [[other,{state:'failed'},other,visible],/Opened/,1],
+    [[other,{state:'unavailable'},other,other,other],/unavailable/,1],
+    [[other,{state:'dispatched'},other,other,other],/couldn’t confirm/,1]
+  ]) {
+    let count=0;
+    const result=await launchApp(app,async p=>{
+      if(p.action==='open') count++;
+      return states.shift();
+    });
+    assert.match(result,expected);
+    assert.equal(count,opens);
+  }
+});
 
 test('voice launch is restricted to launcher entries and requires a live connection',async ()=>{
   let dispose;

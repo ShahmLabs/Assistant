@@ -3,6 +3,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
 import {validate,parameters} from './actions.mjs';
 
 export function advertisedPort(records, service) {
@@ -12,6 +13,27 @@ export function advertisedPort(records, service) {
     if (m && m[1]===service && +m[2]>=1024 && +m[2]<=65535) ports.add(+m[2]);
   }
   return ports.size===1 ? [...ports][0] : undefined;
+}
+
+export async function launchApp(app,send) {
+  const {packageName:pkg,label:name}=app;
+  const open={action:'open',package:pkg};
+  if (!app.enabled || !app.launchable || !name || !validate(open)) throw Error('Invalid launcher app');
+  const status={action:'status'};
+  const before=await send(status);
+  if (before.state==='locked') return 'Unlock your Galaxy first.';
+  if (before.foreground===pkg) return name+' is already open on your Galaxy.';
+  const result=await send(open);
+  if (result.state==='locked') return 'Unlock your Galaxy first.';
+  // An ambiguous activity-manager reply does not prove failure. Never repeat a launch.
+  for (let i=0;i<3;i++) {
+    const after=await send(status);
+    if (after.foreground===pkg) return 'Opened '+name+' on your Galaxy.';
+    if (after.state==='locked') return 'Your Galaxy locked during the launch.';
+  }
+  if (result.state==='unavailable') return 'Android reported the launch of '+name+' as unavailable. I couldn’t verify it opened.';
+  if (result.state==='failed') return 'ADB reported a launch error for '+name+'. I couldn’t verify it opened.';
+  return 'Android accepted the launch, but I couldn’t confirm '+name+' was in front.';
 }
 
 export function bridge(api, binding, isConnected) {
@@ -98,19 +120,11 @@ export function bridge(api, binding, isConnected) {
     } finally {busy=false;}
   }
   async function launch(app,signal) {
-    const {packageName:pkg,label:name}=app;
-    if (!app.enabled || !app.launchable || !name || !validate({action:'open',package:pkg}))
-      throw Error('Invalid launcher app');
-    const {details}=await dispatch({action:'open',package:pkg},signal);
-    if (details.state==='locked') return 'Unlock your Galaxy first.';
-    if (details.state!=='dispatched') return 'I couldn’t open '+name+' on your Galaxy.';
-    for (let i=0;i<5;i++) {
-      await new Promise(resolve=>setTimeout(resolve,250));
-      if (!listener) continue;
-      const result=await dispatch({action:'status'},signal);
-      if (result.details.foreground===pkg) return 'Opened '+name+' on your Galaxy.';
-    }
-    return 'I couldn’t verify that '+name+' opened on your Galaxy.';
+    return launchApp(app,async params=>{
+      // Termux posts each response before opening its next long poll.
+      for (let i=0;!listener && i<15;i++) await wait(100,undefined,{signal});
+      return (await dispatch(params,signal)).details;
+    });
   }
   const key=Symbol.for('assistant.galaxy.launch');
   if (api.lifecycle) {
