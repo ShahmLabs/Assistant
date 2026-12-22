@@ -434,6 +434,7 @@ speech_expiry = None
 playback_until = 0
 # Leave more than the measured ~1.3 GiB working set between eviction and preloading.
 PRELOAD_MARGIN_MIB = 2560
+STANDBY_RESERVE_MIB = 8192
 speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'B'}
 
 
@@ -543,6 +544,12 @@ async def speech(request):
     if not data or (mode == 'transcribe' and not data.startswith(b'RIFF')):
         return Response(status_code=400)
     preloading = mode in ('standby', 'warm', 'prime')
+    if mode == 'standby':
+        # Phone heartbeats are not voice activity. Let the idle timer expire
+        # under pressure and reserve space for a cold load before polling AWAC.
+        cached = speech_worker is not None and speech_worker.returncode is None
+        if idle_headroom_mib() < STANDBY_RESERVE_MIB + (0 if cached else PRELOAD_MARGIN_MIB):
+            return Response(status_code=204)
     stream = assistant_stream if mode == 'prime' else None
     if preloading:
         # Speculative work must never hold either queue while checking capacity.

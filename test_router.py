@@ -120,6 +120,21 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertFalse(router.speech_line)
 
+    async def test_phone_heartbeat_does_not_renew_or_reload_under_pressure(self):
+        request = AsyncMock(headers={'authorization': router.keys['assistant']},
+                            path_params={'mode': 'standby'})
+
+        async def body():
+            yield b'1'
+
+        request.stream = body
+        for worker, room in ((Mock(returncode=None), 8100), (None, 9100)):
+            with patch.object(router, 'speech_worker', worker), patch.object(
+                    router, 'idle_headroom_mib', return_value=room), patch.object(router, 'awac_status') as probe:
+                self.assertEqual((await router.speech(request)).status_code, 204)
+                probe.assert_not_called()
+
+    @patch.object(router, 'idle_headroom_mib', lambda: 12000)
     async def test_preloads_yield_to_foreground_during_telemetry(self):
         for mode in ('standby', 'warm', 'prime'):
             with self.subTest(mode=mode):
@@ -156,6 +171,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 router.leave(ticket)
 
+    @patch.object(router, 'idle_headroom_mib', lambda: 12000)
     async def test_standby_skips_pressure_and_unrelated_load(self):
         app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
         resources = self.capacity['resources']
