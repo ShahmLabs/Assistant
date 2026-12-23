@@ -5,6 +5,7 @@ from collections import deque
 from contextlib import suppress
 from datetime import datetime, timezone
 import hmac
+from functools import lru_cache
 import json
 import logging
 import re
@@ -87,6 +88,32 @@ def bound_desktop_results(messages):
             shortened += 1
         remaining -= len(message['content'])
     return shortened
+
+
+@lru_cache(maxsize=1)
+def split_tokenizer():
+    folder = ROOT / 'packages' / 'context'
+    sys.path.append(str(folder / 'lib'))
+    try:
+        from tokenizers import Tokenizer
+        return Tokenizer.from_file(str(folder / 'tokenizer.json'))
+    except (ImportError, OSError, ValueError):
+        return None
+    finally:
+        sys.path.pop()
+
+
+def split_budget(body, context, event):
+    # Reserve space for AWAC's chat template in addition to the serialized schemas.
+    text = json.dumps(body, ensure_ascii=False, separators=(',', ':'))
+    size = len(text.encode())
+    event.update(context=context, requestBytes=size)
+    if size > context * 12:
+        return 0
+    tokenizer = split_tokenizer()
+    tokens = len(tokenizer.encode(text, add_special_tokens=False).ids) if tokenizer else size
+    event['estimatedInput'] = tokens
+    return context - tokens - max(1024, tokens // 5) - 32 * len(body['messages'])
 
 
 def fits_context(body, context, vision):
@@ -201,23 +228,50 @@ def choose(body, event):
         encoding = status['storage']['gates'].get('hevc', {}).get('active')
         if encoding and not guarded:
             return None, 'AWAC busy or reserved'
-        for size in (('27b',) if encoding else ('27b', '4b')):
-            name = MODELS[size]
-            row = models.get(name)
-            if not row or (size == '27b' and (residency['state'] != 'loaded'
-                    or not residency['desired'] or residency.get('pocketrisu'))):
+        def strength(row):
+            size = (row.get('details') or {}).get('parameter_size', '')
+            match = re.fullmatch(r'(\d+(?:\.\d+)?)B', size, re.I)
+            if match:
+                return float(match[1])
+            return {MODELS['27b']: 27, MODELS['4b']: 4}.get(row['name'], 0)
+
+        for row in sorted(models.values(), key=strength, reverse=True):
+            name = row['name']
+            if encoding and name != MODELS['27b']:
                 continue
-            if size == '27b':
+            if name != MODELS['4b']:
+                if residency['state'] != 'loaded' or not residency['desired']:
+                    continue
+                if name == MODELS['27b'] and residency.get('pocketrisu'):
+                    continue
+                if name not in MODELS.values() and (not guarded or not strength(row)):
+                    continue
                 expiry = datetime.fromisoformat(row['expires_at'])
                 if (expiry - datetime.now(timezone.utc)).total_seconds() < REQUEST_SECONDS:
                     continue
-            if not fits_context(body, row['context_length'], 'vision' in need):
-                continue
+            candidate = body
+            context = row['context_length']
+            if not fits_context(body, context, 'vision' in need):
+                # Native chat reserves the configured maximum even for short tool calls.
+                # Bound only this request. Never drop messages, policies or schemas.
+                if name != MODELS['4b'] or 'vision' in need or not event.get('native'):
+                    continue
+                requested = body.get('options', {}).get('num_predict')
+                if requested is not None and (type(requested) is not int or not 0 < requested < context):
+                    continue
+                available = split_budget(body, context, event)
+                if available < min(requested or 512, 512):
+                    continue
+                candidate = {**body, 'options': {**body.get('options', {}),
+                                                 'num_predict': min(available, requested or 8192)}}
             info = client.post('/api/show', json={'model': name}).raise_for_status().json()
             if not need.issubset(info['capabilities']):
                 continue
             current, supported = resident()
             if current.get(name) == row and supported == guarded:
+                if candidate is not body:
+                    body['options'] = candidate['options']
+                    event['outputBudget'] = body['options']['num_predict']
                 if guarded:
                     body['awac_resident_epoch'] = row['residency_epoch']
                 return row, None

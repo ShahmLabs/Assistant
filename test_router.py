@@ -487,17 +487,19 @@ class RoutingTests(unittest.TestCase):
         self.body = {'messages': [{'role': 'user', 'content': 'Test'}], 'max_tokens': 512}
         self.capabilities = ['completion', 'tools', 'vision']
 
-    def choose(self, guarded=False):
+    def choose(self, guarded=False, native=False):
         def handle(req):
             if req.url.path == '/api/ps':
                 return httpx.Response(200, json={'models': self.rows, 'awac_resident_epoch': guarded})
             self.assertEqual(req.url.path, '/api/show')
             caps = self.capabilities if self.large['name'].encode() in req.content else ['completion', 'tools']
+            if b'"other"' in req.content:
+                caps = ['completion']
             return httpx.Response(200, json={'capabilities': caps})
         client = httpx.Client(base_url=router.OLLAMA_LOOPBACK, transport=httpx.MockTransport(handle))
         with patch.object(router, 'awac_status', return_value=self.status), patch.object(
                 router.httpx, 'Client', return_value=client):
-            self.event = {}
+            self.event = {'native': native}
             return router.choose(self.body, self.event)[0]
 
     def test_prefer_resident_then_fall_back_on_lease_expiry(self):
@@ -512,6 +514,33 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.body['awac_resident_epoch'], 42)
         self.assertEqual(self.choose(), self.large)
         self.assertNotIn('awac_resident_epoch', self.body)
+
+    def test_loaded_models_rank_by_size_then_capability(self):
+        self.status['residency'].update(target='rp', pocketrisu=True)
+        self.rows.remove(self.large)
+        medium = dict(self.large, name='other', details={'parameter_size': '12B'}, residency_epoch=27)
+        self.rows.append(medium)
+        self.assertEqual(self.choose(guarded=True), medium)
+        self.assertEqual(self.body['awac_resident_epoch'], 27)
+        self.assertEqual(self.choose(), self.small)
+        self.body['tools'] = [{'type':'function'}]
+        self.small['residency_epoch'] = 27
+        self.assertEqual(self.choose(guarded=True), self.small)
+        self.body['messages'][0]['images'] = ['image']
+        self.assertIsNone(self.choose())
+
+    @patch.object(router, 'split_tokenizer', return_value=None)
+    def test_split_budget_preserves_tools_and_request(self, _tokenizer):
+        self.rows.remove(self.large)
+        tools = [{'type':'function', 'function':{'name':'example', 'description':'x'*9000}}]
+        self.body = {'messages':[{'role':'user','content':'Test'}], 'tools':tools,
+                     'options':{'num_predict':8192, 'temperature':0}}
+        self.assertEqual(self.choose(native=True), self.small)
+        self.assertTrue(512 <= self.body['options']['num_predict'] < 8192)
+        self.assertIs(self.body['tools'], tools)
+        self.assertEqual(self.body['options']['temperature'], 0)
+        self.body['messages'][0]['content'] = 'x'*16384
+        self.assertIsNone(self.choose(native=True))
 
     def test_split_profile_context(self):
         self.rows.remove(self.large)
