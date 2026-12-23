@@ -13,7 +13,27 @@ public class RequestDetectorCheck {
         return detector;
     }
 
+    private static void gusts(boolean speech) {
+        RequestDetector detector=new RequestDetector();
+        short[] frame=new short[480];
+        for (int i=0;i<250;i++) {
+            for (int j=0;j<frame.length;j++) {
+                double t=(i*480+j)*2*Math.PI/24000;
+                double sample=(2000+1500*Math.sin(3*t))*Math.sin(60*t);
+                if (speech && i>=15 && i<65) sample+=1200*Math.sin(620*t);
+                frame[j]=(short)sample;
+            }
+            if (!detector.update(detector.speechLevel(frame,frame.length))) continue;
+            if (speech && (i<93 || i>105)) throw new AssertionError("Wind endpoint "+i);
+            if ((detector.clip(new byte[250*960])!=null)!=speech) throw new AssertionError("Wind classification");
+            return;
+        }
+        throw new AssertionError("Wind kept microphone open");
+    }
+
     public static void main(String[] args) {
+        gusts(false);
+        gusts(true);
         RequestDetector quiet=new RequestDetector();
         feed(quiet,249,40,55);
         if (!quiet.update(40) || quiet.clip(new byte[250*960])!=null) throw new AssertionError("Silence");

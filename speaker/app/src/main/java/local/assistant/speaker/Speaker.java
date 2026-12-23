@@ -261,13 +261,11 @@ public class Speaker extends Service {
                 }
                 if (i==0) phase(indicator,1);
                 if (i==8 && muted) hint("Microphone busy");
-                double power=0;
+                double level=detector.speechLevel(frame,n);
                 for (int j=0;j<n;j++) {
-                    power+=(double)frame[j]*frame[j];
                     pcm.write(frame[j]);
                     pcm.write(frame[j]>>8);
                 }
-                double level=Math.sqrt(power/n);
                 peak=Math.max(peak,(int)level);
                 if (detector.update(level)) break;
             }

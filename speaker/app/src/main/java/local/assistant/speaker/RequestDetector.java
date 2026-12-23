@@ -10,6 +10,23 @@ final class RequestDetector {
     private int frames, calibrated, voiced, lastVoice;
     private int start=-1;
 
+    // Two 180 Hz high-pass stages for endpoint detection only. Keep filter
+    // history across frames and leave enrollment and transcription audio intact.
+    private double low, residual;
+    double speechLevel(short[] samples,int count) {
+        double total=0, band=0;
+        for (int i=0;i<count;i++) {
+            double sample=samples[i];
+            low+=0.046*(sample-low);
+            double high=sample-low;
+            residual+=0.046*(high-residual);
+            total+=sample*sample;
+            band+=(high-residual)*(high-residual);
+        }
+        // Gusts can be loud even after filtering, but carry little speech-band energy.
+        return total>0 && band<total*0.035 ? 1 : Math.sqrt(band/count);
+    }
+
     boolean update(double rms) {
         frames++;
         if (calibrated<baseline.length) {
