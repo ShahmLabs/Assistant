@@ -45,7 +45,7 @@ loader.shutdown(wait=False)
 @cache
 def recognizer():
     import sherpa_onnx
-    model = assets / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+    model = assets / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
     return sherpa_onnx.OfflineRecognizer.from_transducer(
         *(str(model / name) for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
         num_threads=6, model_type="nemo_transducer", provider="cpu")
@@ -95,6 +95,10 @@ def convert(mode, data, phrase):
         stream.accept_waveform(rate, samples)
         recognizer().decode_stream(stream)
         text = re.sub(r'\bOpen Code\b', 'OpenCode', stream.result.text.strip())
+        # The English vocabulary still includes Cyrillic characters. Never execute
+        # a partial command by removing a misrecognized name or negation.
+        if re.search(r'[\u0400-\u052f]', text):
+            return b' '
         # An empty pipe frame means failure. Silence is a valid negative detection.
         if mode in (b'I', b'P') and not text:
             return b' '
