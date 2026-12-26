@@ -456,6 +456,18 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RoutingTests(unittest.TestCase):
+    @patch('router.subprocess.run')
+    def test_kuma_rechecks_only_failed_probes(self, run):
+        run.return_value.stdout = b''
+        router.recheck_kuma()
+        self.assertEqual(run.call_count, 1)
+        run.reset_mock()
+        run.return_value.stdout = b'118\n86\n12\n34\n35\n'
+        with patch.object(router.Path, 'read_bytes', return_value=b'{"monitors":[{"monitor_id":34},{"monitor_id":35}]}'):
+            router.recheck_kuma()
+        self.assertCountEqual([c.args[0][-1].split('\\')[-1] for c in run.call_args_list[1:]],
+                              ['CheckHealth', 'VerifyInferenceReadiness', 'CollectHealth'])
+
     def test_language_preserves_tools(self):
         messages = [{'role': 'system', 'content': 'Desktop'}, {'role': 'tool', 'content': 'literal'}]
         router.set_reply_language(messages)
@@ -464,6 +476,7 @@ class RoutingTests(unittest.TestCase):
         router.set_reply_language(messages := [])
         self.assertEqual(messages[0]['role'], 'system')
 
+    @patch('router.log.info', Mock())
     @patch('router.UPDATE_LOCK')
     @patch('router._request', return_value={'accepted': True})
     def test_gaming_handoff(self, request, lock):

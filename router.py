@@ -875,9 +875,44 @@ async def watch_game():
         await asyncio.sleep(delay)
 
 
+KUMA_QUERY = """
+SELECT m.id FROM monitor m WHERE m.active=1 AND m.type='push'
+AND (SELECT status FROM heartbeat WHERE monitor_id=m.id ORDER BY time DESC LIMIT 1) IN (0,2)
+"""
+KUMA_TASKS = {118: r'\HomeLab\Applications\Assistant\CheckHealth',
+              86: r'\HomeLab\AI\Ollama\VerifyInferenceReadiness'}
+
+
+def recheck_kuma():
+    # Query through the container so SQLite shares Kuma's WAL locking environment.
+    result = subprocess.run([r'C:\Program Files\Docker\Docker\resources\bin\docker.exe',
+                             'exec', 'local-uptime-kuma', 'sqlite3', '-readonly', '/app/data/kuma.db',
+                             KUMA_QUERY], capture_output=True, check=True, timeout=8,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    down = {int(row) for row in result.stdout.splitlines()}
+    tasks = {task for key, task in KUMA_TASKS.items() if key in down}
+    if down.difference(KUMA_TASKS):
+        config = Path(r'D:\Docker\Maintenance\Kuma-Collectors\monitors.json')
+        if any(int(m['monitor_id']) in down for m in json.loads(config.read_bytes())['monitors']):
+            tasks.add(r'\HomeLab\Monitoring\Kuma\CollectHealth')
+    # Only the original probes can send a heartbeat. Never replay operational jobs.
+    for task in tasks:
+        subprocess.run([r'C:\Windows\System32\schtasks.exe', '/Run', '/TN', task],
+                       capture_output=True, check=True, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+async def watch_kuma():
+    while True:
+        try:
+            await asyncio.to_thread(recheck_kuma)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            log.warning(json.dumps(dict(time=time.time(), kumaCheckError=type(exc).__name__)))
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(app):
-    tasks = [asyncio.create_task(watch_game())]
+    tasks = [asyncio.create_task(watch()) for watch in (watch_game, watch_kuma)]
     try:
         yield
     finally:

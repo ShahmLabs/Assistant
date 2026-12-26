@@ -55,9 +55,23 @@ try {
 } finally { $client.Dispose() }
 $tailnetLive = $tailnetStatus -eq 200 -and $tailnet.ok
 $upstreamDown = !$gateway.ready -and $tailnetStatus -in 502,503,504
-$capacity = try {
-    & 'D:\Projects\AWAC\MCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\router.py" --status 2>$null | ConvertFrom-Json
-} catch { $null }
+# Retry only missing, read-only AWAC probes. Never replay inference or a push.
+for ($attempt=0; $attempt -lt 2; $attempt++) {
+    if ($attempt) {
+        Start-Sleep -Seconds 2
+        if (!$awac) {
+            $awac = try {
+                Invoke-RestMethod 'http://127.0.0.1:11434/api/ps' -NoProxy -MaximumRedirection 0 -TimeoutSec 5
+            } catch { $null }
+        }
+    }
+    if (!$attempt -or !$capacity) {
+        $capacity = try {
+            & 'D:\Projects\AWAC\MCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\router.py" --status 2>$null | ConvertFrom-Json
+        } catch { $null }
+    }
+    if ($awac -and $capacity) { break }
+}
 $processes = Get-Process -Name openskydive,'Memory Compression',vmmemWSL -ErrorAction SilentlyContinue
 $desktop = $processes | Where-Object { $_.ProcessName -eq 'openskydive' -and $_.Path -eq "$root\openSkydive\openskydive.exe" }
 $workingSet = [ordered]@{ compression = $null; wsl = $null }
