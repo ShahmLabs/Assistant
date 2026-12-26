@@ -828,7 +828,8 @@ def gaming_step(playing, saved):
         if profile['state'] != 'unloaded' or not saved:
             return saved
         host = status['resources']['host']
-        if min(host['available_ram_bytes'], host['commit_headroom_bytes']) < 6144 * 1048576:
+        restore_mib = 2048 if saved.startswith('residency-load-rp') else 6144
+        if min(host['available_ram_bytes'], host['commit_headroom_bytes']) < restore_mib * 1048576:
             return saved
         action = saved
     # Avoid queueing a switch behind WUD. AWAC still acquires the real exclusive lock.

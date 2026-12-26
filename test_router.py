@@ -493,14 +493,21 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(saved, 'residency-load-rp-mtp2')
             request.assert_called_once_with('AWAC-Production', 'residency-unload', timeout=10)
             profile.update(state='unloaded', target='normal')
-            with patch.dict(self.status['resources']['host'], available_ram_bytes=5 << 30):
-                self.assertEqual(router.gaming_step(False, saved), saved)
-                self.assertEqual(request.call_count, 1)
-            self.assertEqual(router.gaming_step(False, saved), saved)
-            request.assert_called_with('AWAC-Production', saved, timeout=10)
+            host = self.status['resources']['host']
+            for action, floor in [(saved, 2), ('residency-load-rp', 2),
+                                  ('residency-load-64k', 6), ('residency-load-128k', 6)]:
+                with self.subTest(action=action):
+                    request.reset_mock()
+                    for key in ('available_ram_bytes', 'commit_headroom_bytes'):
+                        with patch.dict(host, {key: (floor << 30) - 1}):
+                            self.assertEqual(router.gaming_step(False, action), action)
+                            request.assert_not_called()
+                    with patch.dict(host, available_ram_bytes=floor << 30):
+                        self.assertEqual(router.gaming_step(False, action), action)
+                        request.assert_called_once_with('AWAC-Production', action, timeout=10)
             profile.update(state='loaded', target='large', context=131072)
             self.assertIsNone(router.gaming_step(False, saved))
-            self.assertEqual(request.call_count, 2)
+            self.assertEqual(request.call_count, 1)
             self.assertEqual(router.restore_action(profile), 'residency-load-128k')
 
     def test_large_trees_preserve_instruction_and_recent_result(self):
