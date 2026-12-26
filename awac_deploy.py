@@ -34,8 +34,39 @@ reviewed = '4722B68E7AA1E4AF3BE272CD96B4A55E55FF5765B849C17E79447AB592C3233F'
 host_module = LIVE.parent / 'state' / 'production_host_memory.py'
 
 
-def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False):
-    if cache:
+def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False):
+    if rp_floor:
+        check(context == 262144 and not (gaming or monitor or storage or recovery or cache),
+              'Expected installed cache release')
+        runtime = code / 'residency_runtime.py'
+        factory = code / 'production_native_factory.py'
+        data = runtime.read_bytes()
+        data = data.replace(b"percent_mib(total_mib, RP_POLICY['reserve'])", b"RP_POLICY['critical']")
+        data = data.replace(b"rp_ram_percent=RP_POLICY['reserve']", b"rp_ram_percent=100 * self.rp_pressure.reserve / self.rp_pressure.total_mib")
+        # Admission and release now share a fixed floor. No intermediate wait band remains.
+        data = data.replace(b'RP_RAM_ADMISSION_WAIT_SECONDS = 20\n', b'')
+        data = data[:data.index(b'def wait_rp_ram(')] + b"""def wait_rp_ram(read_ram, total_mib, permitted):
+    if permitted() is not True:
+        raise RuntimeError('RP admission no longer permitted')
+    ram = read_ram()
+    if type(ram) is not int or not 0 <= ram <= total_mib:
+        raise RuntimeError('RP physical memory telemetry invalid')
+    critical = RP_POLICY['critical']
+    if ram < critical:
+        raise RuntimeError(f'RP critical RAM headroom: {ram} MiB (floor {critical} MiB)')
+    return ram
+
+
+""" + data[data.index(b'class FrontendHealth:'):]
+        probe = factory.read_bytes().replace(b"percent_mib(total_mib, RP_POLICY['reserve'])", b"RP_POLICY['critical']")
+        probe = probe.replace(b'{RP_POLICY["reserve"]}% free RAM ({reserve} MiB)', b'{reserve} MiB free RAM')
+        sources = [(runtime, data, gaming_pins[runtime.name], '48B253C399C327267FC7C9F46CF486CF0F4C7315B7CEB327E966211989606D8F', 1),
+                   (factory, probe, 'EEEA52D128999228D50DD14067F1B6B233990D3ECE426FADFC6F63F2A3527B2A',
+                    '668F3B77FFD321BD7F6DD5DB315F6DA494CDB9A9FB33DC7994B5D7BD2CE0EF71', 1)]
+        original = 'CFE98800DEB41767D1B5C34D75E55202C39F908321ACD69FEDC2C8A39CEAB799'
+        target = '3C91E7894EF187529A2B3AACE506D0DA8BA2C9176B13CB1E5B9091D506045799'
+        package_pin = '2E2F22F2694345C0D6D30F848AFAD4247A7D5BBB5F455158B10E092205D54C98'
+    elif cache:
         check(context == 262144 and not (gaming or monitor or storage or recovery), 'Expected installed recovery release')
         runner = code / 'native_runner.py'
         data = runner.read_bytes().replace(b"if backend in ('rtx-27b', 'rtx-rp'):",
@@ -127,7 +158,7 @@ def project(context, gaming=False, monitor=False, storage=False, recovery=False,
         old = digest(prior[path]).encode()
         check(hashes.count(old) == 1 and prior[path].count(original.encode()) == count, 'WUD pin drift')
         updated[path] = prior[path].replace(original.encode(), target.encode())
-        if gaming or recovery:
+        if gaming or recovery or rp_floor:
             runtime = host_module if recovery else code / 'residency_runtime.py'
             check(updated[path].count(digest(prior[runtime]).encode()) == 1, 'Runtime pin drift')
             updated[path] = updated[path].replace(digest(prior[runtime]).encode(), digest(updated[runtime]).encode())
@@ -210,6 +241,8 @@ def deploy(prior, updated, context):
     gaming = code / 'residency_runtime.py' in updated
     backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
     previous = 262144 if gaming else 131072 if context == 262144 else 32768
+    if code / 'production_native_factory.py' in updated:
+        backup = STATE / 'rollback' / 'assistant-rp-floor-v1'
     if code / 'native_runner.py' in updated:
         backup = STATE / 'rollback' / 'assistant-cache-v1'
         previous = 262144
@@ -289,8 +322,9 @@ if __name__ == '__main__':
     parser.add_argument('--storage', action='store_true')
     parser.add_argument('--recovery', action='store_true')
     parser.add_argument('--cache', action='store_true')
+    parser.add_argument('--rp-floor', action='store_true')
     args = parser.parse_args()
-    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache)
+    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache, args.rp_floor)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
         deploy(prior, updated, args.context)

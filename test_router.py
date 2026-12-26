@@ -621,6 +621,17 @@ class RoutingTests(unittest.TestCase):
         self.body['options']['num_predict'] = 16384
         self.assertIsNone(self.choose())
 
+    def test_rp_fixed_floor_only_applies_to_rp(self):
+        profile = self.status['residency']
+        profile.update(target='rp', rp_ram_reserve_mib=2048)
+        host = self.status['resources']['host']
+        host['available_ram_bytes'] = 2048 << 20
+        self.assertIsNone(router.admission_blocker(self.status))
+        with patch.dict(profile, target='normal'):
+            self.assertEqual(router.admission_blocker(self.status), 'memory pressure')
+        host['available_ram_bytes'] -= 1
+        self.assertEqual(router.admission_blocker(self.status), 'memory pressure')
+
     def test_rp_reserve_includes_commit_and_unavailable_telemetry(self):
         self.status['residency']['pocketrisu'] = True
         self.assertEqual(self.choose(), self.small)

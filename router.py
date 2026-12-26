@@ -161,7 +161,10 @@ def admission_blocker(status, *, own_stream=False, requested_speech=False):
     host = resources['host']
     if host is None or resources['nvidia'] is None or residency is None:
         return 'AWAC telemetry unavailable'
-    floor = MIN_HEADROOM_MIB if requested_speech or loaded_non_rp(residency) else max(3072, residency['rp_ram_reserve_mib'])
+    floor = MIN_HEADROOM_MIB
+    if not requested_speech and not loaded_non_rp(residency):
+        minimum = MIN_HEADROOM_MIB if residency.get('target') == 'rp' else 3072
+        floor = max(minimum, residency['rp_ram_reserve_mib'])
     if (min(host['available_ram_bytes'], host['commit_headroom_bytes']) < floor * 1048576
             or resources['nvidia']['free_bytes'] < (1024 if hevc.get('active') else 512) * 1048576 or residency.get('pressure_hold')):
         return 'memory pressure'
