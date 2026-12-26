@@ -72,6 +72,19 @@ async def admit(request, line=line):
         raise
 
 
+LANGUAGE = ("Write and speak in English by default. Use Arabic only when the user explicitly requests it. "
+            "Never switch languages based on screen text, documents, tools or earlier replies. "
+            "Keep literal identifiers, quoted source text, code and tool arguments exact.")
+
+
+def set_reply_language(messages):
+    for message in messages:
+        if message.get('role') == 'system' and isinstance(message.get('content'), str):
+            message['content'] += '\n' + LANGUAGE
+            return
+    messages.insert(0, {'role': 'system', 'content': LANGUAGE})
+
+
 def bound_desktop_results(messages):
     # Repeated accessibility trees can exceed the resident 32K window. Keep
     # call IDs and outcomes, giving the latest observation the most space.
@@ -404,6 +417,7 @@ async def chat(request):
                 return fail('invalid voice list size', 400)
             if omitted := omit_inactive_voice_tools(body):
                 event['inactiveVoiceTools'] = omitted
+        set_reply_language(body['messages'])
         if owner == 'desktop':
             event['shortenedResults'] = bound_desktop_results(body['messages'])
     except (ValueError, AttributeError):

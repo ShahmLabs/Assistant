@@ -456,6 +456,14 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_language_preserves_tools(self):
+        messages = [{'role': 'system', 'content': 'Desktop'}, {'role': 'tool', 'content': 'literal'}]
+        router.set_reply_language(messages)
+        self.assertEqual(messages[0]['content'], 'Desktop\n' + router.LANGUAGE)
+        self.assertEqual(messages[1]['content'], 'literal')
+        router.set_reply_language(messages := [])
+        self.assertEqual(messages[0]['role'], 'system')
+
     def test_large_trees_preserve_instruction_and_recent_result(self):
         user = 'open Outlook'
         latest = 'current window ' * 1500
