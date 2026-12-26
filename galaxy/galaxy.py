@@ -4,11 +4,13 @@ import http.client
 import json
 import os
 import re
+import select
 import shlex
 import xml.etree.ElementTree as ET
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 HOST = "pc.example.invalid"
@@ -45,27 +47,72 @@ def connect(pair, background, key):
     return target
 
 
-def shizuku(*args):
-    # rish can drop the last stdout block when all three descriptors are pipes.
-    # Termux:Boot has no terminal. Give stderr a PTY and keep stdout separate.
-    master, slave = os.openpty()
-    try:
-        return subprocess.check_output(["/system/bin/sh", str(RISH), "-c", shlex.join(args)],
-                                       cwd="/", stdin=subprocess.DEVNULL, stderr=slave, text=True, timeout=8)
-    finally:
-        os.close(slave)
-        os.close(master)
+class Shizuku:
+    """One private, serial command pipe per controller session."""
+
+    def __init__(self):
+        self.proc = None
+
+    def close(self):
+        if self.proc is not None:
+            self.proc.kill()
+            self.proc.wait()
+            self.proc.stdin.close()
+            self.proc.stdout.close()
+            self.proc = None
+            os.close(self.master)
+
+    def __call__(self, *args):
+        if self.proc is None:
+            # Termux:Boot has no terminal. rish can drop stdout without a PTY.
+            self.master, slave = os.openpty()
+            try:
+                self.proc = subprocess.Popen(
+                    ["/system/bin/sh", str(RISH), "-c", "/system/bin/sh -s"],
+                    cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=slave)
+            except OSError:
+                os.close(self.master)
+                raise
+            finally:
+                os.close(slave)
+
+        # Only execute the controller's fixed commands with quoted arguments.
+        # Keep command input separate from the pipe carrying the next request.
+        marker = os.urandom(16).hex()
+        command = shlex.join(args) + f" </dev/null; echo {marker}$?\n"
+        try:
+            self.proc.stdin.write(command.encode())
+            self.proc.stdin.flush()
+            output = bytearray()
+            deadline = time.monotonic() + 8
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([self.proc.stdout], [], [], left)[0]:
+                    raise TimeoutError("Shizuku command timed out")
+                chunk = os.read(self.proc.stdout.fileno(), 65536)
+                if not chunk:
+                    raise ConnectionError("Shizuku disconnected")
+                output.extend(chunk)
+                if chunk.endswith(b"\n") and marker.encode() in output[-40:]:
+                    body, _, code = output.rpartition(marker.encode())
+                    if int(code):
+                        raise subprocess.CalledProcessError(int(code), args)
+                    return body.decode()
+        except (OSError, ValueError):
+            # An interrupted action may have run. Discard the pipe, never replay.
+            self.close()
+            raise
 
 
-def available():
+def available(shizuku):
     try:
         return RISH.is_file() and shizuku("id", "-u").strip() == "2000"
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-def transport(background, key):
-    if background and available():
+def transport(background, key, shizuku):
+    if background and available(shizuku):
         return shizuku
     target = connect(sys.argv[1:] == ["pair"], background, key)
 
@@ -87,7 +134,7 @@ def transport(background, key):
                         return adb
                     for _ in range(5):
                         time.sleep(1)
-                        if available():
+                        if available(shizuku):
                             marker.write_text(boot)
                             return shizuku
     return adb
@@ -168,24 +215,26 @@ def execute(shell, p, expires):
     return {"state": "dispatched"}
 
 
-def post(key, message):
-    conn = http.client.HTTPSConnection(HOST, 9446, timeout=60)
-    try:
-        conn.request("POST", "/plugins/galaxy-termux/session", json.dumps(message),
-                     {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-        response = conn.getresponse()
-        if response.status == 204:
-            return None
-        if response.status == 410 and "id" in message:
-            # The gateway discarded an expired job. Never replay its action.
-            return None
-        if response.status in (404, 408, 409, 429) or 500 <= response.status < 600:
-            raise ConnectionError(f"Temporary gateway response: {response.status}")
-        if response.status != 200:
-            raise SystemExit(f"Gateway returned {response.status}. Check the session before restarting.")
-        return json.loads(response.read(4096))
-    finally:
-        conn.close()
+def post(key, message, conn=None):
+    if conn is None:
+        with closing(http.client.HTTPSConnection(HOST, 9446, timeout=60)) as discovery:
+            return post(key, message, discovery)
+    conn.request("POST", "/plugins/galaxy-termux/session", json.dumps(message),
+                 {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    response = conn.getresponse()
+    data = response.read(4097)
+    if len(data) > 4096:
+        raise ConnectionError("Oversized gateway response")
+    if response.status == 204:
+        return None
+    if response.status == 410 and "id" in message:
+        # The gateway discarded an expired job. Never replay its action.
+        return None
+    if response.status in (404, 408, 409, 429) or 500 <= response.status < 600:
+        raise ConnectionError(f"Temporary gateway response: {response.status}")
+    if response.status != 200:
+        raise SystemExit(f"Gateway returned {response.status}. Check the session before restarting.")
+    return json.loads(data)
 
 
 def ensure_node(shell):
@@ -200,8 +249,13 @@ def ensure_node(shell):
 
 
 def serve(background):
+    with closing(Shizuku()) as shizuku, closing(http.client.HTTPSConnection(HOST, 9446, timeout=60)) as conn:
+        poll(background, shizuku, conn)
+
+
+def poll(background, shizuku, conn):
     key = (Path.home() / ".galaxy-termux.key").read_text().strip()
-    shell = transport(background, key)
+    shell = transport(background, key, shizuku)
 
     def check_transport():
         if shell("id", "-u").strip() != "2000":
@@ -216,9 +270,11 @@ def serve(background):
     startup_deadline = time.monotonic() + 180
     waiting_for_home = background and not ensure_node(shell)
     while True:
-        job = post(key, {"op": "poll"})
+        job = post(key, {"op": "poll"}, conn)
         if job is None:
             if background:
+                # Recheck Shizuku authorization after an idle poll.
+                shizuku.close()
                 check_transport()
                 if waiting_for_home and time.monotonic() < startup_deadline:
                     waiting_for_home = not ensure_node(shell)
@@ -230,7 +286,7 @@ def serve(background):
         if job["params"]["action"] == "status":
             result["transport"] = "shizuku" if shell is shizuku else "adb"
         print(job["params"]["action"], result["state"])
-        post(key, {"id": job["id"], "result": result})
+        post(key, {"id": job["id"], "result": result}, conn)
         if background and result["state"] == "failed":
             check_transport()
 
