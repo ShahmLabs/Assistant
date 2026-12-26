@@ -7,6 +7,25 @@ final class VoiceMatch {
     static final float MATCH=0.40f;
     private static final int SECOND=24000*2;
 
+    // All positions are byte offsets in 24 kHz mono PCM16.
+    static final class Endpoint {
+        static final int WINDOW=SECOND;
+        static final int STEP=SECOND*3/10;
+        private int lastMatch, misses;
+
+        int update(int end,float score) {
+            if (score>=(lastMatch==0 ? MATCH : 0.32f)) {
+                lastMatch=end;
+                misses=0;
+            } else if (lastMatch!=0 && ++misses>=3) {
+                return lastMatch+SECOND/5;
+            } else if (lastMatch==0 && end>=5*SECOND) {
+                return end;
+            }
+            return 0;
+        }
+    }
+
     interface Scorer {
         float score(int offset,int bytes) throws IOException;
     }

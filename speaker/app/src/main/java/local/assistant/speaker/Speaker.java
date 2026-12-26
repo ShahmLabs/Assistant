@@ -14,6 +14,7 @@ import android.media.audiofx.NoiseSuppressor;
 import android.os.*;
 import java.io.*;
 import java.net.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -182,15 +183,17 @@ public class Speaker extends Service {
         Bundle sample=new Bundle();
         requestStatus("Starting microphone");
         try {
-            byte[] audio=recordRequest(indicator);
+            float[] owner=result==null ? VoiceProfile.load(this) : null;
+            byte[] clip=recordRequest(indicator,owner);
             if (closed) return;
-            if (audio==null) { hint(lastRequest); return; }
+            if (clip==null) { hint(lastRequest); return; }
             phase(indicator,2);
             if (result!=null) {
-                sample.putFloatArray("voice",VoiceProfile.sample(this,audio,first));
+                sample.putFloatArray("voice",VoiceProfile.sample(this,clip,first));
                 return;
             }
-            audio=VoiceProfile.select(this,audio);
+            byte[] audio=owner==null ? clip : VoiceMatch.select(clip,
+                (offset,bytes)->VoiceProfile.score(this,owner,clip,offset,bytes));
             if (audio==null) {
                 requestStatus("Voice did not match · request discarded");
                 hint(lastRequest);
@@ -237,7 +240,7 @@ public class Speaker extends Service {
         }
     }
 
-    private byte[] recordRequest(Object indicator) throws IOException {
+    private byte[] recordRequest(Object indicator,float[] owner) throws IOException {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestStatus("Microphone permission required");
             return null;
@@ -257,7 +260,10 @@ public class Speaker extends Service {
             update("Listening…",false);
             // Signal readiness only after Android has supplied actual microphone frames.
             short[] frame=new short[480];
-            ByteArrayOutputStream pcm=new ByteArrayOutputStream();
+            byte[] pcm=new byte[1450*960];
+            int used=0, checked=0;
+            VoiceMatch.Endpoint endpoint=new VoiceMatch.Endpoint();
+            CompletableFuture<Float> pending=null;
             RequestDetector detector=new RequestDetector();
             int peak=0;
             boolean muted=false;
@@ -272,15 +278,34 @@ public class Speaker extends Service {
                 if (i==8 && muted) hint("Microphone busy");
                 double level=detector.speechLevel(frame,n);
                 for (int j=0;j<n;j++) {
-                    pcm.write(frame[j]);
-                    pcm.write(frame[j]>>8);
+                    pcm[used++]=(byte)frame[j];
+                    pcm[used++]=(byte)(frame[j]>>8);
                 }
                 peak=Math.max(peak,(int)level);
                 if (detector.update(level)) break;
+                if (owner==null) continue;
+                if (pending!=null && pending.isDone()) {
+                    int end=endpoint.update(checked,pending.join());
+                    if (end>0) {
+                        used=Math.min(used,end);
+                        break;
+                    }
+                    pending=null;
+                }
+                // Never block microphone reads or queue stale windows. Only the
+                // completed prefix is shared with the inference thread.
+                if (pending==null && used>=VoiceMatch.Endpoint.WINDOW && used-checked>=VoiceMatch.Endpoint.STEP) {
+                    checked=used;
+                    int offset=used-VoiceMatch.Endpoint.WINDOW;
+                    pending=CompletableFuture.supplyAsync(()->{
+                        try { return VoiceProfile.score(this,owner,pcm,offset,VoiceMatch.Endpoint.WINDOW); }
+                        catch (IOException e) { throw new UncheckedIOException(e); }
+                    });
+                }
             }
-            byte[] clip=detector.clip(pcm.toByteArray());
+            byte[] clip=detector.clip(java.util.Arrays.copyOf(pcm,used));
             if (clip==null) requestStatus(muted?"Android muted the microphone":peak==0?"No microphone signal":"No speech detected · peak "+peak);
-            else requestStatus("Captured "+pcm.size()/48+" ms · peak "+peak);
+            else requestStatus("Captured "+used/48+" ms · peak "+peak);
             return clip;
         } finally {
             if (suppressor!=null) suppressor.release();

@@ -12,6 +12,17 @@ public class VoiceMatchCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        VoiceMatch.Endpoint live=new VoiceMatch.Endpoint();
+        int end=VoiceMatch.Endpoint.WINDOW;
+        for (float score:new float[]{.1f,.5f,.2f,.2f,.38f,.1f,.1f}) {
+            if (live.update(end,score)!=0) throw new AssertionError("Cut off owner");
+            end+=VoiceMatch.Endpoint.STEP;
+        }
+        if (live.update(end,.1f)!=end-3*VoiceMatch.Endpoint.STEP+9600)
+            throw new AssertionError("Background speech extended request");
+        VoiceMatch.Endpoint other=new VoiceMatch.Endpoint();
+        if (other.update(48000,.33f)!=0 || other.update(240000,.1f)!=240000)
+            throw new AssertionError("No owner timeout");
         check(1,0,1,.41f);
         check(1,0,0,.39f);
         check(4,0,0,.1f,.2f,.1f);

@@ -77,11 +77,15 @@ final class VoiceProfile {
         }
     }
 
-    static synchronized byte[] select(Context context,byte[] pcm) throws IOException {
-        if (!enrolled(context)) return pcm;
+    static synchronized float[] load(Context context) throws IOException {
+        if (!enrolled(context)) return null;
         FloatBuffer data=ByteBuffer.wrap(file(context).readFully()).asFloatBuffer();
         float[] owner=new float[data.remaining()];
         data.get(owner);
-        return VoiceMatch.select(pcm,(offset,bytes)->similarity(owner,extract(context,pcm,offset,bytes)));
+        return owner;
+    }
+
+    static synchronized float score(Context context,float[] owner,byte[] pcm,int offset,int bytes) throws IOException {
+        return similarity(owner,extract(context,pcm,offset,bytes));
     }
 }
