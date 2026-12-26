@@ -46,6 +46,19 @@ export async function galaxyPort({adbPath,adbService,tailnetIp},run=async (...ar
   return advertisedPort(await run('mdns','services'),adbService,tailnetIp);
 }
 
+export async function reconnectGalaxy({adbPath,adbService,tailnetIp},port,run=async (...args)=>
+  (await promisify(execFile)(adbPath,args,{windowsHide:true,timeout:5000})).stdout) {
+  if (!adbService || !tailnetIp || !/^\d{4,5}$/.test(port) || +port<1024 || +port>65535) return false;
+  const target=tailnetIp+':'+port;
+  const devices=await run('devices');
+  const active=devices.split(/\r?\n/).some(line=>line.trim()===target+'\tdevice');
+  if (!active) await run('connect',target);
+  const serial=(await run('-s',target,'shell','getprop','ro.serialno')).trim();
+  if (serial && adbService.startsWith('adb-'+serial+'-')) return true;
+  if (!active) await run('disconnect',target);
+  return false;
+}
+
 export async function launchApp(app,send) {
   const {packageName:pkg,label:name}=app;
   const open={action:'open',package:pkg};
@@ -228,6 +241,15 @@ export function bridge(api, binding, isConnected) {
       if (error.name==='TimeoutError') return 'The Galaxy status check timed out before launch.';
       throw error;
     }
+  }
+  const wireless=Symbol.for('assistant.galaxy.wireless');
+  const report=async port=>{
+    if (port && !await reconnectGalaxy(binding,port)) return;
+    return binding.adbService;
+  };
+  if (api.lifecycle) {
+    globalThis[wireless]=report;
+    api.lifecycle.onDispose(()=>{if(globalThis[wireless]===report) delete globalThis[wireless];});
   }
   const key=Symbol.for('assistant.galaxy.launch');
   if (api.lifecycle) {

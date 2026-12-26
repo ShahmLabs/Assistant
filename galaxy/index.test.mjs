@@ -3,7 +3,7 @@ import {EventEmitter} from 'node:events';
 import {keypad,locate,toolbar,iconCell,screenAction,checkedTap} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
-import {advertisedPort,galaxyPort,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
+import {advertisedPort,galaxyPort,reconnectGalaxy,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
 
 test('launch verifies the actual foreground and never replays an ambiguous action',async()=>{
   const app={label:'Example',packageName:'example.app',launchable:true,enabled:true};
@@ -98,6 +98,30 @@ test('active Galaxy transport works without multicast only for the bound serial 
   };
   assert.equal(await galaxyPort(binding,run),43210);
   assert.equal(await galaxyPort({...binding,adbService:'adb-testing-abc'},run),undefined);
+});
+
+test('phone reports recover rotated ports only on the paired Galaxy',async ()=>{
+  const binding={adbService:'adb-test-abc',tailnetIp:'192.0.2.1'};
+  let devices='',serial='test';
+  const connections=[];
+  const run=async (...args)=>{
+    if (args[0]==='devices') return devices;
+    if (args[0]==='-s') {
+      assert.deepEqual(args.slice(2),['shell','getprop','ro.serialno']);
+      return serial;
+    }
+    connections.push(args);
+  };
+  for (const port of ['0','65536','1234:5555','12345\n','192.0.2.1:12345'])
+    assert.equal(await reconnectGalaxy(binding,port,run),false);
+  assert.equal(await reconnectGalaxy(binding,'42001',run),true);
+  devices='192.0.2.1:42001\tdevice\n';
+  assert.equal(await reconnectGalaxy(binding,'42001',run),true);
+  assert.equal(await reconnectGalaxy(binding,'42002',run),true);
+  serial='other';
+  assert.equal(await reconnectGalaxy(binding,'42003',run),false);
+  assert.deepEqual(connections,[['connect','192.0.2.1:42001'],['connect','192.0.2.1:42002'],
+    ['connect','192.0.2.1:42003'],['disconnect','192.0.2.1:42003']]);
 });
 
 test('discovery requires a unique TLS connection port for the bound service',async ()=>{

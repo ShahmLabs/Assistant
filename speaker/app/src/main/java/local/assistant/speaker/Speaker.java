@@ -32,6 +32,7 @@ public class Speaker extends Service {
     private final AtomicBoolean silent = new AtomicBoolean();
     private final AtomicBoolean checking = new AtomicBoolean();
     private Thread worker;
+    private WirelessPort wireless;
     private final Semaphore reconnect = new Semaphore(0);
     private NotificationManager manager;
     private volatile Object progress;
@@ -126,6 +127,10 @@ public class Speaker extends Service {
             running=true;
             worker=new Thread(this::listen,"Wake replies");
             worker.start();
+            if (Build.VERSION.SDK_INT>=34) {
+                wireless=new WirelessPort(this);
+                wireless.refresh();
+            }
         }
         boolean enroll="enroll".equals(intent.getAction());
         if (enroll || "listen".equals(intent.getAction())) {
@@ -176,6 +181,21 @@ public class Speaker extends Service {
             } catch (SecurityException | android.content.ActivityNotFoundException ignored) { break; }
         }
         hint("Android could not open this app");
+    }
+
+    String reportPort(int port) {
+        HttpURLConnection c=null;
+        try {
+            c=(HttpURLConnection)new URL(BASE+"wireless").openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(10000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Authorization","Bearer "+getSharedPreferences("private",0).getString("key",""));
+            if (port!=0) c.setRequestProperty("X-Wireless-Port",Integer.toString(port));
+            return c.getResponseCode()==204 ? c.getHeaderField("X-Wireless-Service") : null;
+        } catch (IOException ignored) { return null; }
+        finally { if (c!=null) c.disconnect(); }
     }
 
     private void warmListener() {
@@ -597,6 +617,7 @@ public class Speaker extends Service {
     @Override public synchronized void onDestroy() {
         phase(progress,0);
         closed=true;
+        if (wireless!=null) wireless.close();
         showIndicator(0);
         running=false;
         if (!status.equals("Playback key rejected")) status="Disabled";

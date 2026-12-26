@@ -233,6 +233,15 @@ export function registerSpeaker(api, speech, phrases) {
     const auth = Buffer.from('Bearer ' + key);
     if (req.method === 'POST' && input.length === auth.length && timingSafeEqual(input,auth)) return session;
   }
+  api.registerHttpRoute({path:path+'/wireless',auth:'plugin',async handler(req,res) {
+    if (!authorize(req)) { res.writeHead(403).end(); return true; }
+    try {
+      const service=await globalThis[Symbol.for('assistant.galaxy.wireless')]?.(req.headers['x-wireless-port']);
+      if (service) res.setHeader('X-Wireless-Service',service);
+      res.writeHead(service?204:503).end();
+    } catch { res.writeHead(503).end(); }
+    return true;
+  }});
   let listening, announcement, playback, acknowledgement;
   api.registerHttpRoute({path:path+'/button',auth:'plugin',async handler(req,res) {
     const session=authorize(req);
