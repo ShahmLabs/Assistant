@@ -1,7 +1,19 @@
 #Requires -Version 7.4
-# Run interactively so the user can review openSkydive's approval overlay.
+param([switch]$RegisterStartup)
 $ErrorActionPreference = 'Stop'
 $root = 'D:\AI\Assistant'
+if ($RegisterStartup) {
+    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $launcher = (Resolve-Path -LiteralPath "$PSScriptRoot\desktop.vbs").Path
+    $command = '"{0}\System32\wscript.exe" //B //NoLogo "{1}"' -f $env:WINDIR, $launcher
+    $current = Get-ItemPropertyValue -LiteralPath $run -Name openSkydive -ErrorAction SilentlyContinue
+    if ($current -eq $command) { return }
+    if ($current -and $current.Trim('"') -ne "$root\openSkydive\openskydive.exe") {
+        throw 'Unexpected openSkydive startup command. Left unchanged.'
+    }
+    Set-ItemProperty -LiteralPath $run -Name openSkydive -Value $command
+    return
+}
 Start-Process "$root\openSkydive\openskydive.exe" -WindowStyle Normal -Environment @{
     OPENBLAS_NUM_THREADS = '1'
     OPENSKYDIVE_HOME = "$root\desktop"
