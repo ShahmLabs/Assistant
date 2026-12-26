@@ -464,6 +464,32 @@ class RoutingTests(unittest.TestCase):
         router.set_reply_language(messages := [])
         self.assertEqual(messages[0]['role'], 'system')
 
+    @patch('router.UPDATE_LOCK')
+    @patch('router._request', return_value={'accepted': True})
+    def test_gaming_handoff(self, request, lock):
+        profile = self.status['residency']
+        profile.update(can_change=True, target='rp', draft=2)
+        with patch.object(router, 'awac_status', return_value=self.status):
+            with patch.dict(self.status['storage']['gateway'], active=1):
+                self.assertIsNone(router.gaming_step(True, None))
+            lock.open.side_effect = PermissionError
+            self.assertIsNone(router.gaming_step(True, None))
+            request.assert_not_called()
+            lock.open.side_effect = None
+            saved = router.gaming_step(True, None)
+            self.assertEqual(saved, 'residency-load-rp-mtp2')
+            request.assert_called_once_with('AWAC-Production', 'residency-unload', timeout=10)
+            profile.update(state='unloaded', target='normal')
+            with patch.dict(self.status['resources']['host'], available_ram_bytes=5 << 30):
+                self.assertEqual(router.gaming_step(False, saved), saved)
+                self.assertEqual(request.call_count, 1)
+            self.assertEqual(router.gaming_step(False, saved), saved)
+            request.assert_called_with('AWAC-Production', saved, timeout=10)
+            profile.update(state='loaded', target='large', context=131072)
+            self.assertIsNone(router.gaming_step(False, saved))
+            self.assertEqual(request.call_count, 2)
+            self.assertEqual(router.restore_action(profile), 'residency-load-128k')
+
     def test_large_trees_preserve_instruction_and_recent_result(self):
         user = 'open Outlook'
         latest = 'current window ' * 1500

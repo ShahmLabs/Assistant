@@ -2,7 +2,7 @@
 import asyncio
 import ctypes
 from collections import deque
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 import hmac
 from functools import lru_cache
@@ -794,13 +794,105 @@ async def health(request):
                          'speechFloorMiB': MIN_HEADROOM_MIB})
 
 
+def restore_action(profile):
+    if profile['target'] == 'rp' and profile.get('draft') in range(5):
+        draft = profile['draft']
+        return 'residency-load-rp' + (f'-mtp{draft}' if draft else '')
+    if profile['target'] == 'large' and profile['context'] in (65536, 131072):
+        return f"residency-load-{profile['context']//1024}k"
+
+
+UPDATE_LOCK = Path(r'D:\Docker\Maintenance\WUD-Custom-Updates\managed-update.lock')
+
+
+def gaming_step(playing, saved):
+    status = awac_status(True)
+    profile = status['residency']
+    if (not profile or not profile.get('can_change') or profile.get('pressure_hold')
+            or admission_blocker(status, requested_speech=True)
+            or any(g['active'] for g in status['storage']['gates'].values())):
+        return saved
+    if playing:
+        if profile['state'] == 'unloaded':
+            return saved or 'normal'
+        if saved or profile['state'] != 'loaded':
+            return saved
+        saved = restore_action(profile)
+        if not saved:
+            return None
+        action = 'residency-unload'
+    else:
+        # A new user-selected profile supersedes our saved choice.
+        if profile['state'] == 'loaded' or saved == 'normal':
+            return None
+        if profile['state'] != 'unloaded' or not saved:
+            return saved
+        host = status['resources']['host']
+        if min(host['available_ram_bytes'], host['commit_headroom_bytes']) < 6144 * 1048576:
+            return saved
+        action = saved
+    # Avoid queueing a switch behind WUD. AWAC still acquires the real exclusive lock.
+    try:
+        with UPDATE_LOCK.open('rb'):
+            pass
+    except PermissionError:
+        return saved if not playing else None
+    result = _request('AWAC-Production', action, timeout=10)
+    if not result.get('accepted'):
+        raise RuntimeError('AWAC declined gaming transition')
+    log.info(json.dumps(dict(time=time.time(), gaming=playing, action=action, restore=saved)))
+    return saved
+
+
+async def watch_game():
+    import win32ts
+    pending = ROOT / 'state' / 'gaming-restore.txt'
+    saved = pending.read_text().strip() if pending.exists() else None
+    if saved and not re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k)', saved):
+        saved = None
+    last_seen = time.monotonic()
+    while True:
+        delay = 3
+        try:
+            playing = any(name.casefold() == 'client-win64-shipping.exe'
+                          for _, _, name, _ in win32ts.WTSEnumerateProcesses(None, 1, 0))
+            if playing:
+                last_seen = time.monotonic()
+            # AWAC already handles solo 4B scaling. Only move an idle large profile.
+            if (playing and not saved) or (not playing and saved and time.monotonic()-last_seen >= 15):
+                if not line and not speech_line:
+                    saved = await asyncio.to_thread(gaming_step, playing, saved)
+                    if playing and saved and saved != 'normal':
+                        pending.write_text(saved)
+                    elif not playing:
+                        if saved:
+                            delay = 30
+                        else:
+                            pending.unlink(missing_ok=True)
+        except Exception as exc:
+            log.warning(json.dumps(dict(time=time.time(), gamingError=type(exc).__name__)))
+            delay = 15
+        await asyncio.sleep(delay)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    tasks = [asyncio.create_task(watch_game())]
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 if __name__ == '__main__':
     if sys.argv[1:] == ['--status']:
         print(json.dumps(capacity()))
         sys.exit(0)
     from startup_limit import check_restarts
     check_restarts('Router', ROOT / 'logs')
-    app = Starlette(routes=[Route('/v1/chat/completions', chat, methods=['POST']),
+    app = Starlette(lifespan=lifespan, routes=[Route('/v1/chat/completions', chat, methods=['POST']),
                             Route('/api/chat', chat, methods=['POST']),
                             Route('/v1/speech/{mode}', speech, methods=['POST']), Route('/health', health)])
     uvicorn.run(app, host='127.0.0.1', port=18791, access_log=False, proxy_headers=False, log_config=None)
