@@ -8,7 +8,6 @@ import java.nio.*;
 
 final class VoiceProfile {
     private static final int RATE=24000;
-    private static final float MATCH=0.40f;
     private static SpeakerEmbeddingExtractor model;
 
     private static AtomicFile file(Context context) {
@@ -57,7 +56,7 @@ final class VoiceProfile {
     static synchronized float[] sample(Context context,byte[] pcm,float[] first) throws IOException {
         if (pcm.length<RATE*3) return null;
         float[] voice=extract(context,pcm,0,pcm.length);
-        return first==null || similarity(first,voice)>=MATCH ? voice : null;
+        return first==null || similarity(first,voice)>=VoiceMatch.MATCH ? voice : null;
     }
 
     static synchronized void save(Context context,float[][] voices) throws IOException {
@@ -78,16 +77,11 @@ final class VoiceProfile {
         }
     }
 
-    static synchronized boolean accepts(Context context,byte[] pcm) throws IOException {
-        if (!enrolled(context)) return true;
+    static synchronized byte[] select(Context context,byte[] pcm) throws IOException {
+        if (!enrolled(context)) return pcm;
         FloatBuffer data=ByteBuffer.wrap(file(context).readFully()).asFloatBuffer();
         float[] owner=new float[data.remaining()];
         data.get(owner);
-        // Reject the entire turn when another speaker takes over mid-request.
-        int window=Math.min(pcm.length,4*RATE);
-        for (int offset=0;;offset=Math.min(offset+3*RATE,pcm.length-window)) {
-            if (!(similarity(owner,extract(context,pcm,offset,window))>=MATCH)) return false;
-            if (offset+window==pcm.length) return true;
-        }
+        return VoiceMatch.select(pcm,(offset,bytes)->similarity(owner,extract(context,pcm,offset,bytes)));
     }
 }

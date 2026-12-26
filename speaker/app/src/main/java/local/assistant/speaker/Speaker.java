@@ -10,6 +10,7 @@ import android.graphics.PixelFormat;
 import android.content.Intent;
 import android.media.*;
 import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
 import android.os.*;
 import java.io.*;
 import java.net.*;
@@ -189,7 +190,8 @@ public class Speaker extends Service {
                 sample.putFloatArray("voice",VoiceProfile.sample(this,audio,first));
                 return;
             }
-            if (!VoiceProfile.accepts(this,audio)) {
+            audio=VoiceProfile.select(this,audio);
+            if (audio==null) {
                 requestStatus("Voice did not match · request discarded");
                 hint(lastRequest);
                 return;
@@ -243,7 +245,14 @@ public class Speaker extends Service {
         int channel=AudioFormat.CHANNEL_IN_MONO, format=AudioFormat.ENCODING_PCM_16BIT;
         int size=AudioRecord.getMinBufferSize(24000,channel,format);
         AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,24000,channel,format,Math.max(size,9600));
+        NoiseSuppressor suppressor=null;
         try {
+            if (NoiseSuppressor.isAvailable()) {
+                try {
+                    suppressor=NoiseSuppressor.create(mic.getAudioSessionId());
+                    if (suppressor!=null) suppressor.setEnabled(true);
+                } catch (RuntimeException ignored) { /* Some input routes reject effects. */ }
+            }
             mic.startRecording();
             update("Listening…",false);
             // Signal readiness only after Android has supplied actual microphone frames.
@@ -274,6 +283,7 @@ public class Speaker extends Service {
             else requestStatus("Captured "+pcm.size()/48+" ms · peak "+peak);
             return clip;
         } finally {
+            if (suppressor!=null) suppressor.release();
             mic.release();
         }
     }
