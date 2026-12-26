@@ -643,3 +643,17 @@ Kokoro generated the same three new requests in six voices (af_heart, am_michael
 | 10 dB SNR | 0/18 | 4/90 | 6/18 | 0/90 |
 
 At 0.40 the filter also accepted 4 of 30 clean requests with a speaker switch between sentences. Keep the current threshold pending a real Galaxy test. Compare the same harmless question spoken by the owner and a second consenting speaker, both in quiet and with ordinary room noise. Check the app's rejection status and confirm rejected requests produce no listen request at the router. Test interruption separately, since anyone may stop playback. Voice match alone cannot authorize a sensitive action.
+
+### openSkydive idle rendering, December 26
+
+With the same 536 × 5 edge strip visible, the WebView2 GPU process averaged
+3.56% summed Windows GPU engine utilization over five one-second samples before
+the change. After the Tauri production build, all 17 idle samples in three
+batches measured zero. The last two batches confirmed 14 engine counters.
+These are process measurements. They do not establish AWAC lease eligibility.
+
+The bar was visible, the local desktop listener belonged to the restarted app,
+and the production, staged and installed executable hashes matched. Rebuild
+with `npm run tauri -- build --no-bundle` so the frontend is embedded. The
+restore patch reproduced source tree `35a5186e52c49e21fa04a079340927f813200f60`
+from `7312caf`. The previous binary is in `backups/overlay-pre-idle-005cb60.exe`.

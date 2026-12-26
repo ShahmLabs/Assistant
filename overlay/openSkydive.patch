@@ -249,7 +249,7 @@ index d30c87c..47ff8a4 100644
 -windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 +windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
 diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
-index 9fbc456..be774f1 100644
+index 9fbc456..dd6043d 100644
 --- a/src-tauri/src/app.rs
 +++ b/src-tauri/src/app.rs
 @@ -40,6 +40,29 @@ use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
@@ -320,7 +320,15 @@ index 9fbc456..be774f1 100644
      core.focus.lock().unwrap().remember();
      if let Some(bar) = window(&app, BAR) {
          let _ = bar.show();
-@@ -506,8 +539,14 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
+@@ -496,6 +529,7 @@ fn register_escape(app: &AppHandle) {
+ #[tauri::command]
+ fn forward_state(app: AppHandle, state: serde_json::Value) {
+     let _ = app.emit_to(INK, "overlay-state", &state);
++    #[cfg(not(windows))]
+     let _ = app.emit_to(MASCOT, "overlay-state", &state);
+ }
+ 
+@@ -506,8 +540,14 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
      let change = ring::change(*held, marks);
      *held = marks;
      drop(held);
@@ -336,7 +344,7 @@ index 9fbc456..be774f1 100644
      }
      if let Some(wanted) = change.ink {
          if let Some(ink) = app.get_webview_window(INK) {
-@@ -765,6 +804,7 @@ fn show_welcome(app: &AppHandle) {
+@@ -765,6 +805,7 @@ fn show_welcome(app: &AppHandle) {
      let url = WebviewUrl::App("index.html?view=welcome".into());
      let _ = WebviewWindowBuilder::new(app, WELCOME, url)
          .title("Welcome to openSkydive")
@@ -344,7 +352,7 @@ index 9fbc456..be774f1 100644
          .inner_size(520.0, 440.0)
          .resizable(false)
          .center()
-@@ -790,6 +830,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+@@ -790,6 +831,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
      let url = WebviewUrl::App(format!("index.html?view=settings&pane={pane}").into());
      let _ = WebviewWindowBuilder::new(app, SETTINGS, url)
          .title("openSkydive Settings")
@@ -352,7 +360,7 @@ index 9fbc456..be774f1 100644
          .inner_size(860.0, 620.0)
          .min_inner_size(720.0, 520.0)
          .build()
-@@ -798,6 +839,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+@@ -798,6 +840,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
  
  /// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
  /// The glass is square here; `round_corners` clips the whole window, anti-aliased.
@@ -360,7 +368,7 @@ index 9fbc456..be774f1 100644
  fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
      use tauri::window::{Effect, EffectState, EffectsBuilder};
      let effect = if cfg!(target_os = "macos") {
-@@ -822,14 +864,22 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+@@ -822,14 +865,22 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
          // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
          .content_protected(hidden_from_capture())
          .accept_first_mouse(true)
@@ -385,7 +393,15 @@ index 9fbc456..be774f1 100644
      round_corners(&bar);
      let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
          .title("openSkydive ink")
-@@ -1097,7 +1147,7 @@ const MASCOT_MARGIN: f64 = 16.0;
+@@ -846,6 +897,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+         .content_protected(hidden_from_capture())
+         .visible(false)
+         .build()?;
++    #[cfg(not(windows))]
+     WebviewWindowBuilder::new(app, MASCOT, WebviewUrl::App("index.html?view=mascot".into()))
+         .title("openSkydive mascot")
+         .transparent(true)
+@@ -1097,7 +1149,7 @@ const MASCOT_MARGIN: f64 = 16.0;
  /// Shows Beebou in the bottom-right corner of the screen, or hides it.
  fn show_mascot(app: &AppHandle, on: bool) {
      let Some(mascot) = window(app, MASCOT) else { return };
@@ -394,7 +410,7 @@ index 9fbc456..be774f1 100644
          let _ = mascot.hide();
          return;
      }
-@@ -1137,6 +1187,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
+@@ -1137,6 +1189,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
      };
      menu.separator()
          .text("open", "Open openSkydive")
@@ -402,7 +418,7 @@ index 9fbc456..be774f1 100644
          .text("history", "History")
          .text("settings", "Settings…")
          .text("welcome", "Permissions and key…")
-@@ -1181,6 +1232,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+@@ -1181,6 +1234,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                  eprintln!("openSkydive: {error}");
              }
          }
@@ -411,7 +427,7 @@ index 9fbc456..be774f1 100644
          "quit" => app.exit(0),
          _ => {}
      })
-@@ -1469,7 +1522,11 @@ pub fn run() {
+@@ -1469,7 +1524,11 @@ pub fn run() {
                      .unwrap_or(data.join("mcp.json")),
                  marks: Mutex::new(Marks::default()),
              });
@@ -423,7 +439,7 @@ index 9fbc456..be774f1 100644
              build_tray(&handle)?;
              let settings = handle.state::<Core>().store.load();
              bind_shortcuts(&handle, &settings);
-@@ -1491,6 +1548,9 @@ pub fn run() {
+@@ -1491,6 +1550,9 @@ pub fn run() {
          })
          .invoke_handler(tauri::generate_handler![
              send_command,
@@ -1756,10 +1772,10 @@ index 980d471..c129809 100644
    private stop(): void {
 diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
 new file mode 100644
-index 0000000..dd813ab
+index 0000000..c3c8ce6
 --- /dev/null
 +++ b/src/ui/floatingView.ts
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,167 @@
 +import { isRunning, type OverlayState } from "../core/overlayState";
 +import { delay } from "../core/overlayTiming";
 +import { icon } from "./icons";
@@ -1768,10 +1784,16 @@ index 0000000..dd813ab
 +
 +/** The view stays mounted so a collapsed prompt keeps its draft and the last answer. */
 +export function floatingView(root: HTMLElement, shell: Invoker, open: () => void) {
-+  const orb = el("button", { type: "button", class: "orb", title: "Open openSkydive", "aria-label": "Open openSkydive" }, [
-+    el("img", { src: "/mascot/glide-sitting.svg", alt: "", draggable: "false" }),
-+  ]);
-+  const setEdge = (enabled: boolean) => orb.classList.toggle("edge", enabled);
++  const picture = el("img", { alt: "", draggable: "false" });
++  const orb = el("button", { type: "button", class: "orb", title: "Open openSkydive", "aria-label": "Open openSkydive" }, [picture]);
++  const syncPicture = () => {
++    if (orb.hidden || orb.classList.contains("edge")) picture.removeAttribute("src");
++    else if (!picture.hasAttribute("src")) picture.setAttribute("src", "/mascot/glide-sitting.svg");
++  };
++  const setEdge = (enabled: boolean) => {
++    orb.classList.toggle("edge", enabled);
++    syncPicture();
++  };
 +  setEdge(localStorage.getItem("idleEdge") === "true");
 +  let hoverDelay = delay("hoverDelayMs");
 +  let idleSeconds = delay("idleSeconds");
@@ -1815,6 +1837,7 @@ index 0000000..dd813ab
 +    cancelHover();
 +    host.dataset["orb"] = String(value);
 +    orb.hidden = !value;
++    syncPicture();
 +    root.hidden = value;
 +  };
 +  const schedule = (): void => {
@@ -2239,10 +2262,10 @@ index f052600..b4aa678 100644
      controller.handle({ type: "setMode", mode: "dry" });
 diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
 new file mode 100644
-index 0000000..5050ac8
+index 0000000..3401052
 --- /dev/null
 +++ b/tests/floatingView.test.ts
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,151 @@
 +import { afterEach, beforeEach, expect, it, vi } from "vitest";
 +import { initialState, type OverlayState } from "../src/core/overlayState";
 +import { floatingView } from "../src/ui/floatingView";
@@ -2382,6 +2405,17 @@ index 0000000..5050ac8
 +  expect(orb.hidden).toBe(true);
 +  vi.advanceTimersByTime(1);
 +  expect(orb.hidden).toBe(false);
++});
++
++it("does not run the animated launcher behind the edge strip or expanded bar", () => {
++  render(initialState());
++  expect(orb.querySelector("img")?.getAttribute("src")).toBe("/mascot/glide-sitting.svg");
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "true" }));
++  expect(orb.querySelector("img[src]")).toBeNull();
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "false" }));
++  expect(orb.querySelector("img")?.getAttribute("src")).toBe("/mascot/glide-sitting.svg");
++  orb.click();
++  expect(orb.querySelector("img[src]")).toBeNull();
 +});
 diff --git a/tests/remoteRouter.test.ts b/tests/remoteRouter.test.ts
 index 74408a0..c262b03 100644
