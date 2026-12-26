@@ -120,6 +120,18 @@ export function checkedTap(pkg,result,x,y) {
   return {action:'tap',package:pkg,x:result.x,y:result.y};
 }
 
+export async function verifiedDevice(binding,discover,signal) {
+  const adb=async(...args)=>(await promisify(execFile)(binding.adbPath,args,
+    {windowsHide:true,timeout:7500,signal,maxBuffer:2*1024*1024})).stdout;
+  const port=await discover(binding,adb);
+  if (!port) return;
+  const target=binding.tailnetIp+':'+port;
+  await adb('connect',target);
+  const serial=(await adb('-s',target,'shell','getprop','ro.serialno')).trim();
+  if (!serial || !binding.adbService.startsWith('adb-'+serial+'-')) throw Error('Galaxy identity mismatch.');
+  return {adb,target};
+}
+
 export async function screenAction({package:pkg,action,expression,label,x,y},binding,discover,send,signal) {
   const check=async()=>{
     const status=await send({action:'status'});
@@ -129,14 +141,9 @@ export async function screenAction({package:pkg,action,expression,label,x,y},bin
     return status.size;
   };
   const size=await check();
-  const adb=async(...args)=>(await promisify(execFile)(binding.adbPath,args,
-    {windowsHide:true,timeout:7500,signal,maxBuffer:2*1024*1024})).stdout;
-  const port=await discover(binding,adb);
-  if (!port) throw Error('No verified Wireless debugging endpoint.');
-  const target=binding.tailnetIp+':'+port;
-  await adb('connect',target);
-  const serial=(await adb('-s',target,'shell','getprop','ro.serialno')).trim();
-  if (!serial || !binding.adbService.startsWith('adb-'+serial+'-')) throw Error('Galaxy identity mismatch.');
+  const device=await verifiedDevice(binding,discover,signal);
+  if (!device) throw Error('No verified Wireless debugging endpoint.');
+  const {adb,target}=device;
   // Keep the hierarchy in memory. Only return matches for the verified foreground app.
   const dump=()=>adb('-s',target,'exec-out','uiautomator','dump','/dev/tty').catch(()=>{throw Error('Screen inspection unavailable.');});
   if (action==='find' || action==='tap') {

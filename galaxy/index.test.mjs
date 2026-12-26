@@ -3,7 +3,38 @@ import {EventEmitter} from 'node:events';
 import {keypad,locate,toolbar,iconCell,screenAction,checkedTap} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
-import {advertisedPort,galaxyPort,reconnectGalaxy,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
+import {advertisedPort,galaxyPort,reconnectGalaxy,observeAction,startLauncher,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
+
+test('launch uses the resolved activity of the requested package only',async()=>{
+  for (const component of ['example.app/.Main','other.app/.Main','example.app/.Main;bad','No activity found']) {
+    const calls=[];
+    const result=await startLauncher('example.app',async (...args)=>{
+      calls.push(args);
+      return args[0]==='cmd' ? 'priority=0\n'+component+'\n' : 'Status: ok\n';
+    });
+    if (component==='example.app/.Main') {
+      assert.equal(result.state,'dispatched');
+      assert.deepEqual(calls[1].slice(-2),['-n',component]);
+    } else {
+      assert.equal(result.state,'failed');
+      assert.equal(calls.length,1);
+    }
+  }
+});
+
+test('voice actions stop on final failure or unchanged reads, not progress',()=>{
+  const button={},status={action:'status'},ready={state:'ready',foreground:'example.app'};
+  observeAction(button,status,{state:'unavailable'});
+  observeAction(button,status,ready);
+  observeAction(button,{action:'tap'},{state:'dispatched'});
+  observeAction(button,status,ready);
+  assert.equal(button.stopped,undefined);
+  observeAction(button,status,ready);
+  assert.equal(button.stopped.action,'status');
+  const failed={};
+  observeAction(failed,{action:'open'},{state:'failed',retry:false});
+  assert.equal(failed.stopped.result.state,'failed');
+});
 
 test('launch verifies the actual foreground and never replays an ambiguous action',async()=>{
   const app={label:'Example',packageName:'example.app',launchable:true,enabled:true};

@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {validate,parameters,fields,description} from './actions.mjs';
-import {screenAction} from './keypad.mjs';
+import {screenAction,verifiedDevice} from './keypad.mjs';
 
 function reachable(host,port) {
   return new Promise(resolve=>{
@@ -69,6 +69,25 @@ export async function launchApp(app,send) {
   if (result.state==='unavailable') return 'Android reported the launch of '+name+' as unavailable. I couldn’t verify it opened.';
   if (result.state==='failed') return 'ADB reported a launch error for '+name+'. I couldn’t verify it opened.';
   return 'Android accepted the launch, but I couldn’t confirm '+name+' was in front.';
+}
+
+export function observeAction(button,params,details) {
+  const read=params.action==='status' || params.action==='find';
+  const observation=read ? JSON.stringify([params.action,params.package,params.label,details]) : undefined;
+  if (details.retry===false || ['failed','unconfirmed','locked','wrong_app','out_of_bounds'].includes(details.state))
+    button.stopped={action:params.action,result:details};
+  else if (observation && observation===button.lastRead)
+    button.stopped={action:params.action,result:details,reason:'Repeated check yielded no new information.'};
+  button.lastRead=observation;
+}
+
+export async function startLauncher(pkg,shell) {
+  const intent=['-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER'];
+  const resolved=await shell('cmd','package','resolve-activity','--brief','--user','0',...intent,'-p',pkg);
+  const component=resolved.trim().split(/\r?\n/).at(-1);
+  if (!component.startsWith(pkg+'/') || !/^[\w.]+\/[\w.$]+$/.test(component)) return {state:'failed'};
+  const result=await shell('am','start','-W','--user','0',...intent,'-n',component.replaceAll('$','\\$'));
+  return {state:/^Status: ok\s*$/m.test(result)?'dispatched':'failed'};
 }
 
 export async function openApp(open,send) {
@@ -187,9 +206,16 @@ export function bridge(api, binding, isConnected) {
     busy=true;
     try {
       const opening=verifyOpen && params.action==='open';
-      const send=async command=>(await step(command,signal)).details;
+      const send=async command=>{
+        if (command.action==='open' && binding.adbPath && binding.tailnetIp) {
+          const device=await verifiedDevice(binding,galaxyPort,signal);
+          if (device) return startLauncher(command.package,(...args)=>device.adb('-s',device.target,'shell',...args));
+        }
+        return (await step(command,signal)).details;
+      };
       let details;
       if (opening) details=await openApp(params,send);
+      else if (params.action==='open') details=await send(params);
       else if (params.action==='swipe' && params.count) details=await swipeSteps(params,send,signal);
       else if (['find','calculate'].includes(params.action) || (params.action==='tap' && params.label))
         details=await screenAction(params,binding,galaxyPort,send,signal);
@@ -202,10 +228,10 @@ export function bridge(api, binding, isConnected) {
     const end=Date.now()+1500;
     while (!listener && Date.now()<end) await wait(60,undefined,{signal});
     if (!listener) throw Error('No live Termux session. No action sent. Check Wi-Fi and Wireless debugging.');
-    const active=listener;
     if (!await isConnected()) throw Error('Paired Galaxy disconnected.');
     signal?.throwIfAborted();
-    if (listener!==active) throw Error('Termux connection changed. No action sent.');
+    while (!listener && Date.now()<end) await wait(60,undefined,{signal});
+    if (!listener) throw Error('Termux connection changed. No action sent.');
     const details=await new Promise((resolve,reject)=>{
       const id=randomUUID();
       function finish(result) {
@@ -268,6 +294,7 @@ export function bridge(api, binding, isConnected) {
       if (!(chat || direct || button) || ctx.backgroundRun || ctx.memoryFlush ||
           (ctx.inputProvenance && ctx.inputProvenance.kind!=='external_user') || ctx.inputProvenance?.sourceTool==='sessions_send')
         throw Error('Use a signed-in OpenClaw chat.');
+      if (button?.stopped) throw Error('Galaxy request stopped. Report the last observed outcome.');
       if (button?.lookupBlocked) throw Error('Lookup stopped. Ask for the exact visible label before continuing.');
       if (button?.targets?.length && params?.package && !button.targets.includes(params.package))
         throw Error('App outside the requested targets. No action sent.');
@@ -279,7 +306,13 @@ export function bridge(api, binding, isConnected) {
       if (button && params?.action!=='status') delete button.match;
       const swipe=button && params?.action==='swipe' && validate(params);
       if (swipe) params=voiceSwipe(button,params);
-      const result=await dispatch(params,signal);
+      let result;
+      try { result=await dispatch(params,signal); }
+      catch (error) {
+        if (button && validate(params)) button.stopped={action:params.action,reason:'Galaxy control failed. The outcome is unverified.'};
+        throw error;
+      }
+      if (button) observeAction(button,params,result.details);
       if (button && params.action==='tap' && result.details.state==='dispatched') button.tappedApp=params.package;
       if (swipe) {
         const completed=result.details.completed ?? (result.details.state==='dispatched'?1:0);

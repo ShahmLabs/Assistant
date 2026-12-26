@@ -255,7 +255,7 @@ Samsung stores the exact component. Selecting Wake Speaker again in the Apps pic
 
 ### Direct actions and follow-ups
 
-For a launch through Termux, the gateway waits up to 6.5 seconds for the Termux poll to return. It checks the foreground before launching, retries only when Termux confirms the command was never issued and the screen is ready, and checks the foreground up to three times afterward. An already-visible target needs no launch. An unverified action may have completed. Check the phone before retrying.
+For a controller launch, the gateway resolves the exact launcher activity through the paired Windows connection when available. Termux verifies the foreground. A failed launch or repeated identical status or lookup result ends the Side button action sequence and requests a spoken summary. For a launch through Termux, the gateway waits up to 6.5 seconds for the Termux poll to return. It checks the foreground before launching, retries only when Termux confirms the command was never issued and the screen is ready, and checks the foreground up to three times afterward. An already-visible target needs no launch. An unverified action may have completed. Check the phone before retrying.
 
 The next run in the same phone session can use the direct request and its observed result for five minutes. A later action replaces it. The pending exchange is held in memory and clears on gateway restart. For brief questions about that action the adapter omits tools and unrelated history. This is separate from the ordinary chat transcript.
 
