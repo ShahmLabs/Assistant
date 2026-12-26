@@ -237,6 +237,11 @@ export function registerSpeaker(api, speech, phrases) {
   api.registerHttpRoute({path:path+'/button',auth:'plugin',async handler(req,res) {
     const session=authorize(req);
     if (!session) { res.writeHead(403).end(); return true; }
+    if (req.headers['x-listen-start']==='1') {
+      void speech('listen-start','1',AbortSignal.timeout(16000)).catch(()=>{});
+      res.writeHead(204).end();
+      return true;
+    }
     const current=new AbortController();
     try {
       const chunks=[];
@@ -401,6 +406,7 @@ export function registerSpeaker(api, speech, phrases) {
           const pcm=await (clip ?? speech('audio',text,signal));
           signal.throwIfAborted();
           if (!pcm) continue;
+          if (clip) res.setHeader('X-Voice-Progress','1');
           if (!res.headersSent) res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/octet-stream'});
           res.write(pcm);
           break;

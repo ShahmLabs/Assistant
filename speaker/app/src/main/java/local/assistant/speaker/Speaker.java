@@ -50,7 +50,8 @@ public class Speaker extends Service {
             }
             return;
         }
-        String text=phase==1?"Listening…":phase==2?"Thinking…":"Generating…";
+        String text=phase==1?"Listening…":phase==2?"Thinking…":
+            phase==3?"Generating…":phase==4?"Working…":lastRequest.replaceFirst("^Side button · ","");
         if (pill!=null) {
             pill.setText(text);
             return;
@@ -177,6 +178,22 @@ public class Speaker extends Service {
         hint("Android could not open this app");
     }
 
+    private void warmListener() {
+        HttpURLConnection c=null;
+        try {
+            c=(HttpURLConnection)new URL(BASE+"button").openConnection();
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(3000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Authorization","Bearer "+getSharedPreferences("private",0).getString("key",""));
+            c.setRequestProperty("X-Listen-Start","1");
+            c.getResponseCode();
+        } catch (IOException ignored) {
+            // The audio upload can still start the recognizer.
+        } finally { if (c!=null) c.disconnect(); }
+    }
+
     private void capture(Object indicator,ResultReceiver result,float[] first) {
         HttpURLConnection c=null;
         boolean accepted=false, uploaded=false;
@@ -233,10 +250,13 @@ public class Speaker extends Service {
             hint(lastRequest);
         } finally {
             if (c!=null) c.disconnect();
-            if (!accepted) phase(indicator,0);
+            if (!accepted && result==null && !closed && Settings.canDrawOverlays(this)) {
+                phase(indicator,5);
+                new Handler(Looper.getMainLooper()).postDelayed(()->phase(indicator,0),3000);
+            } else if (!accepted) phase(indicator,0);
             if (!uploaded) capturing.set(false);
             if (result!=null) result.send(1,sample);
-            if (player==null && progress==null) update("Waiting for wake replies",false);
+            if (player==null && (!accepted || progress==null)) update("Waiting for wake replies",false);
         }
     }
 
@@ -257,6 +277,7 @@ public class Speaker extends Service {
                 } catch (RuntimeException ignored) { /* Some input routes reject effects. */ }
             }
             mic.startRecording();
+            if (owner!=null) CompletableFuture.runAsync(this::warmListener);
             update("Listening…",false);
             // Signal readiness only after Android has supplied actual microphone frames.
             short[] frame=new short[480];
@@ -337,7 +358,7 @@ public class Speaker extends Service {
                 if (code!=204 && code!=200) throw new IOException();
                 retrySeconds=5;
                 if (code==204) continue;
-                try (InputStream in=c.getInputStream()) { if (!closed) play(in); }
+                try (InputStream in=c.getInputStream()) { if (!closed) play(in,"1".equals(c.getHeaderField("X-Voice-Progress"))); }
             } catch (Exception e) {
                 if (!closed && !silent.get()) {
                     update("Reconnecting · check Tailscale",false);
@@ -365,11 +386,11 @@ public class Speaker extends Service {
         HttpURLConnection c=request;
         if (c!=null) new Thread(c::disconnect).start();
     }
-    private void play(InputStream in) throws Exception {
+    private void play(InputStream in,boolean acknowledgement) throws Exception {
         byte[] data=new byte[4800];
         int n=in.read(data);
         if (n<=0 || closed) return;
-        phase(progress,0);
+        phase(progress,acknowledgement ? 4 : 0);
         AudioManager audio=getSystemService(AudioManager.class);
         AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
