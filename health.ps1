@@ -67,7 +67,7 @@ for ($attempt=0; $attempt -lt 2; $attempt++) {
     }
     if (!$attempt -or !$capacity) {
         $capacity = try {
-            & 'D:\Projects\AWAC\MCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\router.py" --status 2>$null | ConvertFrom-Json
+            & 'D:\Projects\LabMCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\router.py" --status 2>$null | ConvertFrom-Json
         } catch { $null }
     }
     if ($awac -and $capacity) { break }

@@ -22,8 +22,8 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-sys.path.insert(0, r'D:\Projects\AWAC\MCP')
-from server import _request, awac_residency_progress, awac_status, MODELS, OLLAMA_LOOPBACK
+sys.path.insert(0, r'D:\Projects\LabMCP')
+from awac import _request, awac_residency_progress, awac_status, MODELS, OLLAMA_LOOPBACK
 
 ROOT = Path(r'D:\AI\Assistant')
 keys = {owner: 'Bearer ' + (ROOT / 'state' / f'{owner}.key').read_text().strip()
