@@ -131,7 +131,7 @@ export async function screenAction({package:pkg,action,expression,label,x,y},bin
   const size=await check();
   const adb=async(...args)=>(await promisify(execFile)(binding.adbPath,args,
     {windowsHide:true,timeout:7500,signal,maxBuffer:2*1024*1024})).stdout;
-  const port=await discover(await adb('mdns','services'),binding.adbService,binding.tailnetIp);
+  const port=await discover(binding,adb);
   if (!port) throw Error('No verified Wireless debugging endpoint.');
   const target=binding.tailnetIp+':'+port;
   await adb('connect',target);

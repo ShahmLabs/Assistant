@@ -31,6 +31,21 @@ export async function advertisedPort(records, service, host, probe=reachable) {
   if (live.length===1) return live[0];
 }
 
+export async function galaxyPort({adbPath,adbService,tailnetIp},run=async (...args)=>
+  (await promisify(execFile)(adbPath,args,{windowsHide:true,timeout:5000})).stdout) {
+  if (!adbService || !tailnetIp) return;
+  // A paired PC can stay connected over Tailscale when LAN multicast is unavailable.
+  const devices=(await run('devices')).split(/\r?\n/).map(line=>line.match(/^(\S+):(\d{4,5})\s+device$/))
+    .filter(m=>m && m[1]===tailnetIp && +m[2]>=1024 && +m[2]<=65535);
+  if (devices.length===1) {
+    const [,host,port]=devices[0];
+    const serial=(await run('-s',host+':'+port,'shell','getprop','ro.serialno')).trim();
+    if (serial && adbService.startsWith('adb-'+serial+'-')) return +port;
+    return;
+  }
+  return advertisedPort(await run('mdns','services'),adbService,tailnetIp);
+}
+
 export async function launchApp(app,send) {
   const {packageName:pkg,label:name}=app;
   const open={action:'open',package:pkg};
@@ -119,8 +134,7 @@ export function bridge(api, binding, isConnected) {
       if (!binding.adbPath || !binding.adbService || Date.now()<nextLookup) return reply(204);
       nextLookup=Date.now()+5000;
       try {
-        const {stdout}=await promisify(execFile)(binding.adbPath,['mdns','services'],{windowsHide:true,timeout:5000});
-        const port=await advertisedPort(stdout,binding.adbService,binding.tailnetIp);
+        const port=await galaxyPort(binding);
         return port ? reply(200,{port}) : reply(204);
       } catch { return reply(204); }
     }
@@ -165,7 +179,7 @@ export function bridge(api, binding, isConnected) {
       if (opening) details=await openApp(params,send);
       else if (params.action==='swipe' && params.count) details=await swipeSteps(params,send,signal);
       else if (['find','calculate'].includes(params.action) || (params.action==='tap' && params.label))
-        details=await screenAction(params,binding,advertisedPort,send,signal);
+        details=await screenAction(params,binding,galaxyPort,send,signal);
       else return await step(params,signal);
       return {content:[{type:'text',text:JSON.stringify(details)}],details};
     } finally {busy=false;}

@@ -3,7 +3,7 @@ import {EventEmitter} from 'node:events';
 import {keypad,locate,toolbar,iconCell,screenAction,checkedTap} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
-import {advertisedPort,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
+import {advertisedPort,galaxyPort,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
 
 test('launch verifies the actual foreground and never replays an ambiguous action',async()=>{
   const app={label:'Example',packageName:'example.app',launchable:true,enabled:true};
@@ -87,6 +87,17 @@ test('voice launch is restricted to launcher entries and requires a live connect
     assert.match(offline,/No launch was sent/);
   } finally {dispose();}
   assert.equal(globalThis[key],undefined);
+});
+
+test('active Galaxy transport works without multicast only for the bound serial and IP',async ()=>{
+  const binding={adbService:'adb-test-abc',tailnetIp:'192.0.2.1'};
+  const run=async (...args)=>{
+    if (args[0]==='devices') return '192.0.2.4:12345\tdevice\n100.64.0.1:43210\tdevice\n100.64.0.1:23456\toffline\n';
+    assert.deepEqual(args,['-s','192.0.2.1:43210','shell','getprop','ro.serialno']);
+    return 'test\n';
+  };
+  assert.equal(await galaxyPort(binding,run),43210);
+  assert.equal(await galaxyPort({...binding,adbService:'adb-testing-abc'},run),undefined);
 });
 
 test('discovery requires a unique TLS connection port for the bound service',async ()=>{
