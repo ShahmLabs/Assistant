@@ -3,10 +3,11 @@
 param([switch]$Inspect)
 $ErrorActionPreference='Stop'
 
+$targetMiB=5120
 function Get-ReclaimMiB($available,$gaming,$busy) {
-    if ($busy -or $available -ge 4096) {return 0}
+    if ($busy -or $available -ge $targetMiB) {return 0}
     $cap = if ($gaming) {128} elseif ($available -lt 2048) {512} else {256}
-    $amount = [Math]::Min([double]$cap,[double](4096-$available))
+    $amount = [Math]::Min([double]$cap,[double]($targetMiB-$available))
     if ($amount -lt 64) {return 0}
     return [int]$amount
 }
@@ -14,7 +15,7 @@ function Get-ReclaimMiB($available,$gaming,$busy) {
 function Get-Pressure {
     $memory=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
     $disk=Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name LIKE '% D:%'"
-    $busy=!$disk -or $disk.PercentIdleTime -lt 25 -or $disk.AvgDiskQueueLength -gt 1 -or $memory.PagesInputPersec -gt 2048
+    $busy=!$disk -or $disk.PercentIdleTime -lt 25 -or $disk.AvgDiskQueueLength -gt 1 -or $disk.DiskReadBytesPersec -gt 32MB
     [pscustomobject]@{Available=$memory.AvailableMBytes;Busy=$busy}
 }
 
@@ -25,14 +26,19 @@ if (!$Inspect -and (Test-Path -LiteralPath $state)) {
     if ((Get-Date) - (Get-Item -LiteralPath $state).LastWriteTime -lt [timespan]::FromMinutes($delay)) {return}
 }
 $pressure=Get-Pressure
-if (!$Inspect -and ($pressure.Available -ge 4096 -or $pressure.Busy)) {return}
+if (!$Inspect -and ($pressure.Available -ge $targetMiB -or $pressure.Busy)) {return}
 if (!(Get-Process vmmemWSL -ErrorAction SilentlyContinue)) {return}
 $running=(& wsl.exe --list --running --quiet | Out-String).Replace([string][char]0,'')
 if ($LASTEXITCODE -ne 0 -or $running -notmatch '(?m)^\s*docker-desktop\s*$') {return}
-# Inspect only background applications. Never reclaim the parent cgroup,
-# inference workers, databases, network services or the monitoring stack.
+# Only idle application caches. Skip Ollama when a model worker is present.
 $targets=@('open-webui','nextcloud-aio-collabora','kavita','photoprism','seerr',
            'local-lidarr','local-radarr','local-sonarr','local-prowlarr','local-audiobookshelf')
+foreach ($service in 'ollama','ollama-cpu') {
+    $processes=@(& docker.exe top $service -eo pid,comm 2>$null)
+    if (!$LASTEXITCODE -and $processes.Count -eq 2 -and $processes[1] -match '^\s*\d+\s+ollama\s*$') {
+        $targets+=$service
+    }
+}
 $names=@{}
 $paths=foreach ($row in (& docker.exe ps --no-trunc --format '{{.ID}} {{.Names}}')) {
     if ($row -cmatch '^([a-f0-9]{64}) (\S+)$' -and $Matches[2] -cin $targets) {
@@ -46,7 +52,7 @@ if ($LASTEXITCODE -or !$paths) {return}
 
 function Read-Usage {
     $usage=@{}
-    $rows=& wsl.exe -d docker-desktop -u root --exec grep -HE '^(usage_usec|inactive_file|file_dirty|file_writeback|workingset_refault_file|pgmajfault) ' @paths
+    $rows=& wsl.exe -d docker-desktop -u root --exec grep -HE '^(usage_usec|file|file_mapped|shmem|file_dirty|file_writeback|workingset_refault_file|pgmajfault) ' @paths
     if ($LASTEXITCODE) {return $usage}
     foreach ($row in $rows) {
         if ($row -cmatch '^/sys/fs/cgroup/docker/([a-f0-9]{64})/(cpu|memory)\.stat:(\w+) (\d+)$') {
@@ -59,15 +65,19 @@ function Read-Usage {
 }
 
 function Get-IdleCacheMiB($before,$after) {
-    if ($before.Count -ne 6 -or $after.Count -ne 6 -or
+    if ($before.Count -ne 8 -or $after.Count -ne 8 -or
         $before.file_dirty -or $before.file_writeback -or $after.file_dirty -or $after.file_writeback) {return 0}
     # Low CPU can mean waiting for disk. Leave recently faulted pages alone.
     if ($after.workingset_refault_file -ne $before.workingset_refault_file -or
         $after.pgmajfault -ne $before.pgmajfault) {return 0}
     $cpu=$after.usage_usec-$before.usage_usec
     if ($cpu -lt 0 -or $cpu -gt 50000) {return 0}
-    $cold=[Math]::Min([long]$after.inactive_file,[long]$before.inactive_file)
-    return [int][Math]::Floor($cold/2MB)
+    # Bound the request to half of clean unmapped cache above a 64 MiB working set.
+    $safe=foreach ($sample in $before,$after) {
+        $sample.file - [Math]::Max($sample.file_mapped,$sample.shmem) - 64MB
+    }
+    $spare=($safe | Measure-Object -Minimum).Minimum
+    return [int][Math]::Floor([Math]::Max(0.0,[double]$spare)/2MB)
 }
 
 $first=Read-Usage
@@ -78,7 +88,7 @@ $current=Get-Pressure
 $available=[Math]::Max($current.Available,$pressure.Available)
 $budget=Get-ReclaimMiB $available $gaming ($current.Busy -or $pressure.Busy)
 $plan=[ordered]@{}
-foreach ($id in ($names.Keys | Sort-Object {$last[$_].inactive_file} -Descending)) {
+foreach ($id in ($names.Keys | Sort-Object {$last[$_].file} -Descending)) {
     $size=[Math]::Min($budget,(Get-IdleCacheMiB $first[$id] $last[$id]))
     if ($size -lt 8) {continue}
     $plan[$names[$id]]=$size
