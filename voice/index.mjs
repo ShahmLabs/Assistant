@@ -54,7 +54,20 @@ export function createBridge(req) {
   let turn;
   let speaking = false;
   let noise = 100, started = 0;
+  let low = Infinity, high = 0, windowBytes = 0, calibrating = true;
   const lifetime = new AbortController();
+  let lastWarm = -Infinity, warming = false;
+  async function warm(mode) {
+    warming = true;
+    try {
+      const result = await speech(mode, '1', lifetime.signal);
+      if (result.length) lastWarm = performance.now();
+    } catch {
+      // The final audio still goes through normal admission.
+    } finally {
+      warming = false;
+    }
+  }
   let checkingStop = false, pendingClip;
   async function checkStop(clip) {
     if (checkingStop) { pendingClip = clip; return; }
@@ -157,7 +170,7 @@ export function createBridge(req) {
       if (typeof req.runAgentConsult !== 'function') throw new Error('AWAC Talk requires the gateway agent-consult brain');
       if (req.audioFormat && req.audioFormat.encoding !== 'pcm16') throw new Error('AWAC Talk requires PCM16');
       connected = true;
-      void speech('warm', '1', lifetime.signal).catch(() => {});
+      void warm('warm');
       req.onReady?.();
     },
     isConnected: () => connected,
@@ -167,21 +180,39 @@ export function createBridge(req) {
     },
     sendUserMessage: text => void respond(text),
     sendAudio(audio) {
-      if (!connected || audio.length < 2) return;
+      if (!connected || (turn && !speaking) || audio.length < 2) return;
       // Evaluate at most 20 ms at a time, regardless of network packet size.
       for (let i = 0; i < audio.length; i += 960) {
         const frame = audio.subarray(i, i + 960);
         let energy = 0;
         for (let j = 0; j + 1 < frame.length; j += 2) energy += frame.readInt16LE(j) ** 2;
         const rms = Math.sqrt(energy * 2 / frame.length);
-        if (!speaking && !voiced && rms < 900) noise += (rms < noise ? 0.35 : 0.05) * (rms - noise);
+        if (!speaking && calibrating) {
+          // A loud steady floor can otherwise look like one endless utterance.
+          low = Math.min(low, rms);
+          high = Math.max(high, rms);
+          windowBytes += frame.length;
+          if (windowBytes >= 400 * 48) {
+            calibrating = false;
+            if (high < low * 1.45 && low > noise * 1.8) {
+              noise = low;
+              voiced = silence = 0;
+            }
+          }
+        }
+        if (!speaking && !voiced) noise += (rms < noise ? 0.35 : 0.05) * (rms - noise);
         const loud = speaking
           ? performance.now() - started >= 140 && rms > Math.max(155, Math.min(620, noise * 2.1))
-          : rms > Math.max(55, noise * 2.5);
+          : rms > Math.max(55, noise * (noise > 250 ? 1.8 : 2.5));
         frames.push(Buffer.from(frame));
         total += frame.length;
         if (loud) {
           voiced += frame.length;
+          // The CPU worker can expire after 90 seconds. Reload during speech, never on an idle timer.
+          if (!speaking && !calibrating && !warming && voiced >= 160 * 48 && performance.now() - lastWarm >= 90000) {
+            lastWarm = performance.now();
+            void warm('listen-start');
+          }
           silence = 0;
           if (speaking && total >= 1600 * 48) {
             const clip = Buffer.concat(frames);
@@ -200,7 +231,7 @@ export function createBridge(req) {
         }
         if (!voiced) {
           while (total > 19200 && frames.length > 1) total -= frames.shift().length;
-        } else if (silence >= 640 * 48 || total >= 1440000) {
+        } else if (silence >= 480 * 48 || total >= 1440000) {
           if (!speaking && voiced >= 7680) void respond(Buffer.concat(frames));
           reset();
           if (turn && !speaking) return;

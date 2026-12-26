@@ -152,10 +152,11 @@ def admission_blocker(status, *, own_stream=False, requested_speech=False):
     residency = status['residency']
     gates = storage['gates']
     hevc = gates.get('hevc', {})
+    overlap = own_stream or (requested_speech and residency and loaded_non_rp(residency))
     if (controller['mode'] != 'normal' or not controller['ready'] or controller['fault']
-            or storage['fenced'] or not gateway['admitting'] or gateway['active'] > int(own_stream)
+            or storage['fenced'] or not gateway['admitting'] or gateway['active'] > int(bool(overlap))
             or any(g['active'] for name, g in gates.items() if name != 'hevc')
-            or (hevc.get('active') and (hevc['active'] != 1 or hevc.get('closed') is not False
+            or (hevc.get('active') and (hevc['active'] not in (1, 2) or hevc.get('closed') is not False
                                         or not residency or not loaded_non_rp(residency)))):
         return 'AWAC busy or reserved'
     host = resources['host']
@@ -562,7 +563,7 @@ playback_until = 0
 PRELOAD_MARGIN_MIB = 2560
 STANDBY_RETAIN_MIB = 6144
 STANDBY_LOAD_MIB = 8192 + PRELOAD_MARGIN_MIB
-speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'B'}
+speech_modes = {'speak': b'S', 'transcribe': b'T', 'listen': b'P', 'listen-start': b'R', 'interrupt': b'I', 'audio': b'A', 'warm': b'W', 'prime': b'K', 'standby': b'B'}
 
 
 class MemoryStatus(ctypes.Structure):
@@ -717,7 +718,7 @@ async def speech(request):
             event.update(warm=True, playback=True)
             return await speech_response(request, mode, data, event)
         # A spoken stop must be recognized before the ongoing answer finishes.
-        if mode in ('listen', 'interrupt', 'audio'):
+        if mode in ('listen', 'listen-start', 'interrupt', 'audio', 'transcribe'):
             stream = assistant_stream
         try:
             gate = None if stream or preloading else await admit(request)
@@ -772,7 +773,9 @@ async def speech(request):
             if gate:
                 leave(gate)
         if reason:
-            unload_speech()
+            # A busy gateway should not evict a healthy idle CPU recognizer.
+            if reason != 'AWAC busy or reserved' or available < MIN_HEADROOM_MIB:
+                unload_speech()
             event['result'] = reason
             return Response(status_code=503)
         event['warm'] = warm

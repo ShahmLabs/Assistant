@@ -8,6 +8,39 @@ import { selectContext, reader, shortVoiceRequest, localClock, stopCommand, regi
 import { needsProgress, localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
 import plugin, { createBridge, phrases } from './index.mjs';
 
+test('Talk detects one prompt over quiet and steady loud backgrounds', async t => {
+  let ms;
+  const clips = [], warms = [];
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/warm') || url.endsWith('/listen-start')) warms.push(clock);
+    if (url.endsWith('/listen')) clips.push([ms, options.body.length / 48]);
+    return new Response(' ');
+  });
+  for (const floor of [0, 600, 1200]) {
+    const bridge = createBridge({runAgentConsult: async () => ({text: ''}), onClearAudio() {}});
+    clock = 0;
+    await bridge.connect();
+    await new Promise(resolve => setImmediate(resolve));
+    for (ms = 0; ms < 3000; ms += 20) {
+      const frame = Buffer.alloc(960);
+      for (let i = 0; i < 480; i++) {
+        const phase = 2 * Math.PI * (ms / 1000 + i / 24000);
+        const background = floor * (Math.sin(100 * phase) + 0.8 * Math.sin(490 * phase));
+        const speech = ms >= 800 && ms < 1800 ? 5500 * Math.sin(720 * phase) : 0;
+        frame.writeInt16LE(Math.round(background + speech), i * 2);
+      }
+      clock = ms + (floor ? 91000 : 0);
+      bridge.sendAudio(frame);
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    bridge.close();
+    assert.deepEqual(clips.splice(0), [[2260, 1880]]);
+    assert.deepEqual(warms.splice(0), floor ? [0, 91940] : [0]);
+  }
+});
+
 test('voice keeps device calls and observations without replaying speculative narration',()=>{
   let prepare;
   plugin.register({on(name,fn){if(name==='before_model_request') prepare=fn;},

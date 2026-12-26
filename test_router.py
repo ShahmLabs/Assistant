@@ -309,12 +309,15 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         app = router.Starlette(routes=[router.Route('/v1/speech/{mode}', router.speech, methods=['POST'])])
         busy = 'AWAC busy or reserved'
         with patch.object(router, 'log'), patch.object(router, 'awac_status', return_value=self.capacity), \
-                patch.object(router, 'admission_blocker', side_effect=[busy, None, busy, busy, busy]), \
+                patch.object(router, 'unload_speech') as unload, patch.object(router, 'admission_blocker', side_effect=[busy, None, busy, busy, busy, 'memory pressure']), \
                 patch.object(router, 'convert_speech', return_value=b'pcm') as convert:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local',
                                          headers={'Authorization': router.keys['assistant']}) as client:
                 self.assertEqual((await client.post('/v1/speech/audio', content=b'phrase')).status_code, 200)
                 self.assertEqual((await client.post('/v1/speech/audio', content=b'next')).status_code, 503)
+                unload.assert_not_called()
+                self.assertEqual((await client.post('/v1/speech/audio', content=b'pressure')).status_code, 503)
+                unload.assert_called_once()
                 convert.assert_awaited_once_with('audio', b'phrase')
 
     async def test_side_button_speech_during_native_stream(self):
@@ -687,6 +690,14 @@ class RoutingTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 router.choose(self.body, {})
 
+    def test_cpu_speech_can_overlap_one_resident_request(self):
+        with patch.dict(self.status['storage']['gateway'], active=1):
+            self.assertTrue(router.admission_blocker(self.status))
+            with patch.dict(self.status['residency'], target='large', pocketrisu=False):
+                self.assertIsNone(router.admission_blocker(self.status, requested_speech=True))
+                self.status['storage']['gateway']['active'] = 2
+                self.assertTrue(router.admission_blocker(self.status, requested_speech=True))
+
     def test_contention(self):
         self.status['storage']['gateway']['active'] = 1
         self.assertIsNone(self.choose())
@@ -699,14 +710,18 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.event['admission'][0]['gates'], ['hevc'])
         self.assertEqual(self.event['admission'][0]['blocked'], 'AWAC busy or reserved')
 
-    def test_single_hevc_with_resident_large_model(self):
+    def test_hevc_with_resident_large_model(self):
         self.status['residency'].update(target='large', pocketrisu=False)
         gates = self.status['storage']['gates']
         gates['hevc'].update(closed=False, active=1)
         self.large['residency_epoch'] = 9
         self.assertEqual(self.choose(guarded=True), self.large)
         self.assertIsNone(self.choose())
-        for changes in ({'closed': True}, {'active': 2}):
+        gates['hevc']['active'] = 2
+        self.assertEqual(self.choose(guarded=True), self.large)
+        self.assertIsNone(self.choose())
+        self.assertIsNone(router.admission_blocker(self.status, requested_speech=True))
+        for changes in ({'closed': True}, {'active': 3}):
             with patch.dict(gates['hevc'], changes):
                 self.assertIsNone(self.choose(guarded=True))
         with patch.dict(gates, whisper={'active': 1}):

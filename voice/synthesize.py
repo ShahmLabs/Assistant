@@ -36,10 +36,13 @@ def load_playback():
     return session, Kokoro.from_session(session, str(assets / "voices-v1.0.bin"))
 
 
-# Recognition can start before the playback engine finishes loading.
-loader = ThreadPoolExecutor(max_workers=1)
-playback = loader.submit(load_playback)
-loader.shutdown(wait=False)
+@cache
+def playback():
+    # Start in parallel with recognition on warm-up, but never for transcription alone.
+    loader = ThreadPoolExecutor(max_workers=1)
+    future = loader.submit(load_playback)
+    loader.shutdown(wait=False)
+    return future
 
 
 @cache
@@ -79,18 +82,27 @@ def convert(mode, data, phrase):
     global reference, last_audio
     if mode == b'P' or time.monotonic() - last_audio > 16:
         reference = np.empty(0, dtype='float32')
+    if mode == b'R':
+        recognizer()
+        return b'ready'
     if mode in (b'T', b'P', b'I'):
         if mode != b'T':
             samples = np.frombuffer(data, dtype='<i2').astype('float32') / 32768
             rate = 16000 if mode == b'I' else 24000
         else:
             samples, rate = soundfile.read(io.BytesIO(data), dtype='float32')
+            if samples.ndim == 2:
+                samples = samples.mean(axis=1)
         if mode == b'I' and reference.size:
             samples = subtract_echo(samples, reference)
         # Boost quiet microphones before feature extraction without clipping.
         peak = np.max(np.abs(samples), initial=0)
+        if peak == 0:
+            return b' '
         if 0.001 < peak < 0.5:
             samples = samples * min(32.0, 0.5 / float(peak))
+        if mode == b'P':
+            playback()
         stream = recognizer().create_stream()
         stream.accept_waveform(rate, samples)
         recognizer().decode_stream(stream)
@@ -100,17 +112,19 @@ def convert(mode, data, phrase):
         if re.search(r'[\u0400-\u052f]', text):
             return b' '
         # An empty pipe frame means failure. Silence is a valid negative detection.
-        if mode in (b'I', b'P') and not text:
-            return b' '
-        return text.encode('utf-8')
+        return text.encode('utf-8') or b' '
+    pending = playback()
     if mode in (b'W', b'B'):
         recognizer()
-    session, engine = playback.result()
+    if mode == b'W':
+        # Talk can start recognizing while the playback engine finishes loading.
+        return b'ready'
+    session, engine = pending.result()
     phrase.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
     session.phrase = phrase
     if mode == b'B':
         prepare_playback(engine)
-    if mode in (b'K', b'W', b'B'):
+    if mode in (b'K', b'B'):
         return b'ready'
     text = data.decode("utf-8").strip()
     segments = []
