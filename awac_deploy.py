@@ -34,8 +34,98 @@ reviewed = '4722B68E7AA1E4AF3BE272CD96B4A55E55FF5765B849C17E79447AB592C3233F'
 host_module = LIVE.parent / 'state' / 'production_host_memory.py'
 
 
-def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False):
-    if rp_floor:
+def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False, companion=False):
+    if companion:
+        check(context == 262144 and not (gaming or monitor or storage or recovery or cache or rp_floor),
+              'Expected installed RP floor release')
+        runner = code / 'native_runner.py'
+        data = runner.read_bytes().replace(b'def _lower_gpu_priority(process):', b"""def _trim_companion(process):
+    # Release mapped pages once while the companion loads weights onto the GPU.
+    class Counters(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('faults', wintypes.DWORD),
+                    ('peak', ctypes.c_size_t), ('resident', ctypes.c_size_t),
+                    ('pools', ctypes.c_size_t * 4), ('commit', ctypes.c_size_t),
+                    ('peak_commit', ctypes.c_size_t)]
+
+    kernel = ctypes.WinDLL('kernel32')
+    handle = wintypes.HANDLE(int(process._handle))
+    info = Counters()
+    info.cb = ctypes.sizeof(info)
+    if not kernel.K32GetProcessMemoryInfo(handle, ctypes.byref(info), info.cb):
+        return False
+    if info.resident < 2 * 1024**3:
+        return False
+    if kernel.K32EmptyWorkingSet(handle):
+        print(f'AWAC companion startup trim requested at {info.resident >> 20} MiB', flush=True)
+    return True
+
+
+def _lower_gpu_priority(process):""")
+        data = data.replace(b'                while process.poll() is None and time.monotonic() < deadline:',
+                            b"""                trim_pending = backend == 'rtx-4b-rp' and load_mode == 'mmap'
+                while process.poll() is None and time.monotonic() < deadline:
+                    if trim_pending and _trim_companion(process):
+                        trim_pending = False""")
+        factory = code / 'production_native_factory.py'
+        probe = factory.read_bytes().replace(b'import subprocess\n', b'import subprocess\nimport time\n')
+        probe = probe.replace(b'def require_rp_memory(', b"""def settled_ram(read_ram, floor, total, permitted=None):
+    # Called after runner readiness. Allow transient dips while mappings settle.
+    low = good = 0
+    for _ in range(40):
+        if permitted is not None and permitted() is not True:
+            raise RuntimeError('AWAC admission no longer permitted')
+        ram = read_ram()
+        if type(ram) is not int or not 0 <= ram <= total:
+            raise RuntimeError('Physical memory telemetry invalid')
+        low = low + 1 if ram < floor else 0
+        good = good + 1 if ram >= floor else 0
+        if good >= 3:
+            return ram
+        if low >= 11:
+            raise RuntimeError(f'RAM below {floor} MiB for 5 seconds after readiness')
+        time.sleep(0.5)
+    raise RuntimeError('RAM did not stabilize after model readiness')
+
+
+def require_rp_memory(""")
+        probe = probe.replace(b"""            def free_vram(*, roleplay=False):
+                if free_ram() < 1024:
+                    raise RuntimeError('Available physical RAM below 1 GiB')
+                if roleplay:
+                    ram = wait_rp_ram(free_ram, total_ram_mib, permitted)
+                free_mib, temperature_c = gpu_memory()
+                if roleplay:
+                    require_rp_memory(ram, free_mib, total_ram_mib)""",
+                              b"""            def runner_check(*, roleplay=False):
+                if roleplay and permitted() is not True:
+                    raise RuntimeError('AWAC admission no longer permitted')
+                free_mib, temperature_c = gpu_memory()
+                if roleplay and free_mib < RP_VRAM_RESERVE_MIB:
+                    raise MemoryError('Less than 2 GiB free GPU memory')""")
+        probe = probe.replace(b'            def check_rp():', b"""            def rp_runner_check():
+                return runner_check(roleplay=True)
+
+            def free_vram(*, roleplay=False):
+                floor = RP_POLICY['critical'] if roleplay else 1024
+                ram = settled_ram(free_ram, floor, total_ram_mib, permitted if roleplay else None)
+                vram = runner_check()
+                if roleplay:
+                    require_rp_memory(ram, vram, total_ram_mib)
+                return vram
+
+            def check_rp():""")
+        probe = probe.replace(b'check=check_rp if backend == \'rtx-4b-rp\' else free_vram', b"check=rp_runner_check if backend == 'rtx-4b-rp' else runner_check")
+        probe = probe.replace(b'rp_profile(draft, check_rp, verify_rp)', b'rp_profile(draft, rp_runner_check, verify_rp)')
+        probe = probe.replace(b'def verify_idle():\n                free_vram()', b'def verify_idle():\n                runner_check()')
+        probe = probe.replace(b'NativeResidencyRuntime, percent_mib, wait_rp_ram', b'NativeResidencyRuntime')
+        sources = [(factory, probe, '668F3B77FFD321BD7F6DD5DB315F6DA494CDB9A9FB33DC7994B5D7BD2CE0EF71',
+                    '87526733C6C004C1FBFB0F597E19EEC41771219D9A7EB4C116A9F0DF1256EFDF', 1),
+                   (runner, data, 'AD4AD04F72B05311620E02EFD2DF6AD0A03B8708F477EAC93BA709BAA3311D14',
+                    '64F9521F84CD21DE0ED7E7E7D737783B8E868C5F2D9C636DC17C4F8C6E88D97C', 1)]
+        original = '3C91E7894EF187529A2B3AACE506D0DA8BA2C9176B13CB1E5B9091D506045799'
+        target = '817B48AF3C9ED889791F06024352DF5B7D2096C687441DF446F6B9EF3D6B78B4'
+        package_pin = '185F54F11EEAF1960A026122FC0184A80C5A85536F5AB2964231E841A20F0432'
+    elif rp_floor:
         check(context == 262144 and not (gaming or monitor or storage or recovery or cache),
               'Expected installed cache release')
         runtime = code / 'residency_runtime.py'
@@ -246,6 +336,8 @@ def deploy(prior, updated, context):
     if code / 'native_runner.py' in updated:
         backup = STATE / 'rollback' / 'assistant-cache-v1'
         previous = 262144
+    if code / 'native_runner.py' in updated and code / 'production_native_factory.py' in updated:
+        backup = STATE / 'rollback' / 'assistant-companion-v1'
     if host_module in updated:
         backup = STATE / 'rollback' / 'assistant-recovery-v1'
         previous = 262144
@@ -323,8 +415,9 @@ if __name__ == '__main__':
     parser.add_argument('--recovery', action='store_true')
     parser.add_argument('--cache', action='store_true')
     parser.add_argument('--rp-floor', action='store_true')
+    parser.add_argument('--companion', action='store_true')
     args = parser.parse_args()
-    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache, args.rp_floor)
+    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache, args.rp_floor, args.companion)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
         deploy(prior, updated, args.context)
