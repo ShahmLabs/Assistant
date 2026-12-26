@@ -2,14 +2,18 @@
 import fcntl
 import http.client
 import json
+import os
 import re
+import shlex
+import xml.etree.ElementTree as ET
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 HOST = "pc.example.invalid"
-BLOCKED = ("com.termux", "com.android.settings", "com.android.systemui",
+RISH = Path.home() / ".local/shizuku/rish"
+BLOCKED = ("moe.shizuku.privileged.api", "com.termux", "com.android.settings", "com.android.systemui",
            "com.android.permissioncontroller", "com.google.android.permissioncontroller",
            "com.android.packageinstaller", "com.google.android.packageinstaller")
 
@@ -41,12 +45,78 @@ def connect(pair, background, key):
     return target
 
 
+def shizuku(*args):
+    # rish can drop the last stdout block when all three descriptors are pipes.
+    # Termux:Boot has no terminal. Give stderr a PTY and keep stdout separate.
+    master, slave = os.openpty()
+    try:
+        return subprocess.check_output(["/system/bin/sh", str(RISH), "-c", shlex.join(args)],
+                                       cwd="/", stdin=subprocess.DEVNULL, stderr=slave, text=True, timeout=8)
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def available():
+    try:
+        return RISH.is_file() and shizuku("id", "-u").strip() == "2000"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def transport(background, key):
+    if background and available():
+        return shizuku
+    target = connect(sys.argv[1:] == ["pair"], background, key)
+
+    def adb(*args):
+        return subprocess.check_output(["adb", "-s", target, "shell", shlex.join(args)], text=True, timeout=8)
+
+    if background and RISH.is_file():
+        # Start once per boot, only over the existing paired loopback connection.
+        marker = RISH.with_name("started-boot")
+        boot = adb("settings", "get", "global", "boot_count").strip()
+        if boot.isdecimal() and (not marker.exists() or marker.read_text() != boot):
+            path = adb("pm", "path", "moe.shizuku.privileged.api").splitlines()
+            if path and re.fullmatch(r"package:/data/app/[\w~=-]+/moe\.shizuku\.privileged\.api-[\w=-]+/base\.apk", path[0]):
+                if " shizuku_server" not in adb("ps", "-A"):
+                    starter = Path(path[0].removeprefix("package:")).with_name("lib") / "arm64/libshizuku.so"
+                    try:
+                        adb(str(starter))
+                    except subprocess.SubprocessError:
+                        return adb
+                    for _ in range(5):
+                        time.sleep(1)
+                        if available():
+                            marker.write_text(boot)
+                            return shizuku
+    return adb
+
+
+def controls(shell, package, keypad):
+    xml = shell("uiautomator", "dump", "/proc/self/fd/1")
+    root = ET.fromstring(xml[xml.index("<hierarchy"):xml.index("</hierarchy>")+12])
+    nodes = []
+    for node in root.iter("node"):
+        if (node.get("package") != package or node.get("password") != "false"
+                or node.get("enabled") != "true" or node.get("visible-to-user") == "false"):
+            continue
+        if node.get("class", "").endswith("EditText"):
+            if not keypad or not re.fullmatch(r"[-\u2212]?\d+(?:[,.]\d+)*(?:\s+\w+)?", node.get("text", "")):
+                continue
+        elif node.get("clickable") != "true":
+            continue
+        attrs = {key: node.get(key, "") for key in ("package", "enabled", "password", "class", "clickable",
+                                                    "text", "bounds", "content-desc", "resource-id")}
+        nodes.append(ET.tostring(ET.Element("node", attrs), encoding="unicode"))
+    return {"state": "ready", "controls": "".join(nodes)}
+
+
 def execute(shell, p, expires):
-    policy = shell("dumpsys", "window", "policy")
-    if not all(re.search(r"(?m)^\s*" + flag + "=false$", policy)
+    windows = shell("dumpsys", "window")
+    if not all(re.search(r"(?m)^\s*" + flag + "=false$", windows)
                for flag in ("showing", "inputRestricted")):
         return {"state": "locked"}
-    windows = shell("dumpsys", "window")
     match = re.search(r"mCurrentFocus=Window\{[^\n}]*\su0 ([\w.]+)/", windows)
     if not match:
         return {"state": "unavailable"}
@@ -54,21 +124,27 @@ def execute(shell, p, expires):
     action = p["action"]
     package = p.get("package", "")
     if action in ("status", "tap", "swipe"):
-        w, h = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
-        if re.search(r"mCurrentRotation=ROTATION_(90|270)\b", windows):
-            w, h = h, w
+        current = re.search(r"\bcur=(\d+)x(\d+)\b", windows)
+        if not current:
+            return {"state": "unavailable"}
+        w, h = map(int, current.groups())
     if action == "status":
         return {"state": "ready", "foreground": app, "size": f"{w}x{h}"}
     if action == "open":
         if not re.fullmatch(r"[A-Za-z]\w*(?:\.\w+)+", package, re.ASCII):
             return {"state": "failed"}
-        # Let Android resolve launcher aliases, including nested activity classes.
-        cmd = ["am", "start", "-W", "--user", "0", "-a", "android.intent.action.MAIN",
-               "-c", "android.intent.category.LAUNCHER", "-p", package]
+        intent = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"]
+        resolved = shell("cmd", "package", "resolve-activity", "--brief", "--user", "0", *intent, "-p", package)
+        component = resolved.strip().splitlines()[-1]
+        if not component.startswith(package + "/") or not re.fullmatch(r"[\w.]+/[\w.$]+", component):
+            return {"state": "failed"}
+        cmd = ["am", "start", "-W", "--user", "0", *intent, "-n", component]
     elif action in ("home", "recents"):
         cmd = ["input", "keyevent", "HOME" if action == "home" else "APP_SWITCH"]
     elif package != app or app.startswith(BLOCKED):
         return {"state": "wrong_app"}
+    elif action == "controls" and time.time()*1000 < expires:
+        return controls(shell, package, p.get("keypad") is True)
     elif action == "back":
         cmd = ["input", "keyevent", "BACK"]
     elif action == "tap":
@@ -103,7 +179,7 @@ def post(key, message):
         if response.status == 410 and "id" in message:
             # The gateway discarded an expired job. Never replay its action.
             return None
-        if response.status in (408, 409, 429) or 500 <= response.status < 600:
+        if response.status in (404, 408, 409, 429) or 500 <= response.status < 600:
             raise ConnectionError(f"Temporary gateway response: {response.status}")
         if response.status != 200:
             raise SystemExit(f"Gateway returned {response.status}. Check the session before restarting.")
@@ -125,17 +201,16 @@ def ensure_node(shell):
 
 def serve(background):
     key = (Path.home() / ".galaxy-termux.key").read_text().strip()
-    target = connect(sys.argv[1:] == ["pair"], background, key)
-
-    def shell(*args):
-        return subprocess.check_output(["adb", "-s", target, "shell", *args], text=True, timeout=5)
+    shell = transport(background, key)
 
     def check_transport():
-        state = subprocess.check_output(["adb", "-s", target, "get-state"], text=True, timeout=5)
-        if state.strip() != "device":
+        if shell("id", "-u").strip() != "2000":
             raise ConnectionError("Galaxy transport unavailable")
 
-    if shell("getprop", "ro.product.model").strip() != "SM-A546E":
+    model = shell("getprop", "ro.product.model").strip()
+    if not model:
+        raise ConnectionError("Galaxy model unavailable")
+    if model != "SM-A546E":
         raise SystemExit("Expected the paired Galaxy A54.")
     print("Galaxy control running. Ctrl+C stops this session.")
     startup_deadline = time.monotonic() + 180
@@ -150,8 +225,10 @@ def serve(background):
             continue
         try:
             result = execute(shell, job["params"], job["expires"])
-        except (subprocess.SubprocessError, KeyError, ValueError, TypeError, IndexError):
+        except (ET.ParseError, subprocess.SubprocessError, KeyError, ValueError, TypeError, IndexError):
             result = {"state": "failed"}
+        if job["params"]["action"] == "status":
+            result["transport"] = "shizuku" if shell is shizuku else "adb"
         print(job["params"]["action"], result["state"])
         post(key, {"id": job["id"], "result": result})
         if background and result["state"] == "failed":

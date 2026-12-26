@@ -75,6 +75,21 @@ test('compound launch waits for focus and never reports a launcher as locked',as
   }
 });
 
+test('mobile screen lookup stays on the verified foreground and needs no ADB port',async()=>{
+  const pkg='example.reader';
+  const params={action:'find',package:pkg,label:'Search'};
+  const calls=[];
+  const send=async command=>{
+    calls.push(command.action);
+    if (command.action==='status') return {state:'ready',size:'1080x2340',foreground:pkg,transport:'shizuku'};
+    assert.deepEqual(command,{action:'controls',package:pkg,keypad:false});
+    return {state:'ready',controls:'<node package="example.reader" enabled="true" password="false" clickable="true" text="Search" bounds="[0,0][100,200]" />'};
+  };
+  assert.deepEqual(await screenAction(params,{},async()=>undefined,send),{state:'found',x:50,y:100});
+  assert.deepEqual(calls,['status','controls','status']);
+  await assert.rejects(screenAction(params,{},async()=>undefined,async()=>({state:'ready',foreground:pkg})),/No verified/);
+});
+
 test('voice scroll maps page direction to finger motion and limits repeated batches',()=>{
   const gesture={action:'swipe',package:'example.reader',direction:'down',count:2};
   const button={words:'Open Reader, scroll down three times, then open notes.',swipes:1};

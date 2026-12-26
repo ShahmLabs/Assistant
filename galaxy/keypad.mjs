@@ -133,27 +133,34 @@ export async function verifiedDevice(binding,discover,signal) {
 }
 
 export async function screenAction({package:pkg,action,expression,label,x,y},binding,discover,send,signal) {
+  let local=false;
   const check=async()=>{
     const status=await send({action:'status'});
     if (status.state==='locked') throw Error('Galaxy is locked. Unlock it first.');
     if (status.state!=='ready') throw Error('Android foreground status unavailable. No action sent.');
     if (status.foreground!==pkg) throw Error('Wrong foreground app. Android reports '+status.foreground+'. No action sent.');
+    local=status.transport==='shizuku';
     return status.size;
   };
   const size=await check();
   const device=await verifiedDevice(binding,discover,signal);
-  if (!device) throw Error('No verified Wireless debugging endpoint.');
-  const {adb,target}=device;
-  // Keep the hierarchy in memory. Only return matches for the verified foreground app.
-  const dump=()=>adb('-s',target,'exec-out','uiautomator','dump','/dev/tty').catch(()=>{throw Error('Screen inspection unavailable.');});
+  if (!device && !local) throw Error('No verified Galaxy connection.');
+  // The mobile helper returns only controls of the verified foreground app.
+  const dump=async()=>{
+    if (device) return device.adb('-s',device.target,'exec-out','uiautomator','dump','/dev/tty')
+      .catch(()=>{throw Error('Screen inspection unavailable.');});
+    const result=await send({action:'controls',package:pkg,keypad:action==='calculate'});
+    if (result.state!=='ready' || typeof result.controls!=='string') throw Error('Controls unavailable.');
+    return result.controls;
+  };
   if (action==='find' || action==='tap') {
     const xml=await dump();
     let result=locate(xml,pkg,label);
     const bar=result.state==='not_found' && toolbar(xml,pkg);
-    if (bar && process.env.AWAC_ASSISTANT_KEY) {
+    if (device && bar && process.env.AWAC_ASSISTANT_KEY) {
       const capture=async()=>{
         if (await check()!==size) throw Error('Screen changed during lookup.');
-        return (await promisify(execFile)(binding.adbPath,['-s',target,'exec-out','screencap','-p'],
+        return (await promisify(execFile)(binding.adbPath,['-s',device.target,'exec-out','screencap','-p'],
           {windowsHide:true,signal,timeout:5500,maxBuffer:16*1024*1024,encoding:'buffer'})).stdout;
       };
       result=await visualLookup(bar,label,capture,signal)??result;

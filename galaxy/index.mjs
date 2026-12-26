@@ -158,7 +158,7 @@ export function bridge(api, binding, isConnected) {
     let data='';
     for await (const part of req) {
       data+=part;
-      if (data.length>1024) return reply(413);
+      if (data.length>(pending?.action==='controls' ? 512*1024 : 1024)) return reply(413);
     }
     let msg;
     try { msg=JSON.parse(data); } catch { return reply(400); }
@@ -191,6 +191,8 @@ export function bridge(api, binding, isConnected) {
     if (!r || !['dispatched','ready','locked','wrong_app','failed','unavailable','out_of_bounds'].includes(r.state))
       return reply(400);
     const result={state:r.state};
+    if (pending.action==='status' && r.transport==='shizuku') result.transport=r.transport;
+    if (pending.action==='controls' && typeof r.controls==='string') result.controls=r.controls;
     if (typeof r.foreground==='string' && /^[\w.]{1,160}$/.test(r.foreground)) result.foreground=r.foreground;
     if (typeof r.size==='string' && /^\d{2,5}x\d{2,5}$/.test(r.size)) result.size=r.size;
     pending.finish(result);
@@ -244,7 +246,7 @@ export function bridge(api, binding, isConnected) {
       const abort=()=>finish();
       const timer=setTimeout(abort,15000);
       signal?.addEventListener('abort',abort,{once:true});
-      pending={id,finish};
+      pending={id,finish,action:params.action};
       listener({id,params,expires:Date.now()+10000});
     });
     return {content:[{type:'text',text:JSON.stringify(details)}],details};
