@@ -1,11 +1,34 @@
 """Policy checks using recorded AWAC response shapes without loading weights."""
 import asyncio
+import sqlite3
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
 import router
+
+
+class MaintenanceTests(unittest.TestCase):
+    def test_only_recent_healthy_awac_scope_is_planned(self):
+        for change in ('', 'UPDATE maintenance SET active=0',
+                       'UPDATE monitor_maintenance SET monitor_id=118 WHERE monitor_id=86',
+                       'UPDATE heartbeat SET status=0 WHERE status=1',
+                       "UPDATE heartbeat SET time=datetime('now','-16 minutes') WHERE status=1"):
+            with self.subTest(change=change):
+                db = sqlite3.connect(':memory:')
+                db.executescript("""
+                    CREATE TABLE maintenance(id,title,active,strategy);
+                    CREATE TABLE monitor_maintenance(maintenance_id,monitor_id);
+                    CREATE TABLE heartbeat(monitor_id,time,status);
+                    INSERT INTO maintenance VALUES(4,'AWAC',1,'manual');
+                    INSERT INTO monitor_maintenance VALUES(4,3),(4,86);
+                    INSERT INTO heartbeat VALUES(3,datetime('now','-1 minute'),1),(3,datetime('now'),3);
+                """)
+                if change:
+                    db.execute(change)
+                with patch.object(router.sqlite3, 'connect', return_value=db):
+                    self.assertEqual(router.planned_awac_maintenance(), not change)
 
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):

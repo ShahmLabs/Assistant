@@ -91,7 +91,16 @@ if ($desktop -and (Test-Path "$root\desktop\mcp.json")) {
     } catch { $connected = $false }
 }
 $awacUnavailable = !$awac -or !$capacity.controllerReady -or $capacity.fault
-$inference = if ($awacUnavailable -or !$router.status) { 'unavailable' }
+$planned = $false
+if ($Monitor -and !$capacity.fault -and ($awacUnavailable -or $capacity.mode -in 'maintenance','training' -or
+        $capacity.blocker -eq 'AWAC telemetry unavailable')) {
+    $planned = try {
+        $result = & 'D:\Projects\LabMCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\router.py" --awac-maintenance 2>$null
+        $LASTEXITCODE -eq 0 -and $result -ceq 'true'
+    } catch { $false }
+}
+$inference = if ($planned) { 'planned AWAC maintenance' }
+    elseif ($awacUnavailable -or !$router.status) { 'unavailable' }
     elseif ($router.status -eq 'busy') { 'busy' }
     elseif ($capacity.blocker) { $capacity.blocker }
     elseif (!$awac.models) { 'no resident model' }
@@ -138,7 +147,10 @@ function Send-AssistantHeartbeat([string]$Endpoint, [string]$Failed) {
         return 'invalid endpoint'
     }
     $state = if ($Failed) { 'down' } else { 'up' }
-    $message = if ($Failed) { "Unavailable components — $Failed" } elseif ($inference -eq 'model switching') { 'AWAC model switching' } else { 'Assistant ready' }
+    $message = if ($Failed) { "Unavailable components — $Failed" }
+        elseif ($planned) { 'AWAC maintenance, other Assistant checks passed' }
+        elseif ($inference -eq 'model switching') { 'AWAC model switching' }
+        else { 'Assistant ready' }
     $path = $Endpoint.Split('?')[0]
     $uri = "${path}?status=$state&msg=$([uri]::EscapeDataString($message))"
     try {
@@ -155,8 +167,10 @@ if ($Monitor) {
         if (!$gateway.ready) { 'OpenClaw' }
         if (!$tailnetLive -and !$upstreamDown) { 'Tailscale Serve' }
         if (!$router.status) { 'Inference router' }
-        if ($awacUnavailable) { 'AWAC' }
-        elseif ($capacity.blocker -eq 'AWAC telemetry unavailable') { 'AWAC telemetry' }
+        if (!$planned) {
+            if ($awacUnavailable) { 'AWAC' }
+            elseif ($capacity.blocker -eq 'AWAC telemetry unavailable') { 'AWAC telemetry' }
+        }
         if ($desktop -and !$connected) { 'Desktop bridge' }
     ) -join ', '
     $push = "$root\state\kuma.url"

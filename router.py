@@ -2,13 +2,14 @@
 import asyncio
 import ctypes
 from collections import deque
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, closing, suppress
 from datetime import datetime, timezone
 import hmac
 from functools import lru_cache
 import json
 import logging
 import re
+import sqlite3
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
@@ -172,6 +173,25 @@ def admission_blocker(status, *, own_stream=False, requested_speech=False):
     return None
 
 
+def planned_awac_maintenance():
+    # The controller pipe disappears during a planned restart. Only trust the
+    # dedicated Kuma scope for a bounded window after a healthy API check.
+    uri = 'file:D:/Docker/Volumes/uptime-kuma/kuma.db?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+        return db.execute("""
+            SELECT EXISTS (
+                SELECT 1 FROM maintenance WHERE id=4 AND title='AWAC'
+                AND active=1 AND strategy='manual'
+                AND (SELECT count(*) FROM monitor_maintenance WHERE maintenance_id=4)=2
+                AND (SELECT count(DISTINCT monitor_id) FROM monitor_maintenance
+                     WHERE maintenance_id=4 AND monitor_id IN (3,86))=2
+                AND (SELECT status FROM heartbeat WHERE monitor_id=3 AND status<>3
+                     AND time BETWEEN datetime('now','-15 minutes') AND datetime('now','+1 second')
+                     ORDER BY time DESC LIMIT 1)=1
+            )
+        """).fetchone()[0] == 1
+
+
 def capacity():
     try:
         status = awac_status(True)
@@ -192,6 +212,7 @@ def capacity():
     host, gpu = resources['host'], resources['nvidia']
     return {
         'controllerReady': status['controller']['ready'],
+        'mode': status['controller']['mode'],
         'fault': bool(status['controller']['fault']),
         'active': status['storage']['gateway']['active'],
         'blocker': admission_blocker(status),
@@ -929,6 +950,9 @@ async def lifespan(app):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--awac-maintenance']:
+        print(json.dumps(planned_awac_maintenance()))
+        sys.exit(0)
     if sys.argv[1:] == ['--status']:
         print(json.dumps(capacity()))
         sys.exit(0)
