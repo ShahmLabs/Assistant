@@ -79,11 +79,14 @@ foreach ($process in $processes) {
     if ($process.ProcessName -eq 'Memory Compression') { $workingSet.compression = [int]($process.WorkingSet64 / 1MB) }
     if ($process.ProcessName -eq 'vmmemWSL') { $workingSet.wsl = [int]($process.WorkingSet64 / 1MB) }
 }
+function Get-LoopbackListener([uint16]$Port) {
+    Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter "State=2 AND LocalAddress='127.0.0.1' AND LocalPort=$Port" -ErrorAction SilentlyContinue
+}
 $connected = $false
 if ($desktop -and (Test-Path "$root\desktop\mcp.json")) {
     try {
         $port = (Get-Content "$root\desktop\mcp.json" -Raw | ConvertFrom-Json).port
-        $connected = [bool](Get-NetTCPConnection -State Listen -LocalPort $port -LocalAddress 127.0.0.1 -ErrorAction SilentlyContinue |
+        $connected = [bool](Get-LoopbackListener $port |
             Where-Object OwningProcess -In $desktop.Id)
     } catch { $connected = $false }
 }
@@ -116,7 +119,7 @@ function Stop-IdleBrowser([datetime]$IdleBefore) {
     $marker = "$root\state\$ProfileName.activity"
     $last = (Get-Item -LiteralPath $marker -ErrorAction SilentlyContinue).LastWriteTimeUtc
     if (!$last -or $last -gt $IdleBefore) { return }
-    if (!(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) { return }
+    if (!(Get-LoopbackListener $port)) { return }
     $browser = & "$PSScriptRoot\claw.ps1" browser --browser-profile $ProfileName status --json 2>$null | ConvertFrom-Json
     if (!$browser.running -or !$browser.headless -or $browser.profile -ne $ProfileName -or $browser.cdpPort -ne $port -or !$browser.pid) { return }
     $process = Get-Process -Id $browser.pid -ErrorAction SilentlyContinue
