@@ -5,10 +5,11 @@ $root = 'D:\AI\Assistant'
 if ($RegisterStartup) {
     $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $launcher = (Resolve-Path -LiteralPath "$PSScriptRoot\desktop.vbs").Path
-    $command = '"{0}\System32\wscript.exe" //B //NoLogo "{1}"' -f $env:WINDIR, $launcher
+    $previous = '"{0}\System32\wscript.exe" //B //NoLogo "{1}"' -f $env:WINDIR, $launcher
+    $command = '"C:\Program Files\Python313\pythonw.exe" -I -S -B "{0}\startup.py" desktop' -f $PSScriptRoot
     $current = Get-ItemPropertyValue -LiteralPath $run -Name openSkydive -ErrorAction SilentlyContinue
     if ($current -eq $command) { return }
-    if ($current -and $current.Trim('"') -ne "$root\openSkydive\openskydive.exe") {
+    if ($current -and $current -ne $previous -and $current.Trim('"') -ne "$root\openSkydive\openskydive.exe") {
         throw 'Unexpected openSkydive startup command. Left unchanged.'
     }
     Set-ItemProperty -LiteralPath $run -Name openSkydive -Value $command
