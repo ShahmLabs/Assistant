@@ -1,0 +1,14 @@
+{
+  "dependencies": {
+    "openclaw": "file:openclaw-2026.12.16-node.tar"
+  },
+  "overrides": {
+    "openclaw": {
+      "parse5": "8.1.1",
+      "minimatch": "11.0.21",
+      "linkedom": {
+        "htmlparser2": "12.0.0"
+      }
+    }
+  }
+}

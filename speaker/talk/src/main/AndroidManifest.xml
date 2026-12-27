@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="local.assistant.speaker.LISTEN"/>
+    <application android:label="OpenClaw Talk" android:allowBackup="false" android:icon="@mipmap/ic_launcher">
+        <activity android:name=".Talk" android:exported="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+    </application>
+</manifest>

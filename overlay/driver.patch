@@ -1,0 +1,96 @@
+diff --git a/os_adapter/windows/Sources/Preview/ActivityBannerArtwork.cs b/os_adapter/windows/Sources/Preview/ActivityBannerArtwork.cs
+index 66bc320..d1d1646 100644
+--- a/os_adapter/windows/Sources/Preview/ActivityBannerArtwork.cs
++++ b/os_adapter/windows/Sources/Preview/ActivityBannerArtwork.cs
+@@ -10,14 +10,15 @@ namespace ComputerUse.Windows
+ {
+     internal static class ActivityBannerArtwork
+     {
+-        const string Status = " 正在使用你的电脑…";
++        const string Status = " is controlling your PC";
+         internal const float ShadowMargin = 10;
+-        const float Height = 46, Padding = 15, Radius = 12;
++        const float Height = 38, Padding = 16, Radius = 19;
+         const float Dot = 8, DotGap = 10, DividerGap = 14, KeyGap = 6, KeyWidth = 34, KeyHeight = 23;
+ 
+         internal static Bitmap Render(string name, float scale, float screenWidth, bool canStop)
+         {
+-            using (var title = new Font("Segoe UI", 14, FontStyle.Bold, GraphicsUnit.Pixel))
++            if (name == "Jiuwen") name = "openSkydive";
++            using (var title = new Font("Segoe UI", 13, FontStyle.Regular, GraphicsUnit.Pixel))
+             using (var shortcut = new Font("Segoe UI", 13, FontStyle.Regular, GraphicsUnit.Pixel))
+             using (var format = new StringFormat(StringFormat.GenericTypographic))
+             using (var measureImage = new Bitmap(1, 1))
+@@ -27,8 +28,8 @@ namespace ComputerUse.Windows
+                 format.LineAlignment = StringAlignment.Center;
+                 measure.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                 float statusWidth = Width(measure, Status, title, format);
+-                float pressWidth = Width(measure, "按", shortcut, format);
+-                float stopWidth = Width(measure, "停止", shortcut, format);
++                float pressWidth = Width(measure, "Press", shortcut, format);
++                float stopWidth = Width(measure, "to stop", shortcut, format);
+                 float shortcutWidth = canStop ? DividerGap * 2 + 1 + pressWidth + KeyGap * 2 + KeyWidth + stopWidth : 0;
+                 float fixedWidth = Padding * 2 + Dot + DotGap + statusWidth + shortcutWidth;
+                 float nameWidth = Math.Max(0, Math.Min(Width(measure, name, title, format),
+@@ -37,7 +38,7 @@ namespace ComputerUse.Windows
+                     (int)Math.Ceiling((Height + ShadowMargin * 2) * scale));
+                 var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+                 using (var graphics = Graphics.FromImage(bitmap))
+-                using (var dot = new SolidBrush(Color.FromArgb(141, 183, 231)))
++                using (var dot = new SolidBrush(Color.FromArgb(52, 211, 153)))
+                 using (var text = new SolidBrush(Color.FromArgb(244, 247, 251)))
+                 using (var secondary = new SolidBrush(Color.FromArgb(229, 234, 240)))
+                 {
+@@ -80,8 +81,8 @@ namespace ComputerUse.Windows
+                     graphics.FillPath(brush, path);
+             }
+             using (var path = Rounded(frame, Radius))
+-            using (var face = new SolidBrush(Color.FromArgb(250, 32, 39, 49)))
+-            using (var border = new Pen(Color.FromArgb(150, 97, 110, 127)))
++            using (var face = new SolidBrush(Color.FromArgb(255, 33, 33, 33)))
++            using (var border = new Pen(Color.FromArgb(255, 70, 70, 70)))
+             {
+                 graphics.FillPath(face, path);
+                 graphics.DrawPath(border, path);
+@@ -94,12 +95,12 @@ namespace ComputerUse.Windows
+             using (var divider = new Pen(Color.FromArgb(105, 147, 159, 175)))
+                 graphics.DrawLine(divider, x, y + 13, x, y + Height - 13);
+             x += 1 + DividerGap;
+-            graphics.DrawString("按", font, text, new RectangleF(x, y, pressWidth, Height), format);
++            graphics.DrawString("Press", font, text, new RectangleF(x, y, pressWidth, Height), format);
+             x += pressWidth + KeyGap;
+             var key = new RectangleF(x, y + (Height - KeyHeight) / 2, KeyWidth, KeyHeight);
+             using (var path = Rounded(key, 5))
+-            using (var face = new SolidBrush(Color.FromArgb(38, 46, 57)))
+-            using (var border = new Pen(Color.FromArgb(107, 122, 140)))
++            using (var face = new SolidBrush(Color.FromArgb(48, 48, 48)))
++            using (var border = new Pen(Color.FromArgb(96, 96, 96)))
+             using (var center = new StringFormat(format) { Alignment = StringAlignment.Center })
+             {
+                 graphics.FillPath(face, path);
+@@ -107,7 +108,7 @@ namespace ComputerUse.Windows
+                 graphics.DrawString("Esc", font, text, key, center);
+             }
+             x += KeyWidth + KeyGap;
+-            graphics.DrawString("停止", font, text, new RectangleF(x, y, stopWidth, Height), format);
++            graphics.DrawString("to stop", font, text, new RectangleF(x, y, stopWidth, Height), format);
+         }
+ 
+         static GraphicsPath Rounded(RectangleF rect, float radius)
+diff --git a/os_adapter/windows/Sources/Preview/McpActivityBanner.cs b/os_adapter/windows/Sources/Preview/McpActivityBanner.cs
+index 7068c72..4fa4450 100644
+--- a/os_adapter/windows/Sources/Preview/McpActivityBanner.cs
++++ b/os_adapter/windows/Sources/Preview/McpActivityBanner.cs
+@@ -123,6 +123,12 @@ namespace ComputerUse.Windows
+ 
+         void Paint()
+         {
++            // The openSkydive bar owns the visible indicator. Keep Esc armed for active calls.
++            if (Environment.GetEnvironmentVariable("COMPUTER_USE_OPENSKYDIVE_BAR") == "1")
++            {
++                acceptsStop = execution != 0 && hook != IntPtr.Zero;
++                return;
++            }
+             if (image != null && window.Present(image, position, 255, IntPtr.Zero))
+                 acceptsStop = hook != IntPtr.Zero;
+         }

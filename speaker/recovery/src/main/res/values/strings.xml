@@ -1,0 +1,5 @@
+<resources>
+    <string name="connect">Connect Tailscale first</string>
+    <string name="permission">Secure settings permission required</string>
+    <string name="status">%1$s · Wireless debugging %2$s</string>
+</resources>

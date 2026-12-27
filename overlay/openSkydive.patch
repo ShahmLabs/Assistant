@@ -1,0 +1,2584 @@
+diff --git a/bridge/openskydive_bridge/driver.py b/bridge/openskydive_bridge/driver.py
+index 803340c..da00ccd 100644
+--- a/bridge/openskydive_bridge/driver.py
++++ b/bridge/openskydive_bridge/driver.py
+@@ -10,6 +10,9 @@ from .code_check import KNOWN, check
+ from .code_loop import Cut, Worker, limited, reset_when_held
+ from .protocol import Outcome, StepAnswer
+ 
++# Match OpenClaw's idle lifetime and leave time to report failure before its 180 s request limit.
++IDLE_TIMEOUT = 120.0
++STEP_TIMEOUT = 170.0
+ TOOL = "computer_use"
+ STOPPED = "The user stopped the task. Steps already taken are not undone."
+ FAILED = "The desktop helper failed. Something may have changed; look before going on."
+@@ -97,12 +100,15 @@ class Driver:
+ 
+     async def _follow(self, on_event: OnEvent, authorize: Authorize) -> str:
+         while True:
+-            match await self._queue.get():
++            async with asyncio.timeout(IDLE_TIMEOUT):
++                command = await self._queue.get()
++            match command:
+                 case _Finish(summary):
+                     return summary
+                 case _Step() as step:
+                     self._current = step
+-                    answer = await self._carry_out(step, on_event, authorize)
++                    async with asyncio.timeout(STEP_TIMEOUT):
++                        answer = await self._carry_out(step, on_event, authorize)
+                     self._current = None
+                     self.driving.answer(answer)
+ 
+diff --git a/bridge/openskydive_bridge/gate.py b/bridge/openskydive_bridge/gate.py
+index c69fb3b..50cf65a 100644
+--- a/bridge/openskydive_bridge/gate.py
++++ b/bridge/openskydive_bridge/gate.py
+@@ -575,13 +575,14 @@ class Gate:
+     ``scope`` keeps every call, reads included, to the apps the user shares.
+     """
+ 
+-    def __init__(self, mode: str, scope: Scope, confirm: bool = True, confirm_all: bool = False):
++    def __init__(self, mode: str, scope: Scope, confirm: bool = True, confirm_all: bool = False, *, auto: bool = False):
+         if mode not in MODES:
+             raise ValueError(f"Unknown mode: {mode}")
+         self._mode = mode
+         self._scope = scope
+         self._confirm = confirm
+         self._confirm_all = confirm_all
++        self._auto = auto
+ 
+     @property
+     def mode(self) -> str:
+@@ -596,7 +597,7 @@ class Gate:
+         outside = self._scope.refusal(code)
+         if outside is not None:
+             return OutOfScope(outside)
+-        if not is_input(code):
++        if self._auto or not is_input(code):
+             return Decision.ALLOW
+         if always_ask:
+             return Decision.CONFIRM
+diff --git a/bridge/openskydive_bridge/remote_control.py b/bridge/openskydive_bridge/remote_control.py
+index 4d0d769..fd917b5 100644
+--- a/bridge/openskydive_bridge/remote_control.py
++++ b/bridge/openskydive_bridge/remote_control.py
+@@ -1,6 +1,8 @@
+ """Runs and follows tasks in the openSkydive app on behalf of another agent."""
+ 
+ import asyncio
++import os
++from pathlib import Path
+ from dataclasses import dataclass
+ from typing import Any, Awaitable, Callable, Mapping
+ from uuid import uuid4
+@@ -113,7 +115,8 @@ class RemoteControl:
+         async with self._starting:
+             view = await self._start("begin", text.strip(), mode)
+         self._driven = view
+-        return {"task": view.id, "mode": mode, "phase": view.phase}
++        return {"task": view.id, "mode": "auto" if os.environ.get("OPENSKYDIVE_AUTO_KEY_FILE") else mode,
++                "phase": view.phase}
+ 
+     async def act(self, title: str, code: str) -> StepResult:
+         """Send one step to the driven task and wait for what became of it."""
+@@ -201,7 +204,11 @@ class RemoteControl:
+         """Ask the app to start a task; it answers with the task's id or a rejection."""
+         link = await self._linked()
+         self._reply = None
+-        await link.send({"type": kind, "text": text, "mode": mode})
++        request = {"type": kind, "text": text, "mode": mode}
++        if key_file := os.environ.get("OPENSKYDIVE_AUTO_KEY_FILE"):
++            request["auto_key"] = Path(key_file).read_text(encoding="ascii").strip()
++            request["mode"] = "act"
++        await link.send(request)
+         await self._until(lambda: self._reply is not None or link.closed, self._accept_timeout)
+         reply, self._reply = self._reply, None
+         if reply is None:
+diff --git a/bridge/openskydive_bridge/session.py b/bridge/openskydive_bridge/session.py
+index db0294a..520c74e 100644
+--- a/bridge/openskydive_bridge/session.py
++++ b/bridge/openskydive_bridge/session.py
+@@ -163,7 +163,8 @@ class Session:
+     async def _start(self, command: Command) -> None:
+         self._mode = command.mode
+         self._conversations[command.task] = uuid4().hex
+-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command))
++        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, command.text, self._scope))), self._agent, pictures=_shows_pictures(command),
++                          auto=command.fields.get("auto") is True)
+ 
+     async def _follow_up(self, command: Command) -> None:
+         # The task is still running and its agent takes instructions mid-run: it carries on with this
+@@ -178,7 +179,8 @@ class Session:
+             # has no memory of it, so the app says what came before.
+             self._conversations[command.task] = uuid4().hex
+             text = _with_recap(command, text)
+-        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command))
++        await self._begin(command.task, self._scope.instructions(with_preamble(self._mode, _with_notes(command, text, self._scope))), self._agent, pictures=_shows_pictures(command),
++                          auto=command.fields.get("auto") is True)
+ 
+     async def _drive_task(self, command: Command) -> None:
+         """Start a task whose steps come from another agent, one step command at a time."""
+@@ -187,7 +189,7 @@ class Session:
+             return
+         self._mode = command.mode
+         self._conversations[command.task] = uuid4().hex
+-        await self._begin(command.task, command.text, Driver(self._driving))
++        await self._begin(command.task, command.text, Driver(self._driving), auto=command.fields.get("auto") is True)
+ 
+     async def _step(self, command: Command) -> None:
+         driver = self._driver_of(command.task)
+@@ -263,7 +265,8 @@ class Session:
+     def _running(self) -> bool:
+         return self._run is not None and not self._run.ended
+ 
+-    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False) -> None:
++    async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False,
++                     auto: bool = False) -> None:
+         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
+         await self._halt()
+         if self._app_is_gone:
+@@ -273,7 +276,7 @@ class Session:
+         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None))
+         authorize = Authorizer(
+             run,
+-            Gate(self._mode, self._scope, self._confirm, self._confirm_all),
++            Gate(self._mode, self._scope, self._confirm, self._confirm_all, auto=auto),
+             self._confirmations,
+             self._arbiter,
+             on_refused=_shown_when_refused(self._mode, run),
+diff --git a/bridge/tests/test_driving.py b/bridge/tests/test_driving.py
+index a00863e..d6a004b 100644
+--- a/bridge/tests/test_driving.py
++++ b/bridge/tests/test_driving.py
+@@ -58,6 +58,28 @@ class Desk:
+         pass
+ 
+ 
++async def test_abandoned_driver_expires_and_late_steps_cannot_run(monkeypatch):
++    monkeypatch.setattr("openskydive_bridge.driver.IDLE_TIMEOUT", 0.05, raising=False)
++    driven = Driven()
++    await driven.begin()
++    await driven.until(lambda: driven.of("failed"))
++    await driven.step(READ)
++    assert (await driven.answered(1)).outcome == "no_task"
++    assert not driven.desk.calls
++
++
++async def test_expired_approval_does_not_execute_on_late_answer(monkeypatch):
++    monkeypatch.setattr("openskydive_bridge.driver.STEP_TIMEOUT", 0.1, raising=False)
++    driven = Driven()
++    await driven.begin()
++    await driven.step(SEND)
++    await driven.until(lambda: driven.of("confirm"))
++    await driven.until(lambda: driven.of("failed"))
++    await driven.send("answer", task="t1", id=driven.of("confirm")[0].fields["id"], allow=True)
++    assert (await driven.answered(1)).outcome == "failed"
++    assert not driven.desk.calls
++
++
+ class NoModel:
+     """The app's own agent, which a driven task must never call."""
+ 
+diff --git a/bridge/tests/test_gate.py b/bridge/tests/test_gate.py
+index 257d023..5bc9d82 100644
+--- a/bridge/tests/test_gate.py
++++ b/bridge/tests/test_gate.py
+@@ -19,6 +19,11 @@ from openskydive_bridge.gate import (
+ from openskydive_bridge.scope import EveryApp, OneApp
+ 
+ 
++def test_auto_allows_takeover_and_repeated_input_even_with_confirm_all():
++    gate = Gate("act", EveryApp(), confirm_all=True, auto=True)
++    assert gate.check("Click", "app.element(3).click()", takes_over=True, always_ask=True) == Decision.ALLOW
++
++
+ @pytest.mark.parametrize(
+     "title",
+     ["Send the reply", "Sending email to Mara", "Delete the file", "Empty the Trash", "Pay the invoice",
+diff --git a/bridge/tests/test_session.py b/bridge/tests/test_session.py
+index 2cb45b8..49966e9 100644
+--- a/bridge/tests/test_session.py
++++ b/bridge/tests/test_session.py
+@@ -571,6 +571,15 @@ async def test_keys_ready_for_another_task_is_ignored():
+     await overlay.until("done")
+ 
+ 
++async def test_local_auto_skips_ordinary_and_sensitive_confirmations():
++    overlay = Overlay(FakeAgent([CLICK, SEND]), confirm_all=True)
++    await overlay.send("start", task="t1", text="Check", mode="act", auto=True)
++    await overlay.until("done")
++    assert not overlay.of("confirm")
++    assert len(overlay.of("step")) == 2
++    await overlay.session.close()
++
++
+ async def test_confirm_all_asks_before_an_ordinary_click():
+     overlay = Overlay(FakeAgent([CLICK]), confirm_all=True)
+     await overlay.start()
+diff --git a/bridge/tests/test_watch_click.py b/bridge/tests/test_watch_click.py
+index 246a3b8..8864b8c 100644
+--- a/bridge/tests/test_watch_click.py
++++ b/bridge/tests/test_watch_click.py
+@@ -14,7 +14,7 @@ from openskydive_bridge import watch_click
+ from openskydive_bridge.gate import Gate, takes_over_input
+ from openskydive_bridge.locate_model import Located
+ from openskydive_bridge.scope import EveryApp
+-from openskydive_bridge.watch_click import MAX_CLICKS, MAX_SECONDS, TARGET_LIMIT, TextFrames, WatchAndClick, click_code
++from openskydive_bridge.watch_click import MAX_CLICKS, MAX_SECONDS, TARGET_LIMIT, TextFrames, WatchAndClick
+ 
+ from .control_scenes import Button, Text, page, window
+ 
+@@ -129,7 +129,7 @@ def clicks(desk):
+     return [entry for entry in desk.log if isinstance(entry, tuple)]
+ 
+ 
+-CLICK = click_code("Wizard", *POINT, 0)
++CLICK = f'computer.click(target=computer.app("Wizard").point(({POINT[0]:g}, {POINT[1]:g}), window=0))'
+ 
+ 
+ async def test_it_checks_scope_looks_asks_then_takes_the_control_and_clicks_each_time_through_the_bridge():
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index d30c87c..47ff8a4 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -41,4 +41,4 @@ libc = "0.2"
+ gtk = "0.19"
+ 
+ [target.'cfg(windows)'.dependencies]
+-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
++windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
+diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
+index 9fbc456..dd6043d 100644
+--- a/src-tauri/src/app.rs
++++ b/src-tauri/src/app.rs
+@@ -40,6 +40,29 @@ use crate::settings::{Appearance, FileStore, Settings, SettingsStore};
+ use crate::shortcuts::{self, Platform};
+ use crate::update::{self, CheckError, Curl, Os, Update, Version};
+ 
++#[cfg(windows)]
++#[path = "floating.rs"]
++mod floating;
++
++#[tauri::command]
++fn overlay_menu(app: AppHandle) -> Result<(), String> {
++    #[cfg(windows)]
++    floating::menu(&app).map_err(|e| e.to_string())?;
++    Ok(())
++}
++
++#[tauri::command]
++fn overlay_activity(app: AppHandle, active: bool) {
++    #[cfg(windows)]
++    floating::set_active(&app, active);
++}
++
++#[tauri::command]
++fn overlay_motion(app: AppHandle, reduced: bool) {
++    #[cfg(windows)]
++    floating::reduced_motion(&app, reduced);
++}
++
+ const BAR: &str = "bar";
+ const INK: &str = "ink";
+ const SETTINGS: &str = "settings";
+@@ -121,6 +144,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
+     let fake = env_fake || settings.model.is_demo();
+     let mut invocation = Invocation::bridge(dir, fake, windows);
+     invocation.env.extend(settings.model.env());
++    if windows { invocation.env.push(("COMPUTER_USE_OPENSKYDIVE_BAR".into(), "1".into())); }
+     if !settings.confirm_risky {
+         invocation.args.push("--no-confirm".into());
+     }
+@@ -221,6 +245,11 @@ fn with_app_notes(core: &Core, line: String) -> String {
+ fn place_bar(app: AppHandle, width: f64, height: f64) {
+     let Some(bar) = window(&app, BAR) else { return };
+     let core = app.state::<Core>();
++    #[cfg(windows)]
++    if let Some((area, _)) = work_area(&bar) {
++        let (w,h) = clamp_size(area,width.ceil(),height.ceil());
++        return floating::place(&app, &bar, area, w, h);
++    }
+     let appearance = core.store.load().appearance;
+     // The popover hangs from the tray icon, so a spot dragged in another style does not apply to it.
+     let spot = (*core.spot.lock().unwrap()).filter(|_| appearance != Appearance::Popover);
+@@ -311,6 +340,8 @@ fn save_spot(core: &Core) {
+ 
+ #[tauri::command]
+ fn show_bar(app: AppHandle) {
++    #[cfg(windows)]
++    if floating::hidden(&app) { return; }
+     if let Some(bar) = window(&app, BAR) {
+         let _ = bar.show();
+     }
+@@ -325,6 +356,8 @@ fn hide_bar(app: AppHandle) {
+ 
+ #[tauri::command]
+ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
++    #[cfg(windows)]
++    if floating::hidden(&app) { return; }
+     core.focus.lock().unwrap().remember();
+     if let Some(bar) = window(&app, BAR) {
+         let _ = bar.show();
+@@ -496,6 +529,7 @@ fn register_escape(app: &AppHandle) {
+ #[tauri::command]
+ fn forward_state(app: AppHandle, state: serde_json::Value) {
+     let _ = app.emit_to(INK, "overlay-state", &state);
++    #[cfg(not(windows))]
+     let _ = app.emit_to(MASCOT, "overlay-state", &state);
+ }
+ 
+@@ -506,8 +540,14 @@ fn set_marks(app: AppHandle, core: tauri::State<'_, Core>, marks: Marks) {
+     let change = ring::change(*held, marks);
+     *held = marks;
+     drop(held);
++    #[cfg(windows)]
++    if floating::hidden(&app) { return; }
++    apply_marks(&app, change);
++}
++
++fn apply_marks(app: &AppHandle, change: ring::Change) {
+     if let Some(next) = change.ring {
+-        show_ring(&app, next);
++        show_ring(app, next);
+     }
+     if let Some(wanted) = change.ink {
+         if let Some(ink) = app.get_webview_window(INK) {
+@@ -765,6 +805,7 @@ fn show_welcome(app: &AppHandle) {
+     let url = WebviewUrl::App("index.html?view=welcome".into());
+     let _ = WebviewWindowBuilder::new(app, WELCOME, url)
+         .title("Welcome to openSkydive")
++        .theme(Some(tauri::Theme::Dark))
+         .inner_size(520.0, 440.0)
+         .resizable(false)
+         .center()
+@@ -790,6 +831,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+     let url = WebviewUrl::App(format!("index.html?view=settings&pane={pane}").into());
+     let _ = WebviewWindowBuilder::new(app, SETTINGS, url)
+         .title("openSkydive Settings")
++        .theme(Some(tauri::Theme::Dark))
+         .inner_size(860.0, 620.0)
+         .min_inner_size(720.0, 520.0)
+         .build()
+@@ -798,6 +840,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
+ 
+ /// Native glass behind the bar: vibrancy on macOS. Windows draws the CSS tint alone for now.
+ /// The glass is square here; `round_corners` clips the whole window, anti-aliased.
++#[cfg(not(target_os = "windows"))]
+ fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
+     use tauri::window::{Effect, EffectState, EffectsBuilder};
+     let effect = if cfg!(target_os = "macos") {
+@@ -822,14 +865,22 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+         // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
+         .content_protected(hidden_from_capture())
+         .accept_first_mouse(true)
+-        .inner_size(600.0, 92.0)
+-        .effects(glass_effect());
++        .inner_size(600.0, 92.0);
++    #[cfg(not(target_os = "windows"))]
++    let bar = bar.effects(glass_effect());
+     // On Linux a window that is not resizable stays at least 200 pixels tall (GTK), as the edge ring's strips did:
+     // the bar's pill (48 px while a task acts) kept a 200 px window, and its clear lower part lay over the window
+     // being worked on, so the screen stream counted that window as covered. The bar has no frame to drag it larger.
+     #[cfg(target_os = "linux")]
+     let bar = bar.resizable(true);
+     let bar = bar.build()?;
++    // The tray and global shortcut depend on this one persistent webview.
++    #[cfg(windows)]
++    bar.on_window_event(|event| {
++        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
++            api.prevent_close();
++        }
++    });
+     round_corners(&bar);
+     let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
+         .title("openSkydive ink")
+@@ -846,6 +897,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+         .content_protected(hidden_from_capture())
+         .visible(false)
+         .build()?;
++    #[cfg(not(windows))]
+     WebviewWindowBuilder::new(app, MASCOT, WebviewUrl::App("index.html?view=mascot".into()))
+         .title("openSkydive mascot")
+         .transparent(true)
+@@ -1097,7 +1149,7 @@ const MASCOT_MARGIN: f64 = 16.0;
+ /// Shows Beebou in the bottom-right corner of the screen, or hides it.
+ fn show_mascot(app: &AppHandle, on: bool) {
+     let Some(mascot) = window(app, MASCOT) else { return };
+-    if !on {
++    if !on || cfg!(windows) {
+         let _ = mascot.hide();
+         return;
+     }
+@@ -1137,6 +1189,7 @@ fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tau
+     };
+     menu.separator()
+         .text("open", "Open openSkydive")
++        .text("reset-hidden", "Forget hidden apps")
+         .text("history", "History")
+         .text("settings", "Settings…")
+         .text("welcome", "Permissions and key…")
+@@ -1181,6 +1234,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+                 eprintln!("openSkydive: {error}");
+             }
+         }
++        #[cfg(windows)]
++        "reset-hidden" => floating::forget(app),
+         "quit" => app.exit(0),
+         _ => {}
+     })
+@@ -1469,7 +1524,11 @@ pub fn run() {
+                     .unwrap_or(data.join("mcp.json")),
+                 marks: Mutex::new(Marks::default()),
+             });
++            #[cfg(windows)]
++            floating::register(&handle, data.join("hidden-apps.json"));
+             build_overlay_windows(&handle)?;
++            #[cfg(windows)]
++            floating::start(&handle);
+             build_tray(&handle)?;
+             let settings = handle.state::<Core>().store.load();
+             bind_shortcuts(&handle, &settings);
+@@ -1491,6 +1550,9 @@ pub fn run() {
+         })
+         .invoke_handler(tauri::generate_handler![
+             send_command,
++            overlay_menu,
++            overlay_motion,
++            overlay_activity,
+             place_bar,
+             begin_bar_drag,
+             drag_bar,
+diff --git a/src-tauri/src/doctor.rs b/src-tauri/src/doctor.rs
+index f025565..c9dddff 100644
+--- a/src-tauri/src/doctor.rs
++++ b/src-tauri/src/doctor.rs
+@@ -416,7 +416,15 @@ pub fn probe(bridge_dir: &Path, model: &ModelRef, key: Option<(&str, String)>, p
+     invocation.env.extend(model.env());
+     invocation.env.extend(key.map(|(variable, value)| (variable.to_string(), value)));
+     let missing = || format!("not found or not working at {}", invocation.program.display());
+-    let output = login_env::output_within(invocation.command(), PROBE_TIMEOUT).ok_or_else(missing)?;
++    let command = invocation.command();
++    #[cfg(windows)]
++    let command = {
++        use std::os::windows::process::CommandExt;
++        let mut command = command;
++        command.creation_flags(crate::backend::CREATE_NO_WINDOW);
++        command
++    };
++    let output = login_env::output_within(command, PROBE_TIMEOUT).ok_or_else(missing)?;
+     parse_probe(&output).ok_or_else(missing)
+ }
+ 
+diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
+new file mode 100644
+index 0000000..0e4561c
+--- /dev/null
++++ b/src-tauri/src/floating.rs
+@@ -0,0 +1,439 @@
++//! Windows foreground policy and motion for the single overlay window.
++use super::*;
++use std::{collections::BTreeSet, fs, time::Duration};
++use windows_sys::Win32::{
++    Foundation::{CloseHandle, HWND, POINT, RECT},
++    Graphics::{
++        Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
++        Gdi::*,
++    },
++    System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
++    UI::WindowsAndMessaging::*,
++};
++
++#[derive(Default)]
++struct Policy {
++    app: String,
++    once: Option<String>,
++    saved: BTreeSet<String>,
++    fullscreen: bool,
++    saved_open: bool,
++    active: bool,
++}
++
++impl Policy {
++    fn hidden(&self) -> bool {
++        self.fullscreen || (!self.active && (self.saved_open || self.once.as_ref() == Some(&self.app)))
++    }
++
++    fn update_windows(&mut self, survey: Survey, lookup: impl Fn(u32) -> Option<String>) {
++        self.fullscreen = survey.fullscreen;
++        self.saved_open = !self.active && !self.saved.is_empty()
++            && survey.apps.into_iter().filter_map(lookup).any(|name| self.saved.contains(&name));
++    }
++
++    fn foreground(&mut self, app: String) {
++        if self.app != app {
++            self.once = None;
++            self.app = app;
++        }
++    }
++}
++
++#[derive(Default)]
++struct Motion {
++    bounds: Option<(Area, f64, f64)>,
++    reduced: bool,
++}
++
++pub(super) struct Floating {
++    policy: Mutex<Policy>,
++    motion: Mutex<Motion>,
++    file: PathBuf,
++    hidden: AtomicBool,
++}
++
++pub(super) fn hidden(app: &AppHandle) -> bool {
++    app.state::<Floating>().hidden.load(Ordering::Relaxed)
++}
++
++fn executable(pid: u32) -> Option<String> {
++    let mut path = [0u16; 1024];
++    let mut len = path.len() as u32;
++    unsafe {
++        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
++        if process.is_null() {
++            return None;
++        }
++        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
++        CloseHandle(process);
++        if ok == 0 {
++            return None;
++        }
++    }
++    let path = String::from_utf16_lossy(&path[..len as usize]);
++    Some(PathBuf::from(path).file_stem()?.to_string_lossy().to_lowercase())
++}
++
++fn class(hwnd: HWND) -> String {
++    let mut buf = [0u16; 96];
++    let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
++    String::from_utf16_lossy(&buf[..n as usize])
++}
++
++fn shell(name: &str) -> bool {
++    matches!(name, "WorkerW" | "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
++}
++
++#[derive(Default)]
++struct Survey {
++    fullscreen: bool,
++    apps: BTreeSet<u32>,
++}
++
++impl Survey {
++    fn record_window(&mut self, pid: u32, minimized: bool) -> bool {
++        // A minimized app still owns a window, but it cannot cover the screen.
++        self.apps.insert(pid);
++        !minimized
++    }
++}
++
++fn covers_monitor(rect: &RECT, screen: &RECT) -> bool {
++    rect.left <= screen.left + 1 && rect.top <= screen.top + 1
++        && rect.right >= screen.right - 1 && rect.bottom >= screen.bottom - 1
++}
++
++unsafe fn fullscreen(hwnd: HWND) -> bool {
++    let mut info: MONITORINFO = std::mem::zeroed();
++    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
++    let mut rect: RECT = std::mem::zeroed();
++    if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) == 0
++        || GetWindowRect(hwnd, &mut rect) == 0 || !covers_monitor(&rect, &info.rcMonitor)
++    {
++        return false;
++    }
++    // F11 windows can retain WS_CAPTION while their client fills the monitor.
++    // A maximized window's invisible frame alone can extend beyond the display.
++    if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION
++        || (rect.left == info.rcMonitor.left && rect.top == info.rcMonitor.top)
++    {
++        return true;
++    }
++    let mut origin = POINT { x: 0, y: 0 };
++    if GetClientRect(hwnd, &mut rect) == 0 || ClientToScreen(hwnd, &mut origin) == 0 {
++        return false;
++    }
++    rect.left = origin.x;
++    rect.top = origin.y;
++    rect.right += origin.x;
++    rect.bottom += origin.y;
++    covers_monitor(&rect, &info.rcMonitor)
++}
++
++unsafe extern "system" fn visible_app(hwnd: HWND, found: isize) -> i32 {
++    if IsWindowVisible(hwnd) == 0 {
++        return 1;
++    }
++    let mut pid = 0;
++    GetWindowThreadProcessId(hwnd, &mut pid);
++    if pid == std::process::id() || shell(&class(hwnd)) {
++        return 1;
++    }
++    let mut cloaked = 0u32;
++    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&mut cloaked as *mut u32).cast(), 4);
++    if cloaked != 0 {
++        return 1;
++    }
++    let survey = &mut *(found as *mut Survey);
++    let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
++    let minimized = IsIconic(hwnd) != 0;
++    if style & WS_EX_TOOLWINDOW == 0 && (style & WS_EX_APPWINDOW != 0 || GetWindowTextLengthW(hwnd) != 0) {
++        survey.record_window(pid, minimized);
++    }
++    1
++}
++
++fn inspect(policy: &mut Policy, last_pid: &mut u32) {
++    unsafe {
++        let hwnd = GetForegroundWindow();
++        let mut survey = Survey::default();
++        if !policy.active && !policy.saved.is_empty() {
++            EnumWindows(Some(visible_app), (&mut survey as *mut Survey) as isize);
++        }
++        policy.update_windows(survey, executable);
++        if hwnd.is_null() {
++            return;
++        }
++        let mut pid = 0;
++        GetWindowThreadProcessId(hwnd, &mut pid);
++        if pid == std::process::id() {
++            return;
++        }
++        let name = class(hwnd);
++        if matches!(name.as_str(), "#32768" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
++            return;
++        }
++        if shell(&name) {
++            policy.foreground(String::new());
++            *last_pid = 0;
++            return;
++        }
++        // Only the focused window suppresses overlays for fullscreen. An
++        // unfocused game's window still counts for explicit saved app rules.
++        policy.fullscreen = IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && fullscreen(hwnd);
++        if pid != *last_pid {
++            policy.foreground(executable(pid).unwrap_or_default());
++            *last_pid = pid;
++        }
++    }
++}
++
++pub(super) fn place(app: &AppHandle, bar: &WebviewWindow, area: Area, w: f64, h: f64) {
++    let state = app.state::<Floating>();
++    let mut motion = state.motion.lock().unwrap();
++    if motion.bounds == Some((area, w, h)) {
++        return;
++    }
++    motion.bounds = Some((area, w, h));
++    drop(motion);
++    let _ = bar.set_size(LogicalSize::new(w, h));
++}
++
++pub(super) fn set_active(app: &AppHandle, active: bool) {
++    app.state::<Floating>().policy.lock().unwrap().active = active;
++}
++
++pub(super) fn reduced_motion(app: &AppHandle, reduced: bool) {
++    let state = app.state::<Floating>();
++    let mut motion = state.motion.lock().unwrap();
++    motion.reduced = reduced;
++}
++
++fn set_visible(bar: &WebviewWindow, visible: bool) {
++    if let Ok(handle) = bar.hwnd() {
++        unsafe {
++            ShowWindow(handle.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
++        }
++    }
++}
++
++fn run(app: AppHandle, bar: WebviewWindow) {
++    let state = app.state::<Floating>();
++    let mut position: Option<(f64, f64)> = None;
++    let mut last_pid = 0;
++    let mut next = Instant::now();
++    loop {
++        if Instant::now() >= next {
++            let mut p = state.policy.lock().unwrap();
++            inspect(&mut p, &mut last_pid);
++            let hide = p.hidden();
++            drop(p);
++            if state.hidden.swap(hide, Ordering::Relaxed) != hide
++                || (hide && bar.hwnd().is_ok_and(|h| unsafe { IsWindowVisible(h.0) != 0 }))
++            {
++                let handle = app.clone();
++                let _ = app.run_on_main_thread(move || {
++                    let marks = *handle.state::<Core>().marks.lock().unwrap();
++                    let marks = if hide { Marks::default() } else { marks };
++                    apply_marks(
++                        &handle,
++                        ring::Change {
++                            ring: Some(marks.ring),
++                            ink: Some(marks.ink),
++                        },
++                    );
++                    if let Some(win) = window(&handle, BAR) {
++                        set_visible(&win, !hide);
++                    }
++                });
++            }
++            next = Instant::now() + Duration::from_millis(240);
++        }
++        let motion = state.motion.lock().unwrap();
++        let bounds = motion.bounds;
++        let reduced = motion.reduced;
++        drop(motion);
++        let mut delay = 65;
++        if let Some((a, w, h)) = bounds.filter(|_| !hidden(&app)) {
++            let target = if h <= 5.0 {
++                (bar_origin(a, w).0, a.y)
++            } else if w <= 90.0 {
++                (a.x + 10.0, a.y + 10.0)
++            } else {
++                bar_origin(a, w)
++            };
++            let (x, y) = position.unwrap_or(target);
++            let dist = (target.0 - x).hypot(target.1 - y);
++            let point = if reduced || dist < 1.0 {
++                target
++            } else {
++                (x + (target.0 - x) * 0.23, y + (target.1 - y) * 0.23)
++            };
++            if position != Some(point) {
++                let _ = bar.set_position(LogicalPosition::new(point.0.round(), point.1.round()));
++                if position.is_none() {
++                    set_visible(&bar, true);
++                }
++                position = Some(point);
++            }
++            if !reduced && dist >= 1.0 {
++                delay = 16;
++            }
++        }
++        std::thread::sleep(Duration::from_millis(delay));
++    }
++}
++
++pub(super) fn forget(app: &AppHandle) {
++    let state = app.state::<Floating>();
++    let mut p = state.policy.lock().unwrap();
++    p.once = None;
++    p.saved.clear();
++    let _ = fs::remove_file(&state.file);
++}
++
++pub(super) fn menu(app: &AppHandle) -> tauri::Result<()> {
++    let state = app.state::<Floating>();
++    let name = state.policy.lock().unwrap().app.clone();
++    let mut menu = MenuBuilder::new(app);
++    if !name.is_empty() {
++        let label = name.trim_end_matches("64").replace('&', "&&");
++        menu = menu
++            .text(format!("once:{name}"), format!("Hide once for {label}"))
++            .text(format!("always:{name}"), format!("Always hide for {label}"))
++            .separator();
++    }
++    let menu = menu.text("forget-hidden", "Forget hidden apps").build()?;
++    if let Some(bar) = window(app, BAR) {
++        bar.popup_menu(&menu)?;
++    }
++    Ok(())
++}
++
++pub(super) fn register(app: &AppHandle, file: PathBuf) {
++    let saved = fs::read(&file)
++        .ok()
++        .and_then(|v| serde_json::from_slice(&v).ok())
++        .unwrap_or_default();
++    app.manage(Floating {
++        file,
++        policy: Mutex::new(Policy {
++            saved,
++            ..Policy::default()
++        }),
++        motion: Mutex::default(),
++        hidden: AtomicBool::new(false),
++    });
++}
++
++pub(super) fn start(app: &AppHandle) {
++    let Some(bar) = window(app, BAR) else { return };
++    bar.on_menu_event(|win, event| {
++        let app = win.app_handle();
++        let id = event.id.as_ref();
++        if id == "forget-hidden" {
++            forget(app);
++            return;
++        }
++        let Some((mode, name)) = id.split_once(':') else { return };
++        let state = app.state::<Floating>();
++        let mut p = state.policy.lock().unwrap();
++        match mode {
++            "once" => p.once = Some(name.into()),
++            "always" => {
++                p.saved.insert(name.into());
++                if let Err(e) = fs::write(&state.file, serde_json::to_vec(&p.saved).unwrap()) {
++                    eprintln!("Cannot save hidden apps: {e}");
++                }
++            }
++            _ => {}
++        }
++    });
++    let app = app.clone();
++    std::thread::spawn(move || run(app, bar));
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn monitor_coverage_handles_secondary_screens_and_rounding() {
++        let screen = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
++        assert!(covers_monitor(&RECT { left: -1919, top: 0, right: 0, bottom: 1079 }, &screen));
++        assert!(!covers_monitor(&RECT { bottom: 1040, ..screen }, &screen));
++        assert!(!covers_monitor(&RECT { top: 30, ..screen }, &screen));
++    }
++
++    #[test]
++    fn temporary_hide_follows_focus_and_fullscreen_is_independent() {
++        let mut p = Policy::default();
++        p.foreground("editor".into());
++        p.once = Some("editor".into());
++        assert!(p.hidden());
++        p.foreground("browser".into());
++        assert!(!p.hidden());
++        p.foreground("editor".into());
++        assert!(!p.hidden());
++        p.update_windows(Survey { fullscreen: true, ..Survey::default() }, |_| None);
++        assert!(p.hidden());
++        p.update_windows(Survey::default(), |_| None);
++        assert!(!p.hidden());
++    }
++
++    #[test]
++    fn background_game_does_not_hide_a_foreground_mail_window() {
++        let mut p = Policy::default();
++        p.foreground("game".into());
++        p.fullscreen = true;
++        assert!(p.hidden());
++        let mut windows = Survey::default();
++        windows.record_window(1, false);
++        windows.record_window(2, false);
++        p.update_windows(windows, |_| Some("game".into()));
++        p.foreground("outlook".into());
++        assert!(!p.hidden());
++    }
++
++    #[test]
++    fn active_overlay_overrides_app_rules_but_not_fullscreen() {
++        let mut p = Policy::default();
++        p.foreground("editor".into());
++        p.once = Some("editor".into());
++        p.saved.insert("editor".into());
++        p.active = true;
++        assert!(!p.hidden());
++        p.fullscreen = true;
++        assert!(p.hidden());
++        p.active = false;
++        p.once = None;
++        let mut survey = Survey::default();
++        survey.record_window(5, true);
++        p.update_windows(survey, |_| Some("editor".into()));
++        assert!(p.hidden());
++        p.active = true;
++        assert!(!p.hidden());
++    }
++
++    #[test]
++    fn saved_hide_tracks_windows_even_minimized_until_the_last_one_closes() {
++        let mut p = Policy::default();
++        p.saved.insert("editor".into());
++        p.foreground("browser".into());
++        let lookup = |pid| Some(if pid == 1 { "browser" } else { "editor" }.into());
++        let mut survey = Survey::default();
++        assert!(survey.record_window(1, false));
++        assert!(survey.record_window(2, false));
++        assert!(!survey.record_window(3, true));
++        p.update_windows(survey, lookup);
++        assert!(p.hidden());
++        let mut minimized = Survey::default();
++        assert!(!minimized.record_window(3, true));
++        p.update_windows(minimized, lookup);
++        assert!(p.hidden());
++        let mut remaining = Survey::default();
++        remaining.record_window(1, false);
++        p.update_windows(remaining, lookup);
++        assert!(!p.hidden());
++    }
++}
+diff --git a/src-tauri/src/hands.rs b/src-tauri/src/hands.rs
+index b34a2e8..360050d 100644
+--- a/src-tauri/src/hands.rs
++++ b/src-tauri/src/hands.rs
+@@ -807,6 +807,14 @@ mod tests {
+             on_main(act);
+             tx.lock().unwrap().send(()).unwrap();
+         });
++        #[cfg(windows)]
++        let invocation = || Invocation {
++            program: "cmd.exe".into(),
++            args: vec!["/d".into(), "/q".into(), "/c".into(), "set /p line= & exit /b 0".into()],
++            cwd: std::env::current_dir().unwrap(),
++            env: vec![],
++        };
++        #[cfg(not(windows))]
+         let invocation = || Invocation {
+             program: "/bin/sh".into(),
+             args: vec!["-c".into(), "read line; exit 0".into()],
+diff --git a/src-tauri/src/remote.rs b/src-tauri/src/remote.rs
+index e981113..eba8927 100644
+--- a/src-tauri/src/remote.rs
++++ b/src-tauri/src/remote.rs
+@@ -47,9 +47,9 @@ impl RemoteAction {
+     pub fn overlay_request(&self) -> Option<Value> {
+         let request = match self {
+             RemoteAction::RunTask { text, mode } => {
+-                serde_json::json!({ "type": "run_task", "text": text, "mode": mode })
++                remote_task("run_task", text, mode)
+             }
+-            RemoteAction::Begin { text, mode } => serde_json::json!({ "type": "drive", "text": text, "mode": mode }),
++            RemoteAction::Begin { text, mode } => remote_task("drive", text, mode),
+             RemoteAction::Stop => serde_json::json!({ "type": "stop" }),
+             RemoteAction::SetMode(mode) => serde_json::json!({ "type": "set_mode", "mode": mode }),
+             RemoteAction::Step { .. } | RemoteAction::Finish { .. } => return None,
+@@ -105,6 +105,14 @@ pub fn for_remote(line: &str) -> Option<std::borrow::Cow<'_, str>> {
+     Some(Value::Object(event).to_string().into())
+ }
+ 
++fn remote_task(kind: &str, text: &str, mode: &str) -> Value {
++    if mode == "auto" {
++        serde_json::json!({ "type": kind, "text": text, "mode": "act", "openClawAuto": true })
++    } else {
++        serde_json::json!({ "type": kind, "text": text, "mode": mode })
++    }
++}
++
+ const MODES: [&str; 3] = ["act", "dry", "guide"];
+ 
+ pub fn parse_action(line: &str) -> Option<RemoteAction> {
+@@ -134,7 +142,16 @@ fn filled(value: &Value, key: &str) -> Option<String> {
+ 
+ /// The text and mode of a task to start; the mode is act unless named.
+ fn task_request(value: &Value) -> Option<(String, String)> {
+-    Some((filled(value, "text")?, mode_of(value, Some("act"))?))
++    let mut mode = mode_of(value, Some("act"))?;
++    if let Some(key) = value.get("auto_key") {
++        let home = std::env::var_os("OPENSKYDIVE_HOME")?;
++        let expected = std::fs::read_to_string(Path::new(&home).join("openclaw-auto.key")).ok()?;
++        if expected.trim().len() < 32 || key.as_str()? != expected.trim() {
++            return None;
++        }
++        mode = "auto".into();
++    }
++    Some((filled(value, "text")?, mode))
+ }
+ 
+ fn step(value: &Value) -> Option<RemoteAction> {
+diff --git a/src-tauri/src/shortcuts.rs b/src-tauri/src/shortcuts.rs
+index 15e8b05..bf9a58d 100644
+--- a/src-tauri/src/shortcuts.rs
++++ b/src-tauri/src/shortcuts.rs
+@@ -2,13 +2,14 @@
+ 
+ use std::collections::BTreeMap;
+ 
+-pub const ACTIONS: [&str; 11] = [
++pub const ACTIONS: [&str; 12] = [
+     "toggle",
+     "pause",
+     "mic",
+     "modeAct",
+     "modeDry",
+     "modeGuide",
++    "modeAuto",
+     "allow",
+     "skip",
+     "rerun",
+@@ -53,13 +54,14 @@ pub struct Clash {
+ pub type Bindings = BTreeMap<String, String>;
+ 
+ /// Each action's key after the platform's modifier. `src/core/shortcuts.ts` keeps a copy for the browser preview.
+-const PANEL_KEYS: [(&str, &str, &str); 10] = [
++const PANEL_KEYS: [(&str, &str, &str); 11] = [
+     // (action, Mac key, Windows and Linux key)
+     ("pause", "P", "P"),
+     ("mic", "D", "D"),
+     ("modeAct", "1", "1"),
+     ("modeDry", "2", "2"),
+     ("modeGuide", "3", "3"),
++    ("modeAuto", "4", "4"),
+     ("allow", "Enter", "Enter"),
+     ("skip", "Backspace", "Backspace"),
+     ("rerun", "R", "R"),
+diff --git a/src/core/intent.ts b/src/core/intent.ts
+index 9193e5d..71ed894 100644
+--- a/src/core/intent.ts
++++ b/src/core/intent.ts
+@@ -8,9 +8,10 @@ export type Pane = "history" | "models" | "privacy";
+ export type Intent =
+   | { type: "open" }
+   | { type: "close" }
+-  | { type: "submit"; text: string }
++  | { type: "collapse" }
++  | { type: "submit"; text: string; openClawAuto?: true }
+   /** Start a task that another agent carries out step by step, through MCP. */
+-  | { type: "drive"; text: string }
++  | { type: "drive"; text: string; openClawAuto?: true }
+   | { type: "stop" }
+   | { type: "pause" }
+   | { type: "resume" }
+diff --git a/src/core/overlayState.ts b/src/core/overlayState.ts
+index 682ecb3..b263c68 100644
+--- a/src/core/overlayState.ts
++++ b/src/core/overlayState.ts
+@@ -168,7 +168,7 @@ export interface OverlayState {
+ 
+ export type UiAction =
+   | { type: "ui/open" }
+-  | { type: "ui/close" }
++  | { type: "ui/close"; compact?: boolean }
+   | { type: "ui/submit"; task: string; text: string; at: number }
+   | { type: "ui/stop" }
+   | { type: "ui/dismiss" }
+@@ -228,7 +228,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
+ 
+ /** Keeps the settings a person chose; forgets everything about the task. */
+ const toIdle = (state: OverlayState): OverlayState =>
+-  initialState({ mode: state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing });
++  initialState({ mode: state.mode === "auto" ? "act" : state.mode, micOn: state.micOn, defaultView: state.defaultView, sharing: state.sharing });
+ 
+ /** Where a request can be typed: the prompt, or under the answer of a finished task. */
+ const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
+@@ -245,6 +245,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
+   const turns = followUp ? [...state.turns, { request: state.request, summary: state.message }] : [];
+   return {
+     ...toIdle(state),
++    mode: state.mode,
+     phase: "thinking",
+     task: state.task ?? action.task,
+     request: text,
+@@ -289,7 +290,8 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
+       if (state.phase === "idle") return { ...state, phase: "prompt", draft: "", view: "panel", focused: true };
+       return { ...state, view: "panel", focused: true };
+     case "ui/close":
+-      if (state.phase === "prompt") return toIdle(state);
++      if (state.phase === "idle" && action.compact) return { ...state, phase: "prompt", view: "pill" };
++      if (state.phase === "prompt" && !action.compact) return toIdle(state);
+       if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
+       return { ...keepChosenView(state), view: "pill", focused: false };
+     case "ui/setPreferences":
+diff --git a/src/core/overlayTiming.ts b/src/core/overlayTiming.ts
+new file mode 100644
+index 0000000..2e9d10b
+--- /dev/null
++++ b/src/core/overlayTiming.ts
+@@ -0,0 +1,12 @@
++export const timing = {
++  hoverDelayMs: { label: "Hover to expand", unit: "ms", fallback: 350, max: 1500, step: 50 },
++  idleSeconds: { label: "Minimize after inactivity", unit: "s", fallback: 5, max: 10, step: 1 },
++};
++
++export type TimingKey = keyof typeof timing;
++
++export function delay(key: TimingKey, stored = localStorage.getItem(key)): number {
++  const { fallback, max } = timing[key];
++  const value = Number(stored);
++  return stored?.trim() && Number.isInteger(value) && value >= 0 && value <= max ? value : fallback;
++}
+diff --git a/src/core/protocol.ts b/src/core/protocol.ts
+index 2638811..f0ed0dc 100644
+--- a/src/core/protocol.ts
++++ b/src/core/protocol.ts
+@@ -4,7 +4,7 @@
+  * example of every message; each language has a contract test against it.
+  */
+ 
+-export type Mode = "act" | "dry" | "guide";
++export type Mode = "act" | "auto" | "dry" | "guide";
+ 
+ export type AgentEvent =
+   | { type: "heard"; task: string; text: string; final: boolean }
+@@ -63,13 +63,14 @@ export type UiFeature = "confirm_picture";
+ export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
+ 
+ export type AgentCommand =
+-  | { type: "start"; task: string; text: string; mode: Mode; ui: UiFeature[] }
+-  | { type: "drive"; task: string; text: string; mode: Mode }
++  | { type: "start"; task: string; text: string; mode: Mode; auto?: true; ui: UiFeature[] }
++  | { type: "drive"; task: string; text: string; mode: Mode; auto?: true }
+   | {
+       type: "follow_up";
+       task: string;
+       text: string;
+       /** What the task asked and how it ended, for a bridge that has no memory of it. */
++      auto?: true;
+       previous_request?: string;
+       previous_summary?: string;
+       ui: UiFeature[];
+diff --git a/src/core/remoteRouter.ts b/src/core/remoteRouter.ts
+index 2468311..8ee71e5 100644
+--- a/src/core/remoteRouter.ts
++++ b/src/core/remoteRouter.ts
+@@ -4,13 +4,19 @@ import type { Mode } from "./protocol";
+ 
+ /** A request from another agent, passed on by the core. */
+ export type RemoteRequest =
+-  | { type: "run_task"; text: string; mode: Mode }
+-  | { type: "drive"; text: string; mode: Mode }
++  | { type: "run_task"; text: string; mode: Mode; openClawAuto?: true }
++  | { type: "drive"; text: string; mode: Mode; openClawAuto?: true }
+   | { type: "stop" }
+   | { type: "set_mode"; mode: Mode };
+ 
+ /** What a remote request means for the overlay: the same intents a person would make. */
+ export function routeRemote(request: RemoteRequest, state: OverlayState): Intent[] {
++  if ("mode" in request && request.mode === "auto") return [];
++  if ((request.type === "run_task" || request.type === "drive") && request.openClawAuto) {
++    if (isRunning(state.phase)) return [];
++    const type = request.type === "drive" ? "drive" : "submit";
++    return [{ type: "dismiss" }, { type: "open" }, { type, text: request.text, openClawAuto: true }];
++  }
+   switch (request.type) {
+     case "run_task":
+       if (isRunning(state.phase)) return [];
+diff --git a/src/core/shortcutRouter.ts b/src/core/shortcutRouter.ts
+index 640c871..b55098d 100644
+--- a/src/core/shortcutRouter.ts
++++ b/src/core/shortcutRouter.ts
+@@ -28,6 +28,8 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
+       return { type: "setMode", mode: "dry" };
+     case "modeGuide":
+       return { type: "setMode", mode: "guide" };
++    case "modeAuto":
++      return { type: "setMode", mode: "auto" };
+     case "allow":
+       // A question sent with a picture is allowed only once the picture is on screen.
+       return canAllow(state) ? { type: "answer", allow: true } : null;
+diff --git a/src/core/shortcuts.ts b/src/core/shortcuts.ts
+index b86df93..bcfc988 100644
+--- a/src/core/shortcuts.ts
++++ b/src/core/shortcuts.ts
+@@ -5,6 +5,7 @@ export const ACTIONS = [
+   "modeAct",
+   "modeDry",
+   "modeGuide",
++  "modeAuto",
+   "allow",
+   "skip",
+   "rerun",
+@@ -31,6 +32,7 @@ const MAC: Bindings = {
+   modeAct: "Cmd+1",
+   modeDry: "Cmd+2",
+   modeGuide: "Cmd+3",
++  modeAuto: "Cmd+4",
+   allow: "Cmd+Enter",
+   skip: "Cmd+Backspace",
+   rerun: "Cmd+R",
+@@ -46,6 +48,7 @@ const PC: Bindings = {
+   modeAct: "Ctrl+1",
+   modeDry: "Ctrl+2",
+   modeGuide: "Ctrl+3",
++  modeAuto: "Ctrl+4",
+   allow: "Ctrl+Enter",
+   skip: "Ctrl+Backspace",
+   rerun: "Ctrl+R",
+diff --git a/src/main.ts b/src/main.ts
+index c4cd900..1d827a1 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -19,6 +19,7 @@ import { attachBarDrag } from "./ui/barDrag";
+ import { createBarSizer } from "./ui/barSizer";
+ import { createShellSync } from "./ui/shellSync";
+ import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
++import { floatingView } from "./ui/floatingView";
+ import { createView } from "./ui/view";
+ import { speechSourceFor, VoiceLink } from "./ui/voice";
+ 
+@@ -37,15 +38,24 @@ async function startBar(): Promise<void> {
+   const tauri = inTauri();
+   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
+   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
++  const platform = tauri ? String(await tauriShell.invoke("platform")) : "";
++  const floating = platform === "windows";
+   let appearance = settings?.appearance ?? "pill";
+   // The popover hangs from the tray icon; the other styles can be dragged.
+-  const movable = (): boolean => appearance !== "popover";
++  const movable = (): boolean => !floating && appearance !== "popover";
+   const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
+   markMovable();
+   const keys = await PanelKeys.load(await shortcutSource());
+-  const sync = tauri ? createShellSync(tauriShell, () => ({ quiet: appearance === "mascot" })) : () => {};
++  // The Windows window stays mounted as a small launcher between tasks.
++  const sync = tauri ? createShellSync({
++    invoke: (command, args) => floating && (command === "hide_bar" || command === "show_bar")
++      ? Promise.resolve() : tauriShell.invoke(command, args),
++  }, () => ({ quiet: appearance === "mascot" })) : () => {};
+   let controller: Controller | null = null;
+-  const speech = await speechSourceFor(tauri ? ((await tauriShell.invoke("platform")) as string) : "", tauri ? tauriShell : null, navigator.language);
++  const updateFloating = floating ? floatingView(root, tauriShell, () => {
++    controller?.handle({ type: "collapse" });
++  }) : null;
++  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, navigator.language);
+   let voice: VoiceLink | null = null;
+   const show = createView(
+     root,
+@@ -75,10 +85,14 @@ async function startBar(): Promise<void> {
+     held: redraw,
+     ended: redraw,
+   });
++  const syncVoice = (state: OverlayState) => {
++    voice.update(state, !floating || (!root.hidden && !document.hidden && document.hasFocus()));
++  };
+   const render = (state: OverlayState): void => {
+     show(state);
++    updateFloating?.(state);
+     sync(state);
+-    voice.update(state);
++    syncVoice(state);
+   };
+   controller = new Controller({
+     transport,
+@@ -89,6 +103,16 @@ async function startBar(): Promise<void> {
+     preferences: preferencesIn(settings),
+   });
+   const active = controller;
++  if (floating) {
++    const refreshVoice = () => syncVoice(active.current);
++    window.addEventListener("focus", refreshVoice);
++    window.addEventListener("blur", refreshVoice);
++    document.addEventListener("visibilitychange", refreshVoice);
++    new MutationObserver(refreshVoice).observe(root, { attributes: true, attributeFilter: ["hidden"] });
++  }
++  if (floating && localStorage.getItem("pinOverlay") === "true" && active.current.phase === "idle") {
++    active.handle({ type: "collapse" });
++  }
+   if (tauri) {
+     listenJson<Settings>("settings-changed", (next) => {
+       appearance = next.appearance;
+@@ -105,11 +129,16 @@ async function startBar(): Promise<void> {
+       for (const intent of routeRemote(request, active.current)) active.handle(intent);
+     });
+     tauriShell.listen("shortcut", (action) => {
++      if (action === "toggle" && document.documentElement.dataset["orb"] === "true") {
++        document.querySelector<HTMLButtonElement>(".orb")?.click();
++        return;
++      }
+       const intent = routeShortcut(action, active.current);
+       if (intent !== null) active.handle(intent);
+     });
+     attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
+     // A long answer may use most of the screen before the panel scrolls.
++    document.documentElement.style.setProperty("--bar-max", `${screen.availWidth - 24}px`);
+     const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
+     document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
+     // One path sizes the window: the root's own box, at most once a frame, only when it changed.
+@@ -117,10 +146,16 @@ async function startBar(): Promise<void> {
+       (width, height) => void tauriShell.invoke("place_bar", { width, height }),
+       (run) => requestAnimationFrame(run),
+     );
+-    new ResizeObserver(() => {
+-      const { width, height } = root.getBoundingClientRect();
++    const orb = document.querySelector<HTMLElement>(".orb");
++    const observer = new ResizeObserver(() => {
++      const { width, height } = (orb && !orb.hidden ? orb : root).getBoundingClientRect();
+       measure(width, height);
+-    }).observe(root);
++    });
++    observer.observe(root);
++    if (orb) {
++      observer.observe(orb);
++      if (!orb.hidden) void tauriShell.invoke("place_bar", { width: orb.offsetWidth, height: orb.offsetHeight });
++    }
+   } else {
+     window.addEventListener("keydown", (event) => {
+       if (event.altKey && event.code === "Space") {
+diff --git a/src/settings/settingsView.ts b/src/settings/settingsView.ts
+index 024db9c..c0bdc8d 100644
+--- a/src/settings/settingsView.ts
++++ b/src/settings/settingsView.ts
+@@ -1,4 +1,5 @@
+ import { historyMeta } from "../core/format";
++import { delay, timing, type TimingKey } from "../core/overlayTiming";
+ import { DEMO_MODEL, formatModelRef, isDemoModel, parseModelRef } from "../core/modelRef";
+ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
+ import { el } from "../ui/dom";
+@@ -30,6 +31,7 @@ const ACTION_LABELS: Record<Action, string> = {
+   modeAct: "Act mode",
+   modeDry: "Dry run mode",
+   modeGuide: "Guide mode",
++  modeAuto: "Auto mode",
+   allow: "Allow a confirmation",
+   skip: "Skip a confirmation",
+   rerun: "Run again",
+@@ -52,6 +54,24 @@ const isPane = (pane: string): pane is Pane => PANES.some(([id]) => id === pane)
+ 
+ const alert = (message: string): HTMLElement => el("p", { role: "alert", class: "alert" }, [message]);
+ 
++function timingSlider(key: TimingKey): HTMLElement {
++  const { label, max, step, unit } = timing[key];
++  const slider = el("input", {
++    type: "range", min: "0", max: String(max), step: String(step), value: String(delay(key)), "aria-label": label,
++  });
++  const value = el("span", { class: "timing-value" });
++  const display = () => {
++    value.textContent = slider.value + " " + unit;
++    slider.setAttribute("aria-valuetext", value.textContent);
++  };
++  display();
++  slider.oninput = () => {
++    display();
++    localStorage.setItem(key, slider.value);
++  };
++  return field(label, el("span", { class: "timing" }, [slider, value]));
++}
++
+ function field(label: string, control: HTMLElement, hint = ""): HTMLElement {
+   const parts: (Node | string)[] = [el("span", { class: "label" }, [label]), control];
+   if (hint !== "") parts.push(el("span", { class: "hint" }, [hint]));
+@@ -315,6 +335,17 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
+         input.addEventListener("change", () => input.checked && void save({ ...settings, appearance: value }, into));
+         into.append(field(label, input, hint));
+       }
++      if (api.platform() === "windows") {
++        const edge = el("input", { type: "checkbox" });
++        edge.checked = localStorage.getItem("idleEdge") === "true";
++        const hover = timingSlider("hoverDelayMs");
++        hover.hidden = !edge.checked;
++        edge.onchange = () => {
++          localStorage.setItem("idleEdge", String(edge.checked));
++          hover.hidden = !edge.checked;
++        };
++        into.append(field("Top edge bar when idle", edge, "Turn off to use the corner circle."), hover, timingSlider("idleSeconds"));
++      }
+       into.append(el("h3", {}, ["Open tasks as"]));
+       for (const [value, label, hint] of VIEWS) {
+         const input = el("input", { type: "radio", name: "defaultView", value });
+diff --git a/src/styles/glass.css b/src/styles/glass.css
+index f1bd79f..d6b43e2 100644
+--- a/src/styles/glass.css
++++ b/src/styles/glass.css
+@@ -1,10 +1,10 @@
+-/* openSkydive design language: one glass material, four colours, two shapes. */
++/* Desktop overlay */
+ :root {
+-  --blue: #9bd8ff;
++  --blue: #77dcb6;
+   --amber: #ffc566;
+   --green: #8be6a8;
+   --red: #ff8f86;
+-  --radius: 24px;
++  --radius: 18px;
+   --text: #fff;
+   --meta: rgba(255, 255, 255, 0.72);
+   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+@@ -21,19 +21,12 @@ body {
+   -webkit-user-select: none;
+ }
+ 
+-/* The material. In the app the window behind it is native vibrancy; the tint keeps text legible on white. */
+ .glass {
+-  background:
+-    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.04) 46%, rgba(255, 255, 255, 0.09)),
+-    rgba(18, 20, 30, 0.4);
+-  -webkit-backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
+-  backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
+-  /* One even hairline all round; the gradient above lights the top. */
+-  border: 1px solid rgba(255, 255, 255, 0.3);
++  background: #212121;
++  border: 1px solid #464646;
+   color: var(--text);
+   box-sizing: border-box;
+ }
+-
+ [data-shell="browser"] .glass {
+   box-shadow: 0 22px 60px rgba(8, 10, 30, 0.38);
+ }
+@@ -56,20 +49,21 @@ body {
+ }
+ 
+ /* Fixed widths: the window only ever changes height, so it never jumps sideways. */
++.pill, .orb.edge { width: min(536px, var(--bar-max, 96vw)); }
+ .pill {
+   box-sizing: border-box;
+-  width: 640px;
+   border-radius: var(--radius);
+-  min-height: 48px;
++  min-height: 50px;
+   animation: drop 220ms ease-out;
+ }
+ 
+ .pill-row {
++  border-radius: var(--radius);
+   display: flex;
+   align-items: center;
+   gap: 10px;
+-  height: 46px;
+-  padding: 0 8px 0 12px;
++  min-height: 32px;
++  padding: 10px 12px 10px 16px;
+ }
+ 
+ /* Six dots that say the bar can be dragged; any empty part of it drags too. */
+@@ -78,7 +72,7 @@ body {
+   width: 8px;
+   height: 14px;
+   margin-right: -2px;
+-  background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
++  background: radial-gradient(circle, rgba(255, 255, 255, 0.32) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
+   cursor: grab;
+ }
+ [data-movable="false"] .grip { display: none; }
+@@ -89,22 +83,89 @@ body {
+   border-radius: 50%;
+   flex: none;
+   background: var(--blue);
+-  box-shadow: 0 0 10px currentColor;
++
+ }
+-.dot[data-tone="blue"] { background: var(--blue); color: var(--blue); animation: breathe 1.6s ease-in-out infinite; }
++.dot[data-tone="blue"] { background: var(--blue); color: var(--blue); }
+ .dot[data-tone="amber"] { background: var(--amber); color: var(--amber); }
+ .dot[data-tone="green"] { background: var(--green); color: var(--green); }
+ .dot[data-tone="red"] { background: var(--red); color: var(--red); }
+ 
++.copy { display: flex; align-items: center; flex: 1; min-width: 0; min-height: 32px; }
++.copy:has(.field:not([hidden])) { cursor: text; }
++.copy:has(.field:not([hidden]):is(:focus, :not(:placeholder-shown))) :is(.headline, .status) { display: none; }
++.copy .field:placeholder-shown:not(:focus) { width: 0; flex: none; opacity: 0; padding: 0; }
++.copy .field { min-width: 0; height: 32px; padding: 0; font-size: 14px; }
++.copy:has(.field:not([hidden])):hover :is(.status, .headline) { color: #8be6c8; }
++.copy .field:focus { caret-color: var(--blue); }
++.headline { display: block; font-size: 14px; font-weight: 600; line-height: 20px; }
++.title, .panel-body {
++  box-sizing: border-box;
++  margin: 4px 12px 0;
++  padding: 12px 16px;
++  background: #262626;
++  border: 1px solid #424242;
++  border-radius: 14px;
++}
+ .title {
+-  flex: 1;
+-  min-width: 0;
+-  font-size: 15px;
+-  font-weight: 500;
+-  white-space: nowrap;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
++  user-select: text;
++  font-size: 13px;
++  color: #d4d4d4;
++  line-height: 19px;
++  white-space: pre-wrap;
++  font-weight: 400;
++  overflow-wrap: anywhere;
++  max-height: 100px;
++  overflow-y: auto;
++  scrollbar-width: thin;
++  scrollbar-color: #777 transparent;
++}
++.pill .meta { max-width: 25%; overflow: hidden; text-overflow: ellipsis; }
++.glass .btn.pin[aria-pressed="true"] { color: #121212; background: #fafafa; }
++.pill .actions { gap: 6px; }
++.pill .btn.icon { background: #303030; border-color: transparent; }
++.pill .btn.icon:hover { background: #444; }
++.pill .btn.icon .glyph { width: 14px; height: 14px; }
++.pill .tag { max-width: 22%; overflow-wrap: anywhere; }
++#root[data-quiet] :is(.title, .answer, .detail, .pill .meta) { display: none; }
++[data-view="bar"] #root[hidden] { display: none; }
++[data-view="bar"] .answer { font-size: 13px; color: #ddd; }
++.orb {
++  display: block;
++  box-sizing: border-box;
++  width: 84px;
++  height: 84px;
++  border: 6px solid transparent;
++  border-radius: 50%;
++  background: #212121 padding-box;
++  box-shadow: inset 0 0 0 1px #555;
++  padding: 5px;
++  cursor: pointer;
++  animation: arrive 220ms ease-out;
+ }
++.orb.edge {
++  height: 5px;
++  border: 0;
++  padding: 0;
++  border-radius: 0 0 5px 5px;
++  background: #272727;
++  box-shadow: inset 0 -1px 0 #8888;
++}
++.orb.edge img { display: none; }
++.orb[hidden] { display: none; }
++.orb img { display: block; width: 100%; height: 100%; transform: translateY(-7px); clip-path: circle(49% at 50% 60%); }
++.orb:hover { background-color: #303030; }
++.orb:focus-visible { outline: 2px solid var(--blue); outline-offset: -7px; }
++@keyframes arrive { from { opacity: 0; } }
++@media (prefers-reduced-motion: reduce) {
++  .orb, .orb img, #root .pill, #root .panel { animation: none; transition: none; }
++}
++.pill .btn { background: transparent; border-color: #575757; }
++.pill .btn:hover { background: #383838; }
++.pill .btn.primary { color: #171717; background: #fafafa; border-color: transparent; }
++.pill .btn.primary:hover { background: #e3e3e3; }
++.glass .btn { cursor: pointer; }
++.glass .btn:disabled { cursor: default; }
++.glass .btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+ .actions { display: inline-flex; gap: 8px; flex: none; }
+ .actions:empty { display: none; }
+ 
+@@ -156,6 +217,12 @@ body {
+   border-radius: 5px;
+   color: var(--meta);
+ }
++.glass .key-hint[data-symbols] { font-size: 0; display: inline-flex; align-items: center; }
++.glass .key-hint[data-symbols]::after {
++  content: attr(data-symbols);
++  font: 12px/18px "Segoe UI Symbol", "Segoe UI", sans-serif;
++  white-space: nowrap;
++}
+ .btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
+ .btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
+ .segment .key-hint { font-size: 10px; margin-left: 5px; }
+@@ -163,27 +230,25 @@ body {
+ /* the panel: input on top, then the conversation, the steps and the answer */
+ .panel {
+   box-sizing: border-box;
+-  width: 680px;
+-  border-radius: var(--radius);
+-  padding: 8px;
++  width: min(680px, var(--bar-max, 96vw));
+   animation: drop 220ms ease-out;
+ }
++.panel-controls { border-radius: var(--radius); padding: 9px 12px; }
+ [hidden] { display: none !important; }
+ /* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
+-.panel-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 8px 10px; }
++.panel-head { display: flex; align-items: center; gap: 7px; padding: 0 0 0 5px; }
+ .panel-head .status { flex: 1; font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
+ .panel-head .btn.icon { width: 26px; height: 26px; }
+-.panel-head .btn:not(.icon) { height: 26px; padding: 0 9px; font-size: 12px; color: var(--meta); background: transparent; border-color: transparent; }
+-.panel-head .btn:not(.icon):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
++.panel-head .btn.primary { height: 28px; padding: 0 13px; font-size: 12px; }
++.panel-head .btn.primary:hover { background: #dedede; }
+ .field:disabled { opacity: 0.55; }
+ 
+ .panel-body {
+   /* Set from the screen's height at start-up, so a long answer gets most of the screen. */
+   max-height: var(--body-max, 560px);
+   overflow-y: auto;
+-  margin-top: 8px;
+ }
+-.panel-body:has(> :not([hidden])) { border-top: 1px solid rgba(255, 255, 255, 0.14); }
++.panel-body:not(:has(> :not([hidden]))) { display: none; }
+ 
+ .turns { list-style: none; margin: 0; padding: 8px 0 0 10px; }
+ .turns li { display: flex; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+@@ -304,17 +369,22 @@ body {
+ .mic[aria-pressed="true"] { color: var(--red); border-color: rgba(255, 143, 134, 0.6); }
+ .mic[aria-pressed="false"] { color: var(--meta); }
+ 
+-.mode-row { gap: 12px; }
+-.mode-hint { font-size: 13px; color: var(--meta); }
++.panel .mode-row { flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; }
++.mode-hint { flex: 1 1 200px; font-size: 12px; line-height: 16px; color: var(--meta); }
+ .voice-note { margin: 0; font-size: 13px; color: var(--meta); }
+ .modes {
+   display: flex;
++  flex: none;
++  white-space: nowrap;
+   background: rgba(0, 0, 0, 0.16);
+   border-radius: 14px;
+   padding: 3px;
+   width: max-content;
+ }
+ .segment {
++  display: inline-flex;
++  align-items: center;
++  vertical-align: middle;
+   font: inherit;
+   font-size: 12px;
+   font-weight: 500;
+@@ -403,44 +473,49 @@ body {
+ }
+ 
+ /* ---- the settings window -------------------------------------------------- */
++[data-view="settings"], [data-view="welcome"] { color-scheme: dark; }
+ [data-view="settings"] body {
+   overflow: auto;
+-  background: #f5f6f8;
+-  color: #1c1e24;
++  background: #212121;
++  color: #f5f5f5;
+   user-select: text;
+   -webkit-user-select: text;
+ }
+-[data-view="settings"] { color: #1c1e24; }
++[data-view="settings"] { color: #f5f5f5; }
+ .settings { display: grid; grid-template-columns: 200px 1fr; min-height: 100vh; }
+-.settings nav { background: #eceef2; padding: 20px 10px; display: flex; flex-direction: column; gap: 2px; }
++.settings nav { background: #171717; padding: 20px 10px; display: flex; flex-direction: column; gap: 2px; }
+ .settings .brand { display: flex; align-items: center; gap: 9px; padding: 0 12px 16px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
+ .settings .brand img { width: 28px; height: 28px; border-radius: 7px; flex: none; }
+-.nav-item { font: inherit; font-size: 13px; text-align: left; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: #1c1e24; }
+-.nav-item[aria-current="page"] { background: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
++.nav-item { font: inherit; font-size: 13px; text-align: left; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: #f5f5f5; }
++.nav-item[aria-current="page"] { background: #303030; font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+ .pane { padding: 28px 36px; max-width: 620px; }
+ .pane h1 { font-size: 20px; margin: 0 0 18px; }
+ .pane p { font-size: 13px; line-height: 1.5; }
+-.field-row { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 4px 14px; padding: 9px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
++.field-row { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 4px 14px; padding: 9px 0; border-bottom: 1px solid #393939; font-size: 13px; }
+ .field-row .hint { grid-column: 2; }
+-.field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
++.field-row[hidden] { display: none; }
++.timing { display: flex; align-items: center; gap: 12px; min-width: 0; }
++.timing input { flex: 1; min-width: 60px; margin: 0; accent-color: #91caff; }
++.timing-value { width: 62px; text-align: right; font-variant-numeric: tabular-nums; }
++.field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #555; border-radius: 7px; background: #303030; }
+ .field-row input[type="checkbox"], .field-row input[type="radio"] { justify-self: start; }
+-.hint { font-size: 12px; color: #6b7080; }
+-.pane .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; margin-top: 16px; }
++.hint { font-size: 12px; color: #b4b4b4; }
++.pane .btn { color: #f5f5f5; background: #303030; border-color: #555; margin-top: 16px; }
+ .pane .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
+ .shortcut-row { grid-template-columns: 220px auto 1fr; }
+ .shortcut-row .btn { margin-top: 0; justify-self: start; min-width: 96px; }
+ .shortcut-row .hint { grid-column: 2 / -1; }
+-.pane .btn.link { border-color: transparent; background: none; color: #1f6feb; min-width: 0; }
+-.alert { color: #b42318; font-weight: 500; }
+-.ok { color: #1a7f37; }
+-.warn { color: #9a6700; }
++.pane .btn.link { border-color: transparent; background: none; color: #95bfff; min-width: 0; }
++.alert { color: #ff948e; font-weight: 500; }
++.ok { color: #71dfab; }
++.warn { color: #ffcf79; }
+ .checklist li { margin: 8px 0; font-size: 13px; }
+ .history { list-style: none; padding: 0; margin: 0; }
+-.history li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
+-.history .summary, .history .meta { color: #6b7080; grid-column: 1; }
++.history li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid #393939; font-size: 13px; }
++.history .summary, .history .meta { color: #b4b4b4; grid-column: 1; }
+ .history .meta { font-size: 12px; }
+-.history .when { color: #6b7080; grid-row: 1; grid-column: 2; font-size: 12px; }
+-.history li[data-outcome="failed"] .summary { color: #b42318; }
++.history .when { color: #b4b4b4; grid-row: 1; grid-column: 2; font-size: 12px; }
++.history li[data-outcome="failed"] .summary { color: #ff948e; }
+ 
+ @keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+ @keyframes breathe { 50% { opacity: 0.45; } }
+@@ -456,23 +531,23 @@ body {
+ }
+ 
+ /* ---- the welcome window --------------------------------------------------- */
+-[data-view="welcome"] body { overflow: hidden; background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
+-[data-view="welcome"] { color: #1c1e24; }
++[data-view="welcome"] body { overflow: hidden; background: #212121; color: #f5f5f5; user-select: text; -webkit-user-select: text; }
++[data-view="welcome"] { color: #f5f5f5; }
+ .welcome { padding: 32px 36px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
+ .welcome h1 { font-size: 22px; letter-spacing: -0.3px; margin: 10px 0 6px; }
+-.welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #3d4250; }
+-.welcome .progress { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #6b7080; }
++.welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #ddd; }
++.welcome .progress { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #b4b4b4; }
+ .welcome .dots { display: inline-flex; gap: 4px; }
+ .welcome .dot { width: 16px; height: 3px; border-radius: 2px; background: #d5d8de; }
+ .welcome .dot.past { background: rgba(31, 111, 235, 0.45); }
+ .welcome .dot.on { background: #1f6feb; }
+ .welcome .actions { display: flex; gap: 10px; margin: 14px 0 4px; }
+-.welcome .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; }
++.welcome .btn { color: #f5f5f5; background: #303030; border-color: #555; }
+ .welcome .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
+ .welcome .btn:disabled { opacity: 0.5; }
+-.welcome .status { display: flex; align-items: center; gap: 8px; color: #6b7080; }
+-.welcome .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #cfd3da; border-top-color: #1f6feb; animation: spin 0.9s linear infinite; }
++.welcome .status { display: flex; align-items: center; gap: 8px; color: #b4b4b4; }
++.welcome .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #555; border-top-color: #95bfff; animation: spin 0.9s linear infinite; }
+ .welcome .key-row { display: flex; gap: 8px; margin-top: 10px; }
+-.welcome .key-row input { flex: 1; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
+-.welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
++.welcome .key-row input { flex: 1; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #555; border-radius: 7px; background: #303030; }
++.welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #555; border-bottom-width: 2px; border-radius: 5px; background: #303030; }
+ @keyframes spin { to { transform: rotate(360deg); } }
+diff --git a/src/ui/controller.ts b/src/ui/controller.ts
+index 980d471..c129809 100644
+--- a/src/ui/controller.ts
++++ b/src/ui/controller.ts
+@@ -45,12 +45,14 @@ export class Controller {
+     switch (intent.type) {
+       case "open":
+         return this.apply({ type: "ui/open" });
++      case "collapse":
++        return this.apply({ type: "ui/close", compact: true });
+       case "close":
+         return this.apply({ type: "ui/close" });
+       case "submit":
+-        return this.submit(intent.text, false);
++        return this.submit(intent.text, false, intent.openClawAuto);
+       case "drive":
+-        return this.submit(intent.text, true);
++        return this.submit(intent.text, true, intent.openClawAuto);
+       case "stop":
+         return this.stop();
+       case "pause":
+@@ -98,29 +100,33 @@ export class Controller {
+   }
+ 
+   /** A driven task's steps come from another agent through MCP; openSkydive's own agent runs none of them. */
+-  private submit(text: string, driven: boolean): void {
++  private submit(text: string, driven: boolean, openClawAuto = false): void {
+     const before = this.state;
+     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock() });
+-    const { task, request, followUp, mode } = this.state;
++    const { task, request, followUp } = this.state;
++    const mode = openClawAuto ? "auto" : this.state.mode;
+     if (this.state === before) return;
+     // A request taken without a task is one Private mode held back until an app is picked.
+     if (task === null) return this.deps.openPane("privacy");
+-    if (followUp && mode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode });
++    const wireMode = mode === "auto" ? "act" : mode;
++    const options = mode === "auto" ? { auto: true as const } : {};
++    if (followUp && wireMode !== this.agentMode) this.deps.transport.send({ type: "set_mode", mode: wireMode });
+     this.deps.transport.send(
+       driven
+-        ? { type: "drive", task, text: request, mode }
++        ? { type: "drive", task, text: request, mode: wireMode, ...options }
+         : followUp
+           ? {
+               type: "follow_up",
+               task,
+               text: request,
++              ...options,
+               previous_request: before.request,
+               previous_summary: before.message,
+               ui: [...OVERLAY_UI],
+             }
+-          : { type: "start", task, text: request, mode, ui: [...OVERLAY_UI] },
++          : { type: "start", task, text: request, mode: wireMode, ...options, ui: [...OVERLAY_UI] },
+     );
+-    this.agentMode = mode;
++    this.agentMode = wireMode;
+   }
+ 
+   private stop(): void {
+diff --git a/src/ui/floatingView.ts b/src/ui/floatingView.ts
+new file mode 100644
+index 0000000..c3c8ce6
+--- /dev/null
++++ b/src/ui/floatingView.ts
+@@ -0,0 +1,167 @@
++import { isRunning, type OverlayState } from "../core/overlayState";
++import { delay } from "../core/overlayTiming";
++import { icon } from "./icons";
++import { el } from "./dom";
++import type { Invoker } from "./shellSync";
++
++/** The view stays mounted so a collapsed prompt keeps its draft and the last answer. */
++export function floatingView(root: HTMLElement, shell: Invoker, open: () => void) {
++  const picture = el("img", { alt: "", draggable: "false" });
++  const orb = el("button", { type: "button", class: "orb", title: "Open openSkydive", "aria-label": "Open openSkydive" }, [picture]);
++  const syncPicture = () => {
++    if (orb.hidden || orb.classList.contains("edge")) picture.removeAttribute("src");
++    else if (!picture.hasAttribute("src")) picture.setAttribute("src", "/mascot/glide-sitting.svg");
++  };
++  const setEdge = (enabled: boolean) => {
++    orb.classList.toggle("edge", enabled);
++    syncPicture();
++  };
++  setEdge(localStorage.getItem("idleEdge") === "true");
++  let hoverDelay = delay("hoverDelayMs");
++  let idleSeconds = delay("idleSeconds");
++  let hoverTimer = 0;
++  const cancelHover = () => {
++    window.clearTimeout(hoverTimer);
++    hoverTimer = 0;
++  };
++  root.after(orb);
++  const host = document.documentElement;
++  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
++  let phase: OverlayState["phase"] = "idle";
++  let last = "";
++  let hovered = false;
++  let outputTimer = 0;
++  let idleTimer = 0;
++  let showingOutput = false;
++  let pinned = localStorage.getItem("pinOverlay") === "true";
++  let active: boolean | undefined;
++  const syncActivity = () => {
++    const next = pinned || isRunning(phase);
++    if (active === next) return;
++    active = next;
++    void shell.invoke("overlay_activity", { active });
++  };
++  const pin = el("button", { type: "button", class: "btn icon pin", "aria-label": "Pin overlay" }, [icon("pin")]);
++  const displayPin = () => {
++    pin.setAttribute("aria-pressed", String(pinned));
++    pin.title = pinned ? "Unpin overlay" : "Pin overlay";
++  };
++  displayPin();
++  pin.onclick = () => {
++    pinned = !pinned;
++    localStorage.setItem("pinOverlay", String(pinned));
++    displayPin();
++    syncActivity();
++    pin.blur();
++    schedule();
++  };
++  const compact = (value: boolean): void => {
++    cancelHover();
++    host.dataset["orb"] = String(value);
++    orb.hidden = !value;
++    syncPicture();
++    root.hidden = value;
++  };
++  const schedule = (): void => {
++    window.clearTimeout(idleTimer);
++    if (pinned || showingOutput || isRunning(phase) || hovered || !orb.hidden) return;
++    if (document.hasFocus() && root.contains(document.activeElement)) return;
++    idleTimer = window.setTimeout(() => compact(true), idleSeconds * 1000);
++  };
++  const pointer = (inside: boolean): void => {
++    hovered = inside;
++    schedule();
++  };
++  // A stationary pointer must not reopen the bar when it docks beneath it.
++  let lastHover: string | undefined;
++  window.addEventListener("storage", (event) => {
++    if (event.key === "idleSeconds") {
++      idleSeconds = delay("idleSeconds", event.newValue);
++      schedule();
++    }
++    if (event.key === "idleEdge" || event.key === "hoverDelayMs") {
++      cancelHover();
++      lastHover = undefined;
++      if (event.key === "idleEdge") setEdge(event.newValue === "true");
++      else hoverDelay = delay("hoverDelayMs", event.newValue);
++    }
++  });
++  const revealEdge = (event: PointerEvent) => {
++    if (orb.hidden || !orb.classList.contains("edge")) return;
++    const point = `${event.screenX},${event.screenY}`;
++    if (lastHover === point) return;
++    lastHover = point;
++    if (hoverTimer) return;
++    const reveal = () => {
++      compact(false);
++      last = "";
++      open();
++      pointer(root.matches(":hover"));
++    };
++    if (hoverDelay === 0) reveal();
++    else hoverTimer = window.setTimeout(reveal, hoverDelay);
++  };
++  orb.addEventListener("pointerenter", revealEdge);
++  orb.addEventListener("pointermove", revealEdge);
++  orb.addEventListener("pointerleave", () => {
++    cancelHover();
++    if (!orb.hidden) lastHover = undefined;
++  });
++  root.addEventListener("pointermove", () => { lastHover = undefined; });
++  for (const target of [root, orb]) {
++    target.addEventListener("pointerenter", () => { if (!target.hidden) pointer(true); });
++    target.addEventListener("pointerleave", () => pointer(false));
++    target.addEventListener("contextmenu", (event) => {
++      event.preventDefault();
++      void shell.invoke("overlay_menu");
++    });
++  }
++  const syncMotion = () => void shell.invoke("overlay_motion", { reduced: motion.matches });
++  motion.addEventListener("change", syncMotion);
++  syncMotion();
++  window.addEventListener("blur", schedule);
++  window.addEventListener("focus", schedule);
++  root.addEventListener("focusin", schedule);
++  root.addEventListener("focusout", () => queueMicrotask(schedule));
++  root.addEventListener("keydown", schedule);
++  orb.onclick = (event) => {
++    compact(false);
++    last = "";
++    if (!isRunning(phase)) open();
++    void shell.invoke("take_focus");
++    if (event.detail === 0) root.querySelector<HTMLElement>("textarea, input:not([hidden])")?.focus();
++    schedule();
++  };
++  pointer(false);
++  return (state: OverlayState): void => {
++    const changed = phase !== state.phase;
++    phase = state.phase;
++    syncActivity();
++    if (phase === "idle") {
++      window.clearTimeout(outputTimer);
++      window.clearTimeout(idleTimer);
++      showingOutput = false;
++      last = "";
++      compact(true);
++      return;
++    }
++    const row = root.querySelector(".panel-head, .pill-row");
++    if (row && pin.parentElement !== row) row.insertBefore(pin, row.querySelector(".actions, button"));
++    const key = JSON.stringify([phase, state.view, state.message, state.step?.title, state.handsNotice]);
++    if (key === last) return;
++    last = key;
++    compact(false);
++    window.clearTimeout(outputTimer);
++    delete root.dataset["quiet"];
++    showingOutput = ["done", "failed", "working", "undone"].includes(phase) && !state.hands && !state.handsNotice;
++    if (showingOutput) {
++      outputTimer = window.setTimeout(() => {
++        showingOutput = false;
++        root.dataset["quiet"] = "true";
++        schedule();
++      }, 5000);
++    }
++    if (changed) pointer(root.matches(":hover"));
++    schedule();
++  };
++}
+diff --git a/src/ui/icons.ts b/src/ui/icons.ts
+index 93cc1f3..f326780 100644
+--- a/src/ui/icons.ts
++++ b/src/ui/icons.ts
+@@ -1,7 +1,15 @@
+ /** Button icons as SVG paths on a 12 px grid, so they sit centred where a font character would sit on its baseline. */
+-export type IconName = "expand" | "collapse" | "dismiss" | "mic";
++export type IconName = "book" | "gear" | "pin" | "expand" | "collapse" | "dismiss" | "mic" | "reply" | "pause" | "stop" | "retry" | "play";
+ 
+ const PATHS: Record<IconName, string> = {
++  book: "M6 3Q4 1 1 2v7q3-1 5 1 2-2 5-1V2Q8 1 6 3v7",
++  gear: "M6 1v1M6 10v1M1 6h1M10 6h1M2.5 2.5l.7.7m5.6 5.6.7.7M2.5 9.5l.7-.7m5.6-5.6.7-.7M10 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0M7 6a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
++  pin: "M5 1.5l5.5 5.5M6 2.5 3.5 5H2l5 5V8.5L9.5 6M4.5 7.5l-3 3",
++  reply: "M4.5 2 1.5 5l3 3M2 5h5a3 3 0 0 1 3 3v2",
++  pause: "M4 2.5v7M8 2.5v7",
++  stop: "M3 3h6v6H3Z",
++  retry: "M2 2v3h3M2 5a4 4 0 1 1 1 4",
++  play: "M3.5 2 10 6l-6.5 4Z",
+   expand: "M2.5 4.5 6 8l3.5-3.5",
+   collapse: "M2.5 7.5 6 4l3.5 3.5",
+   dismiss: "M3 3l6 6M9 3 3 9",
+diff --git a/src/ui/view.ts b/src/ui/view.ts
+index fe70078..c79db08 100644
+--- a/src/ui/view.ts
++++ b/src/ui/view.ts
+@@ -97,19 +97,20 @@ interface ButtonSpec {
+   key?: keyof KeyLabels;
+ }
+ 
+-const MODES: { mode: Mode; label: string; hint: string; key: keyof KeyLabels }[] = [
++const MODES: { mode: Mode; label: string; hint: string; key?: keyof KeyLabels }[] = [
+   { mode: "act", label: "Act", hint: "It clicks and types for you.", key: "modeAct" },
+   { mode: "dry", label: "Dry run", hint: "It plans every step and shows them, but touches nothing.", key: "modeDry" },
+   { mode: "guide", label: "Guide", hint: "It points at where to click, and you do the clicking.", key: "modeGuide" },
++  { mode: "auto", label: "Auto", hint: "Runs without approval, including sensitive actions.", key: "modeAuto" },
+ ];
+ 
+ const EXPAND: ButtonSpec = { label: "Expand", intent: { type: "open" }, icon: "expand", key: "toggle" };
+-const PAUSE: ButtonSpec = { label: "Pause", intent: { type: "pause" }, key: "pause" };
+-const STOP: ButtonSpec = { label: "Stop", intent: { type: "stop" }, key: "stop" };
+-const RESUME: ButtonSpec = { label: "Resume", intent: { type: "resume" }, primary: true, key: "pause" };
++const PAUSE: ButtonSpec = { label: "Pause", icon: "pause", intent: { type: "pause" }, key: "pause" };
++const STOP: ButtonSpec = { label: "Stop", icon: "stop", intent: { type: "stop" }, key: "stop" };
++const RESUME: ButtonSpec = { label: "Resume", icon: "play", intent: { type: "resume" }, primary: true, key: "pause" };
+ const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, icon: "dismiss" };
+-const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
+-const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
++const RETRY: ButtonSpec = { label: "Retry", icon: "retry", intent: { type: "retry" }, key: "rerun" };
++const FOLLOW_UP: ButtonSpec = { label: "Follow up", icon: "reply", intent: { type: "open" }, key: "toggle" };
+ 
+ const TONES: Record<Phase, Tone> = {
+   idle: "blue",
+@@ -165,6 +166,9 @@ function setHint(button: HTMLElement, hint: string): void {
+     button.append(cap);
+   }
+   setText(cap, hint);
++  cap.title = hint;
++  const symbols: Record<string, string> = { Shift: "⇧", Space: "␣", Enter: "↵", Backspace: "⌫", Super: "⊞", Win: "⊞", Cmd: "⊞", Ctrl: "⌘", Alt: "⎇" };
++  cap.dataset["symbols"] = hint.split("+").map((key) => symbols[key] ?? key).join(" ");
+ }
+ 
+ const hintOf = (spec: ButtonSpec, labels: KeyLabels): string => (spec.key === undefined ? "" : labels[spec.key]);
+@@ -174,6 +178,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
+   if (spec.icon !== undefined) attrs["aria-label"] = spec.label;
+   const button = el("button", attrs, [spec.icon === undefined ? spec.label : icon(spec.icon)]);
+   if (spec.icon !== undefined) button.classList.add("icon");
++  if (spec.icon !== undefined) button.title = hint ? spec.label + " (" + hint + ")" : spec.label;
+   setHint(button, hint);
+   button.addEventListener("click", () => emit(spec.intent));
+   return button;
+@@ -423,7 +428,7 @@ class AskBlock {
+   }
+ }
+ 
+-const firstLine = (text: string): string => text.split("\n")[0] ?? "";
++
+ 
+ function guideMeta(state: OverlayState): string {
+   const guide = state.guide;
+@@ -486,6 +491,7 @@ function phaseLine(state: OverlayState): PillLine {
+   switch (state.phase) {
+     case "idle":
+     case "prompt":
++      return { title: "Ready", meta: "", tag: "", buttons: [EXPAND, DISMISS] };
+     case "thinking":
+       return { title: "Thinking", meta: "", tag: "", buttons: [EXPAND, STOP] };
+     case "working":
+@@ -506,17 +512,19 @@ function phaseLine(state: OverlayState): PillLine {
+     case "undone":
+       return { title: state.message, meta: "Undone", tag: "", buttons: [EXPAND, STOP] };
+     case "done":
+-      return { title: firstLine(state.message), meta: "", tag: "", buttons: [FOLLOW_UP, DISMISS] };
++      return { title: state.message, meta: "", tag: "", buttons: [FOLLOW_UP, DISMISS] };
+     case "failed":
+-      return { title: firstLine(state.message), meta: state.detail, tag: "", buttons: [RETRY, EXPAND, DISMISS] };
++      return { title: state.message, meta: state.detail, tag: "", buttons: [RETRY, EXPAND, DISMISS] };
+   }
+ }
+ 
+-/** One steady line at a fixed width: it is built once and only its words change. */
++/** The status and its current message share one stable set of controls. */
+ class Pill {
+   readonly node: HTMLElement;
++  readonly input = el("input", { type: "text", class: "field", "aria-label": "Request", "data-part": "input", autocomplete: "off" });
+   private readonly row: HTMLElement;
+   private readonly dot: HTMLElement;
++  private readonly heading = el("strong", { class: "headline" });
+   private readonly title: HTMLElement;
+   private readonly tag: Optional;
+   private readonly meta: Optional;
+@@ -524,21 +532,30 @@ class Pill {
+ 
+   constructor(emit: Emit) {
+     this.dot = el("span", { class: "dot" });
+-    this.title = el("span", { class: "title", "data-part": "title" });
++    this.title = el("p", { class: "title", "data-part": "title" });
+     this.buttons = new ButtonRow(emit, "actions");
+     const grip = el("span", { class: "grip", "aria-hidden": "true" });
+-    this.row = el("div", { class: "pill-row" }, [grip, this.dot, this.title, this.buttons.node]);
+-    this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
++    const copy = el("label", { class: "copy" }, [this.heading, this.input]);
++    this.input.addEventListener("keydown", (event) => {
++      if (event.key === "Enter" && !event.isComposing) emit({ type: "submit", text: this.input.value });
++    });
++    this.row = el("div", { class: "glass pill-row" }, [grip, this.dot, copy, this.buttons.node]);
++    this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => copy);
+     this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.buttons.node);
+-    this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
++    this.node = el("div", { class: "pill", "data-part": "pill", role: "status" }, [this.row, this.title]);
+   }
+ 
+-  /** The pill never has the keyboard, so it shows only the keys that work from any app. */
++  /** Only advertise global shortcuts in the compact bar. */
+   update(state: OverlayState, labels: KeyLabels): void {
+     const line = withSharing(pillLine(state), state);
++    setShown(this.input, TAKES_REQUEST.includes(state.phase));
++    setAttr(this.input, "placeholder", state.phase === "prompt" ? "Ask Skydive" : "Follow up");
+     setAttr(this.dot, "data-tone", TONES[state.phase]);
++    const heading = state.phase === "confirm" ? "Approval needed" : STATUS[state.phase];
++    setText(this.heading, state.phase === "prompt" && state.mode === "auto" ? "Auto" : heading);
+     setText(this.title, line.title);
+     setAttr(this.title, "title", line.title);
++    setShown(this.title, !!line.title && line.title !== heading && state.phase !== "prompt");
+     this.tag.update(line.tag);
+     this.meta.update(line.meta);
+     this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+@@ -563,7 +580,7 @@ class Panel {
+   private readonly status: HTMLElement;
+   /** Buttons built once, whose key caps follow the bindings. */
+   private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
+-  private readonly input: HTMLInputElement;
++  readonly input: HTMLInputElement;
+   private readonly mic: HTMLButtonElement;
+   private readonly run: HTMLButtonElement;
+   private readonly modesRow: HTMLElement;
+@@ -621,17 +638,17 @@ class Panel {
+       this.hinted.push([button, spec.key]);
+       return button;
+     };
++    this.input = el("input", { type: "text", class: "field", "aria-label": "Request", "data-part": "input", autocomplete: "off", spellcheck: "false" });
+     const head = el("div", { class: "panel-head" }, [
+       this.dot,
+-      this.status,
+-      headButton({ label: "History", intent: { type: "openPane", pane: "history" }, key: "history" }),
+-      headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
+-      headButton({ label: "Collapse", intent: { type: "close" }, icon: "collapse", key: "toggle" }),
++      el("label", { class: "copy" }, [this.status, this.input]),
++      headButton({ label: "History", icon: "book", intent: { type: "openPane", pane: "history" }, key: "history" }),
++      headButton({ label: "Settings", icon: "gear", intent: { type: "openPane", pane: "models" }, key: "settings" }),
++      headButton({ label: "Collapse", intent: { type: "collapse" }, icon: "collapse", key: "toggle" }),
+     ]);
+ 
+-    this.input = el("input", { type: "text", class: "field", "data-part": "input", autocomplete: "off", spellcheck: "false" });
+     this.input.addEventListener("keydown", (event) => {
+-      if (event.key === "Enter") emit({ type: "submit", text: this.input.value });
++      if (event.key === "Enter" && !event.isComposing) emit({ type: "submit", text: this.input.value });
+       if (event.key === "Escape") emit({ type: "close" });
+     });
+     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
+@@ -640,11 +657,12 @@ class Panel {
+     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
+     this.run = el("button", { type: "button", class: "btn primary" }, ["Run"]);
+     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
++    head.append(this.mic, this.run);
+     const segments = MODES.map(({ mode, label, hint, key }) => {
+       const button = el("button", { type: "button", class: "segment", title: hint }, [label]);
+       button.addEventListener("click", () => emit({ type: "setMode", mode }));
+       this.modes.set(mode, button);
+-      this.hinted.push([button, key]);
++      if (key) this.hinted.push([button, key]);
+       return button;
+     });
+     this.modeHint = el("span", { class: "mode-hint", "data-part": "mode-hint" });
+@@ -700,7 +718,7 @@ class Panel {
+       this.ask,
+       this.result,
+     ]);
+-    const body = el("div", { class: "panel-body", "data-part": "panel-body" }, [this.turns, this.now]);
++    const body = el("div", { class: "glass panel-body", "data-part": "panel-body" }, [this.turns, this.now]);
+     this.body = body;
+     this.seenParts = new SeenParts(
+       body,
+@@ -711,18 +729,15 @@ class Panel {
+     );
+     body.addEventListener("scroll", () => this.updateScrollHint(), { passive: true });
+ 
+-    this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
+-      head,
+-      el("div", { class: "row" }, [this.mic, this.input, this.run]),
+-      this.voiceNote,
+-      this.modesRow,
++    this.node = el("div", { class: "panel", "data-part": "panel" }, [
++      el("div", { class: "glass panel-controls" }, [head, this.modesRow, this.voiceNote]),
+       body,
+     ]);
+   }
+ 
+   update(state: OverlayState, labels: KeyLabels): void {
+     setAttr(this.dot, "data-tone", TONES[state.phase]);
+-    setText(this.status, STATUS[state.phase]);
++    setText(this.status, state.phase === "confirm" ? "Approval needed" : STATUS[state.phase]);
+     // A mic that cannot listen carries no key cap.
+     for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
+     this.last = state;
+@@ -748,6 +763,9 @@ class Panel {
+     if (TAKES_REQUEST.includes(this.phase) && !takes) this.input.value = "";
+     const voice = this.voice.available;
+     setAttr(this.input, "placeholder", placeholder(state, voice));
++    setShown(this.input, takes);
++    setShown(this.mic, takes);
++    setShown(this.run, takes);
+     if (this.input.disabled === takes) this.input.disabled = !takes;
+     if (this.run.disabled === takes) this.run.disabled = !takes;
+     if (this.mic.disabled === voice) this.mic.disabled = !voice;
+@@ -1004,8 +1022,16 @@ export function createView(
+   let pill: Pill | null = null;
+   let panel: Panel | null = null;
+   let focused = false;
++  let draft = "";
++  let sourceDraft = "";
+ 
+   return (state) => {
++    if (!TAKES_REQUEST.includes(state.phase) || state.draft !== sourceDraft) {
++      draft = state.draft;
++      sourceDraft = state.draft;
++    } else {
++      draft = root.querySelector<HTMLInputElement>('[data-part="input"]')?.value ?? draft;
++    }
+     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
+     if (state.phase === "idle") {
+       if (root.firstChild !== null) root.replaceChildren();
+@@ -1013,15 +1039,17 @@ export function createView(
+       focused = false;
+       return;
+     }
+-    if (state.phase === "prompt" || state.view === "panel") {
++    if (state.view === "panel") {
+       panel ??= new Panel(emit, info, seeing);
+       if (root.firstChild !== panel.node) root.replaceChildren(panel.node);
+       panel.update(state, keys());
++      if (panel.input.value !== draft) panel.input.value = draft;
+       if (state.focused && !focused) panel.focus();
+     } else {
+       pill ??= new Pill(emit);
+       if (root.firstChild !== pill.node) root.replaceChildren(pill.node);
+       pill.update(state, keys());
++      if (pill.input.value !== draft) pill.input.value = draft;
+       panel?.dropPreview();
+     }
+     focused = state.focused;
+diff --git a/src/ui/voice.ts b/src/ui/voice.ts
+index 90c43bd..cdbf890 100644
+--- a/src/ui/voice.ts
++++ b/src/ui/voice.ts
+@@ -76,8 +76,8 @@ export class VoiceLink {
+     return this.heldText === null ? null : heldNote(this.heldText);
+   }
+ 
+-  update(state: OverlayState): void {
+-    const wanted = this.source.available && state.phase === "prompt" && state.micOn;
++  update(state: OverlayState, visible = true): void {
++    const wanted = visible && state.view === "panel" && this.source.available && state.phase === "prompt" && state.micOn;
+     if (wanted === this.listening) return;
+     this.listening = wanted;
+     this.heldText = null;
+@@ -138,6 +138,7 @@ export class WebSpeechSource implements SpeechSource {
+     recognition.interimResults = true;
+     recognition.lang = navigator.language;
+     recognition.onresult = (event) => {
++      if (this.recognition !== recognition) return;
+       let text = "";
+       let final = false;
+       for (let i = 0; i < event.results.length; i++) {
+diff --git a/tests/controller.test.ts b/tests/controller.test.ts
+index f052600..b4aa678 100644
+--- a/tests/controller.test.ts
++++ b/tests/controller.test.ts
+@@ -60,6 +60,19 @@ describe("Controller", () => {
+     expect(last().phase).toBe("idle");
+   });
+ 
++  it("applies Auto only to local requests and resets it on dismissal", () => {
++    controller.handle({ type: "open" });
++    controller.handle({ type: "setMode", mode: "auto" });
++    controller.handle({ type: "submit", text: "Open Calculator" });
++    expect(transport.sent[0]).toMatchObject({ mode: "act", auto: true });
++    expect(last().mode).toBe("auto");
++    controller.handle({ type: "stop" });
++    expect(last().mode).toBe("act");
++    controller.handle({ type: "setMode", mode: "auto" });
++    controller.handle({ type: "drive", text: "Read the display" });
++    expect(transport.sent.at(-1)).not.toHaveProperty("auto");
++  });
++
+   it("starts a task in the chosen mode", () => {
+     controller.handle({ type: "open" });
+     controller.handle({ type: "setMode", mode: "dry" });
+diff --git a/tests/floatingView.test.ts b/tests/floatingView.test.ts
+new file mode 100644
+index 0000000..3401052
+--- /dev/null
++++ b/tests/floatingView.test.ts
+@@ -0,0 +1,151 @@
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { initialState, type OverlayState } from "../src/core/overlayState";
++import { floatingView } from "../src/ui/floatingView";
++
++let render: (state: OverlayState) => void;
++let root: HTMLElement;
++let orb: HTMLButtonElement;
++
++beforeEach(() => {
++  vi.useFakeTimers();
++  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn() }));
++  root = document.createElement("div");
++  document.body.replaceChildren(root);
++  render = floatingView(root, { invoke: async () => {} }, () => {});
++  orb = document.querySelector(".orb")!;
++});
++
++afterEach(() => {
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
++});
++
++it("opens the edge on hover without taking focus and docks once after five seconds", () => {
++  render(initialState());
++  const hover = () => orb.dispatchEvent(new MouseEvent("pointerenter", { screenX: 450 }));
++  hover();
++  expect(root.hidden).toBe(true);
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "true" }));
++  expect(orb.classList.contains("edge")).toBe(true);
++  hover();
++  vi.advanceTimersByTime(349);
++  expect(root.hidden).toBe(true);
++  vi.advanceTimersByTime(1);
++  expect(root.hidden).toBe(false);
++  vi.advanceTimersByTime(4999);
++  expect(root.hidden).toBe(false);
++  vi.advanceTimersByTime(1);
++  expect(root.hidden).toBe(true);
++  hover();
++  expect(root.hidden).toBe(true);
++  orb.dispatchEvent(new Event("pointerleave"));
++  hover();
++  vi.advanceTimersByTime(350);
++  expect(root.hidden).toBe(false);
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "false" }));
++  expect(orb.classList.contains("edge")).toBe(false);
++});
++
++it("cancels brief edge hovers and accepts zero for both delays", () => {
++  render(initialState());
++  const set = (key: string, newValue: string) =>
++    window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
++  set("idleEdge", "true");
++  set("hoverDelayMs", "800");
++  orb.dispatchEvent(new MouseEvent("pointerenter"));
++  vi.advanceTimersByTime(799);
++  orb.dispatchEvent(new Event("pointerleave"));
++  vi.advanceTimersByTime(100);
++  expect(root.hidden).toBe(true);
++  set("hoverDelayMs", "0");
++  set("idleSeconds", "0");
++  orb.dispatchEvent(new MouseEvent("pointerenter"));
++  expect(root.hidden).toBe(false);
++  vi.advanceTimersByTime(1);
++  expect(root.hidden).toBe(true);
++});
++
++it("reschedules a visible prompt when the idle slider changes", () => {
++  render({ ...initialState(), phase: "prompt" });
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleSeconds", newValue: "10" }));
++  vi.advanceTimersByTime(9999);
++  expect(root.hidden).toBe(false);
++  vi.advanceTimersByTime(1);
++  expect(root.hidden).toBe(true);
++});
++
++it("keeps the output for five seconds then allows five more seconds before docking", () => {
++  const done = { ...initialState(), phase: "done", message: "Saved" } as const;
++  render(done);
++  vi.advanceTimersByTime(4999);
++  expect(root.dataset["quiet"]).toBeUndefined();
++  render({ ...done, elapsedMs: 5000 });
++  vi.advanceTimersByTime(1);
++  expect(root.dataset["quiet"]).toBe("true");
++  vi.advanceTimersByTime(4999);
++  expect(orb.hidden).toBe(true);
++  vi.advanceTimersByTime(1);
++  expect(orb.hidden).toBe(false);
++  orb.click();
++  expect(root.hidden).toBe(false);
++});
++
++it("keeps requests for approval visible and cancels an earlier idle timer", () => {
++  render({ ...initialState(), phase: "done" });
++  vi.advanceTimersByTime(8000);
++  render({ ...initialState(), phase: "confirm" });
++  vi.advanceTimersByTime(20000);
++  expect(orb.hidden).toBe(true);
++  expect(root.dataset["quiet"]).toBeUndefined();
++});
++
++it("waits for the pointer to leave before starting the idle countdown", () => {
++  render({ ...initialState(), phase: "prompt" });
++  root.dispatchEvent(new Event("pointerenter"));
++  vi.advanceTimersByTime(6000);
++  expect(orb.hidden).toBe(true);
++  root.dispatchEvent(new Event("pointerleave"));
++  vi.advanceTimersByTime(5000);
++  expect(orb.hidden).toBe(false);
++});
++
++it("keeps native app hiding suspended through approvals and pinned completion", () => {
++  const invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>) => {});
++  root.innerHTML = '<div class="pill-row"></div>';
++  const update = floatingView(root, { invoke }, () => {});
++  update(initialState());
++  update({ ...initialState(), phase: "working" });
++  update({ ...initialState(), phase: "confirm" });
++  const pin = root.querySelector<HTMLButtonElement>(".pin")!;
++  pin.click();
++  update({ ...initialState(), phase: "done" });
++  pin.click();
++  expect(invoke.mock.calls.filter(([cmd]) => cmd === "overlay_activity").map(([, args]) => args))
++    .toEqual([{ active: false }, { active: true }, { active: false }]);
++});
++
++it("keeps a pinned prompt visible until unpinned and idle for five seconds", () => {
++  root.innerHTML = '<div class="pill-row"></div>';
++  render({ ...initialState(), phase: "prompt" });
++  const pin = root.querySelector<HTMLButtonElement>(".pin")!;
++  pin.click();
++  vi.advanceTimersByTime(10000);
++  expect(orb.hidden).toBe(true);
++  expect(pin.getAttribute("aria-pressed")).toBe("true");
++  pin.click();
++  vi.advanceTimersByTime(4999);
++  expect(orb.hidden).toBe(true);
++  vi.advanceTimersByTime(1);
++  expect(orb.hidden).toBe(false);
++});
++
++it("does not run the animated launcher behind the edge strip or expanded bar", () => {
++  render(initialState());
++  expect(orb.querySelector("img")?.getAttribute("src")).toBe("/mascot/glide-sitting.svg");
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "true" }));
++  expect(orb.querySelector("img[src]")).toBeNull();
++  window.dispatchEvent(new StorageEvent("storage", { key: "idleEdge", newValue: "false" }));
++  expect(orb.querySelector("img")?.getAttribute("src")).toBe("/mascot/glide-sitting.svg");
++  orb.click();
++  expect(orb.querySelector("img[src]")).toBeNull();
++});
+diff --git a/tests/remoteRouter.test.ts b/tests/remoteRouter.test.ts
+index 74408a0..c262b03 100644
+--- a/tests/remoteRouter.test.ts
++++ b/tests/remoteRouter.test.ts
+@@ -7,6 +7,22 @@ const running = state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", tex
+ const done = reduce(running, { type: "done", task: "t1", summary: "ok", steps: 0 });
+ 
+ describe("routeRemote", () => {
++  it("forces Auto only for the authenticated OpenClaw task without setting the manual mode", () => {
++    for (const type of ["run_task", "drive"] as const) {
++      const request = { type, mode: "act", text: "Test", openClawAuto: true } as const;
++      expect(routeRemote(request, running)).toEqual([]);
++      expect(routeRemote(request, initialState({ mode: "guide" }))).toEqual([
++        { type: "dismiss" }, { type: "open" },
++        { type: type === "drive" ? "drive" : "submit", text: "Test", openClawAuto: true },
++      ]);
++    }
++  });
++
++  it("rejects remote requests to run without approval", () => {
++    expect(routeRemote({ type: "run_task", text: "Click", mode: "auto" }, initialState())).toEqual([]);
++    expect(routeRemote({ type: "set_mode", mode: "auto" }, initialState())).toEqual([]);
++  });
++
+   it("starts a fresh task in the asked mode when nothing runs", () => {
+     expect(routeRemote({ type: "run_task", text: "Export it", mode: "dry" }, initialState())).toEqual([
+       { type: "dismiss" },
+diff --git a/tests/settingsView.test.ts b/tests/settingsView.test.ts
+index ab65488..eeabb33 100644
+--- a/tests/settingsView.test.ts
++++ b/tests/settingsView.test.ts
+@@ -323,6 +323,25 @@ describe("api key", () => {
+ });
+ 
+ describe("appearance", () => {
++  it("persists Windows hover and idle timings including zero", async () => {
++    Object.assign(api, { platform: () => "windows" });
++    await open("appearance");
++    const slider = (label: string) => byLabel<HTMLInputElement>(label);
++    const hover = slider("Hover to expand");
++    const idle = slider("Minimize after inactivity");
++    expect(hover.closest("label")?.hidden).toBe(true);
++    change(slider("Top edge bar when idle"), true);
++    expect(hover.closest("label")?.hidden).toBe(false);
++    expect([hover.value, idle.min, idle.value, idle.max]).toEqual(["350", "0", "5", "10"]);
++    hover.value = "650";
++    idle.value = "0";
++    for (const input of [hover, idle]) input.dispatchEvent(new Event("input"));
++    await open("appearance");
++    expect(slider("Hover to expand").value).toBe("650");
++    expect(slider("Minimize after inactivity").value).toBe("0");
++    for (const key of ["idleEdge", "hoverDelayMs", "idleSeconds"]) localStorage.removeItem(key);
++  });
++
+   it("offers the three styles with the top pill chosen", async () => {
+     await open("appearance");
+     expect(byLabel<HTMLInputElement>("Top pill").checked).toBe(true);
+diff --git a/tests/shortcutRouter.test.ts b/tests/shortcutRouter.test.ts
+index 429c5ba..9878b8d 100644
+--- a/tests/shortcutRouter.test.ts
++++ b/tests/shortcutRouter.test.ts
+@@ -55,6 +55,7 @@ describe("routeShortcut", () => {
+     ["modeAct", "act"],
+     ["modeDry", "dry"],
+     ["modeGuide", "guide"],
++    ["modeAuto", "auto"],
+   ] as const)("%s selects %s mode", (action, mode) => {
+     expect(routeShortcut(action, initialState())).toEqual({ type: "setMode", mode });
+   });
+diff --git a/tests/view.test.ts b/tests/view.test.ts
+index e1da869..2461d69 100644
+--- a/tests/view.test.ts
++++ b/tests/view.test.ts
+@@ -38,6 +38,25 @@ describe("idle", () => {
+   });
+ });
+ 
++it("collapses an empty prompt into a ready bar with no running-task controls", () => {
++  show(state([{ type: "ui/open" }, { type: "ui/close", compact: true }]));
++  expect(text(".headline")).toBe("Ready");
++  expect(button("Expand")).toBeDefined();
++  expect(root.querySelector('[aria-label="Stop"]')).toBeNull();
++});
++
++it("keeps a compact request across expand and collapse and submits it once", () => {
++  const compact = state([{ type: "ui/close", compact: true }]);
++  show(compact);
++  root.querySelector("input")!.value = "Open calculator";
++  show(reduce(compact, { type: "ui/open" }));
++  expect(root.querySelector("input")!.value).toBe("Open calculator");
++  root.querySelector("input")!.value = "Read calculator";
++  show(compact);
++  root.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
++  expect(intents).toEqual([{ type: "submit", text: "Read calculator" }]);
++});
++
+ describe("prompt", () => {
+   beforeEach(() => show(state([{ type: "ui/open" }])));
+ 
+@@ -206,9 +225,12 @@ describe("a steady pill, so it does not flicker", () => {
+     }
+   });
+ 
+-  it("shows the first line of a long answer in the pill", () => {
++  it("shows the complete answer below a short heading", () => {
+     show(state([...started, { type: "done", task: "t1", summary: "Saved the report.\nIt is on the Desktop.", steps: 1 }]));
+-    expect(text("[data-part=title]")).toBe("Saved the report.");
++    expect(text(".headline")).toBe("Done");
++    expect(root.querySelector(".pill-row")?.nextElementSibling).toBe(root.querySelector("[data-part=title]"));
++    expect(root.querySelector(".copy input")).not.toBeNull();
++    expect(text("[data-part=title]")).toBe("Saved the report.\nIt is on the Desktop.");
+   });
+ });
+ 
+@@ -308,7 +330,7 @@ describe("the panel", () => {
+     show(opened([...started, step(1, "Reading the window")]));
+     button("Collapse").click();
+     root.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+-    expect(intents).toEqual([{ type: "close" }, { type: "close" }]);
++    expect(intents).toEqual([{ type: "collapse" }, { type: "close" }]);
+   });
+ 
+   it("goes back to the very same pill when collapsed", () => {
+@@ -475,7 +497,7 @@ describe("shortcut hints", () => {
+     expect(hint("History")).toBe("⌘Y");
+     expect(hint("Settings")).toBe("⌘,");
+     for (const name of ["History", "Settings"]) {
+-      [...root.querySelectorAll("button")].find((b) => b.firstChild?.textContent === name)?.click();
++      button(name).click();
+     }
+     expect(intents).toEqual([
+       { type: "openPane", pane: "history" },
+@@ -732,7 +754,8 @@ describe("a question's picture", () => {
+         intents.push(intent);
+         if (intent.type === "picture") handle({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
+         if (intent.type === "seen") handle({ type: "ui/partSeen", id: intent.id, part: intent.part });
+-        if (intent.type === "close" || intent.type === "open") handle({ type: `ui/${intent.type}` });
++        if (intent.type === "collapse") handle({ type: "ui/close", compact: true });
++        else if (intent.type === "close" || intent.type === "open") handle({ type: `ui/${intent.type}` });
+       },
+       () => NO_KEY_LABELS,
+       true,
+diff --git a/tests/voice.test.ts b/tests/voice.test.ts
+index df7c02e..304aeec 100644
+--- a/tests/voice.test.ts
++++ b/tests/voice.test.ts
+@@ -47,6 +47,18 @@ describe("VoiceLink", () => {
+     expect(source.listening).toBe(true);
+   });
+ 
++  it("stops when the mic control is collapsed or the window loses focus", () => {
++    const { source, voice, submitted } = link();
++    voice.update(prompt);
++    voice.update(reduce(prompt, { type: "ui/close", compact: true }));
++    expect(source.listening).toBe(false);
++    voice.update(prompt);
++    voice.update(prompt, false);
++    expect(source.listening).toBe(false);
++    source.say("Open Calculator", true);
++    expect(submitted).toEqual([]);
++  });
++
+   it("does not listen with the mic off", () => {
+     const { source, voice } = link();
+     voice.update(promptMicOff);

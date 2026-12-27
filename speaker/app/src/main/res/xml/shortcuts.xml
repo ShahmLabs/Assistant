@@ -1,0 +1,6 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="speak" android:shortcutShortLabel="@string/speak" android:icon="@drawable/ic_audio">
+        <intent android:action="local.assistant.speaker.SPEAK"
+            android:targetPackage="local.assistant.speaker" android:targetClass="local.assistant.speaker.Listen"/>
+    </shortcut>
+</shortcuts>

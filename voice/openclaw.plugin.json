@@ -1,0 +1,8 @@
+{
+  "id": "awac-voice",
+  "name": "AWAC Local Talk",
+  "categories": ["voice"],
+  "activation": { "onStartup": true },
+  "contracts": { "realtimeVoiceProviders": ["awac-voice"] },
+  "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}

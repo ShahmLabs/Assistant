@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Obsidian note</title>
+<style>
+:root{color-scheme:light dark}
+body{font:1rem/1.6 system-ui;margin:3rem auto;padding:0 1.25rem;max-width:45rem;overflow-wrap:anywhere}
+small{color:light-dark(#635394,#c0affa)}h1{font-size:1.5rem;margin:.4rem 0 1.5rem}
+article{white-space:pre-wrap}
+</style>
+<small>Obsidian · Read only</small>
+<h1>Opening note…</h1>
+<article></article>
+<script type="module">
+const title=document.querySelector('h1');
+const token=location.hash.slice(1);
+try {
+  if (!/^[\w-]{24}$/.test(token)) throw Error();
+  const response=await fetch(location.pathname,{method:'POST',headers:{'X-Note-Link':token},cache:'no-store',credentials:'omit'});
+  if (response.status===413) title.textContent='This note exceeds the 4 MiB viewer limit.';
+  else {
+    if (!response.ok) throw Error();
+    const note=await response.json();
+    title.textContent=note.title;
+    document.querySelector('article').textContent=note.text;
+  }
+} catch {
+  title.textContent='Note unavailable';
+  document.querySelector('article').textContent='Check Tailscale or request a fresh link. Links expire after 30 minutes.';
+}
+</script>
+</html>
