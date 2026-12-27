@@ -136,10 +136,10 @@ test('voice launch is restricted to launcher entries and requires a live connect
 });
 
 test('active Galaxy transport works without multicast only for the bound serial and IP',async ()=>{
-  const binding={adbService:'adb-test-abc',tailnetIp:'192.0.2.1'};
+  const binding={adbService:'adb-test-abc',tailnetIp:'100.64.0.1'};
   const run=async (...args)=>{
-    if (args[0]==='devices') return '192.0.2.4:12345\tdevice\n100.64.0.1:43210\tdevice\n100.64.0.1:23456\toffline\n';
-    assert.deepEqual(args,['-s','192.0.2.1:43210','shell','getprop','ro.serialno']);
+    if (args[0]==='devices') return '100.64.0.2:12345\tdevice\n100.64.0.1:43210\tdevice\n100.64.0.1:23456\toffline\n';
+    assert.deepEqual(args,['-s','100.64.0.1:43210','shell','getprop','ro.serialno']);
     return 'test\n';
   };
   assert.equal(await galaxyPort(binding,run),43210);
@@ -147,7 +147,7 @@ test('active Galaxy transport works without multicast only for the bound serial 
 });
 
 test('phone reports recover rotated ports only on the paired Galaxy',async ()=>{
-  const binding={adbService:'adb-test-abc',tailnetIp:'192.0.2.1'};
+  const binding={adbService:'adb-test-abc',tailnetIp:'100.64.0.1'};
   let devices='',serial='test';
   const connections=[];
   const run=async (...args)=>{
@@ -161,22 +161,22 @@ test('phone reports recover rotated ports only on the paired Galaxy',async ()=>{
   for (const port of ['0','65536','1234:5555','12345\n','192.0.2.1:12345'])
     assert.equal(await reconnectGalaxy(binding,port,run),false);
   assert.equal(await reconnectGalaxy(binding,'42001',run),true);
-  devices='192.0.2.1:42001\tdevice\n';
+  devices='100.64.0.1:42001\tdevice\n';
   assert.equal(await reconnectGalaxy(binding,'42001',run),true);
   assert.equal(await reconnectGalaxy(binding,'42002',run),true);
   serial='other';
   assert.equal(await reconnectGalaxy(binding,'42003',run),false);
-  assert.deepEqual(connections,[['connect','192.0.2.1:42001'],['connect','192.0.2.1:42002'],
-    ['connect','192.0.2.1:42003'],['disconnect','192.0.2.1:42003']]);
+  assert.deepEqual(connections,[['connect','100.64.0.1:42001'],['connect','100.64.0.1:42002'],
+    ['connect','100.64.0.1:42003'],['disconnect','100.64.0.1:42003']]);
 });
 
 test('discovery requires a unique TLS connection port for the bound service',async ()=>{
   const line='adb-test\t_adb-tls-connect._tcp\t192.0.2.1:42001';
-  const choose=(records,probe=async()=>true)=>advertisedPort(records,'adb-test','192.0.2.1',probe);
+  const choose=(records,probe=async()=>true)=>advertisedPort(records,'adb-test','100.64.0.1',probe);
   assert.equal(await choose(line+'\r\n'+line),42001);
   const renamed=line.replace('test','test (2)').replace('42001','42002');
   assert.equal(await choose(line+'\n'+renamed,async(host,port)=>{
-    assert.equal(host,'192.0.2.1');
+    assert.equal(host,'100.64.0.1');
     return port===42002;
   }),42002);
   assert.equal(await choose(line+'\n'+renamed),undefined);

@@ -1,5 +1,7 @@
 # Windows assistant
 
+Windows assistant for local AI, voice commands, Android companions and homelab monitoring. See [Operation](#operation) for the Windows launcher and [Android](#android) for the mobile companions.
+
 ## Operation
 
 Run commands in PowerShell 7 from D:\Projects\Assistant. The user command openclaw forwards to claw.ps1 from the existing .local\bin directory. It uses the same private gateway state and restores the caller environment on exit. Two limited interactive tasks under \HomeLab\Applications\Assistant\ start at the owner's sign-in. StartGateway launches Node without a console in a Windows job. StartRouter runs the loopback adapter using the existing AWAC MCP Python environment. The tasks request five scheduler retries at one-minute intervals. Windows recorded forced termination as action code 4294967295 for the router and 0 for the gateway. The event triggers restart a task after ten seconds for code 4294967295 and also on a clean gateway exit. Each service separately permits five exit-triggered restarts in a rolling 15-minute window. The next matching exit stops startup with code 75. Inspect D:/AI/Assistant/logs/Gateway-startup.log or Router-startup.log, correct the failure and start only that task when the window clears. Normal maintenance stops do not consume retries. Keep the Operational log enabled and disable tasks before planned maintenance. Neither is a pre-login service. A stopped gateway may take over a minute to complete database checks. Wait for gatewayReady, not just a listening port.
@@ -280,3 +282,8 @@ For PC tools, run `node D:/Projects/Assistant/galaxy/endpoint.mjs` each time a n
 From the reviewed recovery release, run the AWAC MCP Python interpreter with `-B awac_deploy.py --context 262144 --cache` to verify the projected release. Adding `--apply` requires an approved maintenance window and an elevated console. The existing release procedure checks the idle standalone 4B, pins the launcher and WUD package, saves originals under the protected rollback/assistant-cache-v1 directory and verifies admission after restart.
 
 Only the standalone NVIDIA 4B process gains a dedicated CUDA cache under AWAC's protected native-residency state. Its 1 GiB limit matches the 27B setting. Measure the first real prompt on a new process twice, once with an empty cache and again after a model reload. Avoid drawing conclusions from a second prompt on the same runner. For rollback restore the matched runner, controller launcher, both WUD scripts and package manifest from the backup together under maintenance and the WUD lock. Validate the restored pins, context and idle inference before returning service. Do not change the Intel or 27B cache directories.
+
+
+## Public distribution
+
+Configure your own HTTPS endpoints, device addresses and local paths before building. The sample host pc.example.invalid is deliberately unroutable. Bring your own Sherpa ONNX Android library and compatible speaker model.

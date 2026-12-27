@@ -55,12 +55,12 @@ public class Relay extends Service {
                 if (!adapter.isEnabled()) throw new IOException("Bluetooth off");
                 BluetoothDevice device = adapter.getRemoteDevice(MAC);
                 if (device.getBondState() != BluetoothDevice.BOND_BONDED)
-                    throw new IOException("Waiting for Shahm0 pairing. Tap Stop and Start to retry.");
-                bluetooth = "Connecting to Shahm0";
+                    throw new IOException("Waiting for LabDevice pairing. Tap Stop and Start to retry.");
+                bluetooth = "Connecting to LabDevice";
                 link.connect(device);
                 delay = 2;
                 active = link;
-                bluetooth = "Shahm0 connected";
+                bluetooth = "LabDevice connected";
                 Log.i("FlipperRelay", bluetooth);
                 link.closed.await();
             } catch (InterruptedException e) {
@@ -71,7 +71,7 @@ public class Relay extends Service {
             } finally {
                 active = null;
             }
-            if ("Shahm0 connected".equals(bluetooth)) bluetooth = "Reconnecting to Shahm0";
+            if ("LabDevice connected".equals(bluetooth)) bluetooth = "Reconnecting to LabDevice";
             try { Thread.sleep(delay * 1000L); } catch (InterruptedException e) { return; }
             delay = Math.min(30, delay * 2);
         }
@@ -82,13 +82,13 @@ public class Relay extends Service {
             try (ServerSocket socket = new ServerSocket()) {
                 server = socket;
                 socket.setReuseAddress(true);
-                socket.bind(new InetSocketAddress("192.0.2.2", 47826), 2);
+                socket.bind(new InetSocketAddress("192.0.2.1", 47826), 2);
                 socket.setSoTimeout(5000);
                 network = "Tailscale ready";
                 Log.i("FlipperRelay", network);
                 while (!stopped) {
                     try (Socket client = socket.accept()) {
-                        if (!client.getInetAddress().getHostAddress().equals("192.0.2.3")) continue;
+                        if (!client.getInetAddress().getHostAddress().equals("192.0.2.2")) continue;
                         client.setSoTimeout(3000);
                         try { respond(client); }
                         catch (Exception e) { Log.w("FlipperRelay", "Request: " + e.getMessage()); }
