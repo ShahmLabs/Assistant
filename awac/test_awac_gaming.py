@@ -5,7 +5,7 @@ import sys
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, ThreadingMock, patch
 
 root = Path(r'C:\Program Files\AWAC')
 sys.path[:0] = [str(root / 'state/native-residency/code-direct-27b-v1'), str(root)]
@@ -41,12 +41,30 @@ class GamingTests(unittest.TestCase):
         r.renewal.client.command.return_value = {'admitting': True}
         r.requests = ResidencyRequests(r._handoff, r._allowed)
         self.addCleanup(r.requests.executor.shutdown)
+        self.reclaim = ThreadingMock(timeout=2)
+        self.enterContext(patch('residency_requests.request_cache_relief', self.reclaim))
 
     def sample(self, ram, now, vram=3618, commit=6093):
         q = self.r.requests
         q.state, q.context = 'loaded', 131072
         return q.observe_pressure(ram, vram, commit=commit, large_alive=True, now=now,
                                   resident_vram=20 << 30, reserve=1024, large_busy=True)
+
+    def test_reclaim_once_per_host_pressure_episode(self):
+        with patch.object(self.r.requests, '_queue_locked') as queue:
+            self.sample(3500, 0, vram=400)
+            self.reclaim.assert_not_called()
+            self.sample(950, 10)
+            self.reclaim.wait_until_called()
+            self.sample(480, 20)
+            self.sample(2100, 30)
+            self.reclaim.assert_called_once_with('27B memory pressure')
+            self.reclaim.reset_mock()
+            self.sample(460, 40)
+            self.reclaim.wait_until_called()
+            queue.assert_not_called()
+            self.sample(450, 50)
+            queue.assert_called_once_with(False, None)
 
     def test_transient_ram_dip_during_generation(self):
         q = self.r.requests

@@ -1,0 +1,90 @@
+--- a/native_runner.py
++++ b/native_runner.py
+@@ -26,6 +26,19 @@
+ # Bounded additional WDDM shared-memory accounting for the strict text-only RP runner.
+ # This is not a CPU offload budget: CUDA allocation and host placement proofs remain mandatory.
+ RP_SHARED_OVERHEAD_MIB = 128
++
++
++def request_cache_relief(reason):
++    # The interactive task owns WSL access and checks cache and disk pressure.
++    try:
++        subprocess.run([r'C:\Windows\System32\schtasks.exe', '/Run', '/TN',
++                        r'\HomeLab\Applications\AWAC\ReleaseCacheMemoryOnDemand'],
++                       check=True, timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
++                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    except (OSError, subprocess.SubprocessError) as error:
++        print(f'AWAC WSL cache task unavailable: {error}', flush=True)
++    else:
++        print(f'AWAC requested WSL cache relief for {reason}', flush=True)
+ 
+ 
+ def _trim_companion(process):
+@@ -258,16 +271,7 @@
+                           load_mode, microbatch, strict_weights, warmup, mtp, int(args[args.index('--cache-ram')+1]))
+             incident.log('worker_ready', pid=process.pid, **self.worker)
+             if uses_intel(backend, self.large_context):
+-                # The interactive task owns WSL access and checks cache and disk pressure.
+-                try:
+-                    subprocess.run([r'C:\Windows\System32\schtasks.exe', '/Run', '/TN',
+-                                    r'\HomeLab\Applications\AWAC\ReleaseCacheMemory'],
+-                                   check=True, timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
+-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+-                except (OSError, subprocess.SubprocessError) as error:
+-                    print(f'AWAC WSL cache task unavailable: {error}', flush=True)
+-                else:
+-                    print('AWAC requested WSL cache relief for Intel 4B', flush=True)
++                request_cache_relief('Intel 4B')
+             return endpoint, identity, log
+         except BaseException as error:
+             incident.fail(error)
+--- a/residency_requests.py
++++ b/residency_requests.py
+@@ -1,5 +1,6 @@
+ """One request queue for on-demand and operator-controlled residency."""
+ from native_chat import RP_POLICY
++from native_runner import request_cache_relief
+ from residency_diagnostics import Incident, LoadCancelled, current, tracking
+ import logging
+ import threading
+@@ -61,6 +62,7 @@
+         self.pressure_held = False
+         self.pressure_context = None
+         self.pressure_vram = None
++        self.cache_requested = False
+         self.pressure_since = None
+         self.pressure_sample_at = None
+ 
+@@ -138,6 +140,7 @@
+         self.target = 'normal' if not load else 'rp' if profile else 'large'
+         if self.target != 'rp':
+             self.draft = 0
++        self.cache_requested = False
+         self.desired = load
+         self.state = 'loading' if load else 'unloading'
+         self.stage = ''
+@@ -189,11 +192,20 @@
+                     eligible = vram >= extra_mib + reserve
+                 delay = 90
+             else:
++                monitored = (self.state == 'loaded' and large_alive and verified_vram
++                             and self.context in LOAD_CONTEXTS.values())
++                host_pressure = commit < PRESSURE_COMMIT_MIB or ram < PRESSURE_RAM_MIB
++                # Start once per episode, even during generation. The next sample
++                # decides whether unloading is still needed. Never stall an emergency.
++                if not monitored or not host_pressure:
++                    self.cache_requested = False
++                elif not self.cache_requested:
++                    self.cache_requested = True
++                    threading.Thread(target=request_cache_relief, args=('27B memory pressure',),
++                                     daemon=True).start()
+                 critical = ram < CRITICAL_RAM_MIB or vram < CRITICAL_VRAM_MIB
+-                pressure = commit < PRESSURE_COMMIT_MIB or ram < PRESSURE_RAM_MIB or vram < PRESSURE_VRAM_MIB
+-                eligible = (self.state == 'loaded' and large_alive and verified_vram
+-                            and self.context in LOAD_CONTEXTS.values()
+-                            and (critical or (pressure and not large_busy)))
++                pressure = host_pressure or vram < PRESSURE_VRAM_MIB
++                eligible = monitored and (critical or (pressure and not large_busy))
+                 # Windows can reclaim pages between the ten-second samples.
+                 emergency = (vram < CRITICAL_VRAM_MIB or ram < EMERGENCY_RAM_MIB
+                              or (ram < CRITICAL_RAM_MIB and commit < PRESSURE_COMMIT_MIB))

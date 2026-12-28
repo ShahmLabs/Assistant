@@ -38,13 +38,15 @@ host_module = LIVE.parent / 'state' / 'production_host_memory.py'
 
 def game_sources():
     pins = {
-        'native_runner.py': ('2F3FFFCD88B8B681D2CED78AE9D938FAA455B6D7347F1F5B2FD43C944418F197',
-                             '32F6A8B2EFCBD745A99B68120D451154439CE801BB98B39CB36111D24C316E1E'),
+        'native_runner.py': ('32F6A8B2EFCBD745A99B68120D451154439CE801BB98B39CB36111D24C316E1E',
+                              'EFD8BC1269865FD7B9B0D2C273087BA0C62A16A6978A6E3526FCA29514D4D29B'),
+        'residency_requests.py': ('7E9770D01C01C6B3F145578D83ABE188A9AFE5D83FC11F45C3DEAA7689B02099',
+                                   'E4AB33A836B1D02E506757A2CE64AA58B9FEAEADABACB0B94FDC7ECEA80E3D93'),
     }
     with tempfile.TemporaryDirectory() as folder:
         for name in pins:
             (Path(folder) / name).write_bytes((code / name).read_bytes())
-        subprocess.run(['git', 'apply', '--whitespace=error', Path(__file__).with_name('intel-cache.patch').resolve()],
+        subprocess.run(['git', 'apply', '--whitespace=error', Path(__file__).with_name('cache-before-unload.patch').resolve()],
                        cwd=folder, check=True)
         return [(code / name, (Path(folder) / name).read_bytes(), before, after, 1)
                 for name, (before, after) in pins.items()]
@@ -53,9 +55,9 @@ def game_sources():
 def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False, companion=False, game_mode=False):
     if game_mode:
         check(not any((gaming, monitor, storage, recovery, cache, rp_floor, companion)), 'Separate game release')
-        original = '14566344034F1E9531B7D11835BD1CA0283C940D31661165544EAD5F3ECB2D35'
-        target = 'FDFBA4016C44DAB42F24E045E1BCB96F112DB2FEBE77D0CD101B4F8907D2B9D2'
-        package_pin = '1276C8EE4ED332C5B3483DBE11CC68FBF52B8B9D1EAFDB67B59834DE64EE6343'
+        original = 'FDFBA4016C44DAB42F24E045E1BCB96F112DB2FEBE77D0CD101B4F8907D2B9D2'
+        target = 'DA634343687C2735077269CF5E9763C171F1E976F016D6D69DB65267D9BFBC3F'
+        package_pin = '8300CA04E4BB71197D0A09C29AB9BD462D5AF9F8831D96CB0197E7CA36588E66'
         sources = game_sources()
     elif companion:
         check(context == 262144 and not (gaming or monitor or storage or recovery or cache or rp_floor),
@@ -271,8 +273,10 @@ def require_rp_memory(""")
         check(hashes.count(old) == 1 and prior[path].count(original.encode()) == count, 'WUD pin drift')
         updated[path] = prior[path].replace(original.encode(), target.encode())
         if game_mode:
-            # WUD pins the launcher, which in turn pins native_runner.
-            check(digest(prior[code / 'native_runner.py']).encode() not in updated[path], 'Unexpected runner pin')
+            requests = code / 'residency_requests.py'
+            pin = digest(prior[requests]).encode()
+            check(updated[path].count(pin) == 1, 'WUD request module drift')
+            updated[path] = updated[path].replace(pin, digest(updated[requests]).encode())
         if gaming or recovery or rp_floor:
             runtime = host_module if recovery else code / 'residency_runtime.py'
             check(updated[path].count(digest(prior[runtime]).encode()) == 1, 'Runtime pin drift')
@@ -380,7 +384,7 @@ def deploy(prior, updated, context, game_mode=False):
         backup = STATE / 'rollback' / ('assistant-storage-v1' if collector in updated else 'assistant-monitor-v1')
         previous = 262144
     if game_mode:
-        backup = STATE / 'rollback' / 'assistant-intel-cache-v5'
+        backup = STATE / 'rollback' / 'assistant-demand-cache-v6'
         manifest = '46AC43C0F196E8CDBDA1F5A5C1D4654E05C0B88453C8849436C6F5D93A780039'
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==

@@ -1,6 +1,6 @@
 #Requires -Version 7.5
 [CmdletBinding()]
-param([switch]$Inspect)
+param([switch]$Inspect, [switch]$OnDemand)
 $ErrorActionPreference='Stop'
 
 $targetMiB=5120
@@ -20,11 +20,18 @@ function Get-Pressure {
 }
 
 $state=Join-Path $PSScriptRoot 'last-host-reclaim.json'
-if (!$Inspect -and (Test-Path -LiteralPath $state)) {
+if (!$Inspect -and !$OnDemand -and (Test-Path -LiteralPath $state)) {
     $previous=Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
     $delay=if ($previous.ExitCode -ne 0 -or $previous.AvailableAfterMiB -lt ($previous.AvailableBeforeMiB+32)) {30} else {10}
     if ((Get-Date) - (Get-Item -LiteralPath $state).LastWriteTime -lt [timespan]::FromMinutes($delay)) {return}
 }
+# Scheduled and on-demand tasks share one reclaim budget.
+if (!$Inspect) {
+    $created=$false
+    $guard=[Threading.Mutex]::new($false,'Local\AWAC-CacheReclaim',[ref]$created)
+    if (!$created) { $guard.Dispose(); return }
+}
+try {
 $pressure=Get-Pressure
 if (!$Inspect -and ($pressure.Available -ge $targetMiB -or $pressure.Busy)) {return}
 if (!(Get-Process vmmemWSL -ErrorAction SilentlyContinue)) {return}
@@ -115,3 +122,6 @@ foreach ($id in $names.Keys) {
 Start-Sleep -Seconds 5
 $result.AvailableAfterMiB=(Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes
 $result|ConvertTo-Json|Set-Content -LiteralPath $state
+} finally {
+    if (!$Inspect) { $guard.Dispose() }
+}
