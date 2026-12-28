@@ -38,15 +38,15 @@ host_module = LIVE.parent / 'state' / 'production_host_memory.py'
 
 def game_sources():
     pins = {
-        'residency_requests.py': ('1D9DD3BCDB6F067913922DB0F4C61E53EA41E73FD4E6F2452DD7A22E00F39EE3',
-                                  'A1DF6FACBA0548FA0BD8523CD746C2EA07D424D4BBC6D7B2B37CC89814CC84AB'),
-        'residency_runtime.py': ('CCCC6329D40FEA6A0282EA1CA4C0AC3C63C90110071F943476E983CD7370C167',
-                                 'B36269236A4B0D03904397A22770BD80FC44A77600D3AFA1E6F540448B7D81C1'),
+        'residency_requests.py': ('A1DF6FACBA0548FA0BD8523CD746C2EA07D424D4BBC6D7B2B37CC89814CC84AB',
+                                  '6F745F42C96FC5DBC042BBF3418959A2278A02D66F8E47AD394247BDEBC31F98'),
+        'residency_runtime.py': ('B36269236A4B0D03904397A22770BD80FC44A77600D3AFA1E6F540448B7D81C1',
+                                 '7DD779E579F95585BEA5FEEBF54AE9508B56850D233249B0A01C76CB774F4A8B'),
     }
     with tempfile.TemporaryDirectory() as folder:
         for name in pins:
             (Path(folder) / name).write_bytes((code / name).read_bytes())
-        subprocess.run(['git', 'apply', '--whitespace=error', Path(__file__).with_name('game-mode.patch').resolve()],
+        subprocess.run(['git', 'apply', '--whitespace=error', Path(__file__).with_name('game-session.patch').resolve()],
                        cwd=folder, check=True)
         return [(code / name, (Path(folder) / name).read_bytes(), before, after, 1)
                 for name, (before, after) in pins.items()]
@@ -55,9 +55,9 @@ def game_sources():
 def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False, companion=False, game_mode=False):
     if game_mode:
         check(not any((gaming, monitor, storage, recovery, cache, rp_floor, companion)), 'Separate game release')
-        original = '0DD08F64AEA63C7E15E5A929939F0A4001D5ADE85FA13D87E8A053AB5A8E0693'
-        target = '605D2B303204CDE936D3574D12670E68FA095451EACF9587C2AA18B55633F648'
-        package_pin = 'A8C33E1F9D9CD73954B810B4FD125EF9E298F1C68487CF7E0DB67AA8515CD788'
+        original = 'A8B8327F8B9F9156F799DCF9B54A7CEF53A13C4C864AB84188FB183A6E8783BB'
+        target = 'AC5CDA4F6CAB3D0BBF8EF53742F2AB9A29BBD02E957596D266F069FD9740AE33'
+        package_pin = 'DD9AA44D9E225FF20376784B1EC856CA8B9CD1E343347F9FBCEC2B57D6B63C10'
         sources = game_sources()
     elif companion:
         check(context == 262144 and not (gaming or monitor or storage or recovery or cache or rp_floor),
@@ -271,14 +271,13 @@ def require_rp_memory(""")
         prior[path] = path.read_bytes()
         old = digest(prior[path]).encode()
         # The installed WUD package still references the preceding controller release.
-        previous = '96670FAC8B1F24FC31CE325BE551A2771C53B7D52ED99657CC2F7FB463D175C8' if game_mode else original
+        previous = '605D2B303204CDE936D3574D12670E68FA095451EACF9587C2AA18B55633F648' if game_mode else original
         check(hashes.count(old) == 1 and prior[path].count(previous.encode()) == count, 'WUD pin drift')
         updated[path] = prior[path].replace(previous.encode(), target.encode())
         if game_mode:
-            for module, pin in [('residency_runtime.py', '9B33243ADD2B3ECEA72DF7F2E68D0BA961A8B9F3CD95C104076F16C8F4FD791B'),
-                                ('residency_requests.py', '08186829E0E91E5D5A605928509209B0E2D7A73120FD20DCE403052348FE1545')]:
-                check(updated[path].count(pin.encode()) == 1, 'WUD module drift')
-                updated[path] = updated[path].replace(pin.encode(), digest(updated[code / module]).encode())
+            for path_in, _, pin, replacement, _ in sources:
+                check(updated[path].count(pin.encode()) == 1, 'WUD module drift: ' + path_in.name)
+                updated[path] = updated[path].replace(pin.encode(), replacement.encode())
         if gaming or recovery or rp_floor:
             runtime = host_module if recovery else code / 'residency_runtime.py'
             check(updated[path].count(digest(prior[runtime]).encode()) == 1, 'Runtime pin drift')
@@ -326,8 +325,17 @@ def resident():
         return json.load(response)
 
 
-def verify_live(context):
+def verify_live(context, game_mode=False):
     result = resident()
+    if game_mode:
+        # A game may start or exit while the controller is draining.
+        check(host.sha(code / 'residency_runtime.py') == '7DD779E579F95585BEA5FEEBF54AE9508B56850D233249B0A01C76CB774F4A8B',
+              'Unexpected game runtime')
+        from win_pipe import client
+        reply = client('AWAC-Telemetry', {'action': 'telemetry'}, timeout=5)
+        state = reply['result']['Native residency']
+        check(state['profile'] == 'normal' and state['state'] == 'unloaded', 'Waiting for standalone profile')
+        context = 32768 if state.get('game_name') else 262144
     check(result.get('awac_resident_epoch') and len(result['models']) == 1
           and result['models'][0]['context_length'] == context, 'Waiting for standalone resident')
     check(0 < result['models'][0]['size_vram'] <= 12288 * 1024**2, '4B exceeds half of 24 GiB VRAM')
@@ -377,7 +385,7 @@ def deploy(prior, updated, context, game_mode=False):
         backup = STATE / 'rollback' / ('assistant-storage-v1' if collector in updated else 'assistant-monitor-v1')
         previous = 262144
     if game_mode:
-        backup = STATE / 'rollback' / 'assistant-game-mode-v2'
+        backup = STATE / 'rollback' / 'assistant-game-session-v3'
         manifest = '46AC43C0F196E8CDBDA1F5A5C1D4654E05C0B88453C8849436C6F5D93A780039'
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
@@ -393,7 +401,7 @@ def deploy(prior, updated, context, game_mode=False):
     if game_mode:
         from functools import partial
         boot = gate.read_bytes()
-        check(digest(boot) == 'BD7AA25FD7BD93539E2BB0419AF55601250014AED930D888D29BE7F9AB762982', 'Boot gate drift')
+        check(digest(boot) == '08A1AB33B6631BDC08FDA09F899DAD22FFF5CB0608DF1D6158956E5CD5D8FA60', 'Boot gate drift')
         boot_scope = {'__name__': 'boot_gate'}
         exec(compile(boot, str(gate), 'exec'), boot_scope)
         approved, pending = boot_scope['BootGate'](host.state).files()
@@ -444,7 +452,7 @@ def deploy(prior, updated, context, game_mode=False):
         wait_for(lambda: require_mode('maintenance'), 150)
         change_mode('normal')
     try:
-        wait_for(lambda: verify_live(context), 240)
+        wait_for(lambda: verify_live(context, game_mode), 240)
     except Exception:
         check(host.gateway()['active'] == 0, 'Busy after restart, defer rollback')
         change_mode('maintenance')
@@ -455,7 +463,7 @@ def deploy(prior, updated, context, game_mode=False):
                 restart()
             change_mode('normal')
         raise
-    print('Verified standalone context and guarded admission capability', context, flush=True)
+    print('Verified standalone context and guarded admission capability', flush=True)
 
 
 if __name__ == '__main__':

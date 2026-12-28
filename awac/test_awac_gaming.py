@@ -31,6 +31,7 @@ class GamingTests(unittest.TestCase):
         r.runners = {'rtx-4b': self.runner}
         r.settings = {'rtx-4b': {'context': 262144}}
         r.solo_context, r.game_until = 262144, 0
+        r.game_override, r.game_lock = None, threading.Lock()
         r.transition_scope = nullcontext
         r.pressure_probe = lambda: (6000, 14000)
         r.verify_release = lambda *args: True
@@ -41,9 +42,27 @@ class GamingTests(unittest.TestCase):
         r.requests = ResidencyRequests(r._handoff, r._allowed)
         self.addCleanup(r.requests.executor.shutdown)
 
+    def test_override_is_scoped_and_does_not_trigger_reload(self):
+        r = self.r
+        with patch.object(runtime, 'game_running', return_value={(12, 'Mycelarium')}) as running:
+            self.assertTrue(r._game_blocks_load())
+            self.assertTrue(r.command('residency-game-allow')['accepted'])
+            self.assertFalse(r._game_blocks_load())
+            self.assertEqual(r._solo_target(), 32768)
+            r.command('residency-game-protect')
+            self.assertTrue(r._game_blocks_load())
+            r.command('residency-game-allow')
+            running.return_value = {(13, 'Mycelarium')}
+            self.assertTrue(r._game_blocks_load())
+            running.return_value = {(14, 'Client-Win64-Shipping')}
+            with self.assertRaises(RuntimeError):
+                r.command('residency-game-allow')
+            self.assertTrue(r._game_blocks_load())
+            self.runner.stop.assert_not_called()
+
     def test_round_trip(self):
         r = self.r
-        with patch.object(runtime, 'game_running', return_value=True):
+        with patch.object(runtime, 'game_running', return_value={(12, 'Mycelarium')}):
             r.control.gate.active = 1
             self.assertIsNone(r.poll())
             r.control.gate.active = 0
@@ -80,7 +99,7 @@ class GamingTests(unittest.TestCase):
             return {'admitting': True}
 
         r.renewal.client.command.side_effect = admitted
-        with patch.object(runtime, 'game_running', return_value=True):
+        with patch.object(runtime, 'game_running', return_value={(12, 'Mycelarium')}):
             r.poll().result(5)
         self.runner.stop.assert_not_called()
         self.assertEqual(r.endpoints.endpoints['rtx-4b'].context, 262144)
@@ -88,7 +107,7 @@ class GamingTests(unittest.TestCase):
     def test_profiles_and_unknown_state(self):
         with patch.object(runtime, 'game_running', return_value=None):
             self.assertEqual(self.r._solo_target(), 262144)
-        with patch.object(runtime, 'game_running', return_value=True):
+        with patch.object(runtime, 'game_running', return_value={(12, 'Mycelarium')}):
             self.r.requests.desired = True
             self.assertIsNone(self.r.poll())
             self.runner.stop.assert_not_called()
@@ -115,7 +134,7 @@ class GamingTests(unittest.TestCase):
         r._configure_large_context = Mock()
         r.owner_sid = 'test'
         r.journal.active.return_value = {'profile': 'large'}
-        with patch.object(runtime, 'game_running', return_value=True), patch.object(runtime, 'handoff_profile'):
+        with patch.object(runtime, 'game_running', return_value={(12, 'Mycelarium')}), patch.object(runtime, 'handoff_profile'):
             r._handoff('normal', Mock())
         self.assertEqual(r.settings['rtx-4b']['context'], 32768)
 

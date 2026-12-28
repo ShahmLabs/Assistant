@@ -1,0 +1,121 @@
+--- a/residency_requests.py
++++ b/residency_requests.py
+@@ -12,7 +12,8 @@
+ LOAD_CONTEXTS = {'residency-load-64k': 65536, 'residency-load-128k': 131072}
+ RP_ACTIONS = {'residency-load-rp': 0, **{f'residency-load-rp-mtp{n}': n for n in range(1, 5)}}
+ CONTEXT_CHANGES = {'residency-context-64k': 65536, 'residency-context-128k': 131072}
+-RESIDENCY_ACTIONS = frozenset(CONTEXT_CHANGES) | frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-unload'}
++RESIDENCY_ACTIONS = frozenset(CONTEXT_CHANGES) | frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-unload',
++    'residency-game-allow', 'residency-game-protect'}
+ PRESSURE_RAM_MIB = 1024
+ PRESSURE_VRAM_MIB = 512
+ PRESSURE_COMMIT_MIB = 2048
+@@ -318,7 +319,7 @@
+         return result
+ 
+     def command(self, action):
+-        if action not in RESIDENCY_ACTIONS:
++        if action not in RESIDENCY_ACTIONS or action.startswith('residency-game-'):
+             raise ValueError('Unsupported residency command')
+         if action in CONTEXT_CHANGES:
+             with self.lock:
+--- a/residency_runtime.py
++++ b/residency_runtime.py
+@@ -135,13 +135,14 @@
+         item = Entry(size=c.sizeof(Entry))
+         if not kernel.Process32FirstW(w.HANDLE(handle), c.byref(item)):
+             return None
++        games = set()
+         while True:
+             name = item.exe.casefold()
+             if name in ('client-win64-shipping.exe', 'heroes suck.exe', 'lobotomycorp.exe',
+                         'mycelarium.exe', 'pathogenic.exe', 'portal2.exe', 'revolution.exe'):
+-                return True
++                games.add((item.pid, item.exe[:-4]))
+             if not kernel.Process32NextW(w.HANDLE(handle), c.byref(item)):
+-                return False if c.get_last_error() == 18 else None
++                return frozenset(games) if c.get_last_error() == 18 else None
+     finally:
+         kernel.CloseHandle(w.HANDLE(handle))
+ 
+@@ -156,6 +157,8 @@
+         self.default_large_context = settings['rtx-27b']['context']
+         self.solo_context = settings['rtx-4b']['context']
+         self.game_until = 0
++        self.game_override = None
++        self.game_lock = threading.Lock()
+         self.owner_sid = owner_sid
+         self.permitted, self.transition_scope = permitted, transition_scope
+         self.verify_idle, self.verify_release, self.free_vram = verify_idle, verify_release, free_vram
+@@ -187,14 +190,34 @@
+         self.frontend.start()
+         self.lifecycle = Incident('controller startup')
+ 
++    def game_policy(self, allow=None):
++        with self.game_lock:
++            games = game_running()
++            now = time.monotonic()
++            if not games or games != self.game_override:
++                self.game_override = None
++            if games:
++                self.game_until = now + 6
++            active = bool(games) or now < self.game_until
++            if games is None:
++                active |= self.settings['rtx-4b']['context'] == 32768
++            # The separate WuWa pressure task also owns Whisper and model unloading.
++            eligible = bool(games) and len(games) == 1 and next(iter(games))[1].casefold() != 'client-win64-shipping'
++            if allow is not None:
++                if allow and not eligible:
++                    raise RuntimeError('Game session changed')
++                self.game_override = games if allow else None
++            if not active:
++                return {}
++            return dict(game_name=', '.join(sorted({name for _, name in games})) if games else 'Switching profiles',
++                        game_override=bool(self.game_override), game_can_override=eligible)
++
+     def _solo_target(self):
+-        active = game_running()
+-        now = time.monotonic()
+-        if active is None:
+-            return self.settings['rtx-4b']['context']
+-        if active:
+-            self.game_until = now + 6
+-        return 32768 if now < self.game_until else self.solo_context
++        return 32768 if self.game_policy() else self.solo_context
++
++    def _game_blocks_load(self):
++        policy = self.game_policy()
++        return bool(policy) and not policy['game_override']
+ 
+     def resume(self):
+         """Restore RTX 4B after the bridge reconciles a permitted Normal mode."""
+@@ -215,7 +238,7 @@
+             self.lifecycle.failure = None
+         self._configure_large_context()
+         self.requests = ResidencyRequests(self._handoff, self._allowed, configure_context=self._configure_large_context,
+-                                          gaming=lambda: self._solo_target() == 32768)
++                                          gaming=self._game_blocks_load)
+         self.endpoints.requests = self.requests
+ 
+     def _allowed(self):
+@@ -483,6 +506,12 @@
+         if not isinstance(operator, str) or not re.fullmatch(r'S-1-[0-9-]{1,160}', operator):
+             operator = 'unidentified'
+         with tracking(Incident(f'operator {operator}: {action}')):
++            if action in ('residency-game-allow', 'residency-game-protect'):
++                with requests.lock:
++                    if requests.closed or not self._allowed():
++                        raise RuntimeError('Model controls unavailable')
++                    self.game_policy(action == 'residency-game-allow')
++                    return {'accepted': True}
+             return requests.command(action)
+ 
+     def status(self):
+@@ -490,6 +519,7 @@
+         current = self.journal.active() if requests is not None else None
+         result = (requests.status() if requests is not None else
+                   {'state': 'unloaded', 'desired': False, 'can_change': False})
++        result.update(self.game_policy())
+         result.update(context_selection=True, quick_context=True, compact_4b=True, rp_revision='RP1',
+                       rp_policy_revision=RP_POLICY_REVISION,
+                       rp_ram_percent=100 * self.rp_pressure.reserve / self.rp_pressure.total_mib,
