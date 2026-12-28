@@ -606,7 +606,8 @@ def check_speech_cache(idle_since):
     # This timer exists only between worker requests. A new conversion cancels it.
     headroom = idle_headroom_mib()
     ttl = 300 if headroom >= STANDBY_RETAIN_MIB else 90
-    if headroom < MIN_HEADROOM_MIB or time.monotonic() - idle_since >= ttl:
+    if (game_mode and not speech_line and time.monotonic() >= playback_until
+            or headroom < MIN_HEADROOM_MIB or time.monotonic() - idle_since >= ttl):
         unload_speech()
         return
     speech_expiry = asyncio.get_running_loop().call_later(5, check_speech_cache, idle_since)
@@ -695,6 +696,8 @@ async def speech(request):
     if not data or (mode == 'transcribe' and not data.startswith(b'RIFF')):
         return Response(status_code=400)
     preloading = mode in ('standby', 'warm', 'prime')
+    if game_mode and preloading:
+        return Response(status_code=204)
     if mode == 'standby':
         # Phone heartbeats are not voice activity. Let the idle timer expire
         # under pressure and reserve space for a cold load before polling AWAC.
@@ -752,7 +755,7 @@ async def speech(request):
             # AWAC can still be releasing the last model stream when the next phrase arrives.
             for attempt in range(3):
                 if preloading:
-                    if (line and not stream) or len(speech_line) > 1:
+                    if game_mode or (line and not stream) or len(speech_line) > 1:
                         return Response(status_code=204)
                     status = preload_status
                 else:
@@ -876,6 +879,41 @@ def gaming_step(playing, saved):
 
 
 game_mode = False
+WHISPER_PAUSE = Path(r'C:\ProgramData\HomeLab\AWAC\gaming-whispersubs-pause.json')
+
+
+def game_display(playing):
+    import win32api
+    import win32con
+    marker = ROOT / 'state' / 'gaming-display.txt'
+    if playing:
+        device = win32api.GetMonitorInfo(win32api.MonitorFromWindow(0, 1))['Device']
+    elif marker.exists():
+        device = marker.read_text()
+    else:
+        return
+    mode = win32api.EnumDisplaySettings(device, -1)
+    if playing and mode.DisplayFrequency != 100:
+        return
+    if not playing and mode.DisplayFrequency != 60:
+        marker.unlink()
+        return
+    mode.DisplayFrequency = 60 if playing else 100
+    mode.Fields = win32con.DM_DISPLAYFREQUENCY
+    if win32api.ChangeDisplaySettingsEx(device, mode, win32con.CDS_TEST) != 0:
+        raise RuntimeError('Unsupported refresh rate')
+    if playing:
+        marker.write_text(device)
+    if win32api.ChangeDisplaySettingsEx(device, mode, 0) != 0:
+        raise RuntimeError('Refresh rate change failed')
+    if not playing:
+        marker.unlink()
+
+
+def run_game_task():
+    subprocess.run([r'C:\Windows\System32\schtasks.exe', '/Run', '/TN',
+                    r'\HomeLab\Applications\AWAC\ReleaseGamingMemory'],
+                   capture_output=True, check=True, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 async def watch_game():
@@ -885,27 +923,46 @@ async def watch_game():
     saved = pending.read_text().strip() if pending.exists() else None
     if saved and not re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k)', saved):
         saved = None
+    display_state = task_state = None
+    next_profile_check = 0
     last_seen = time.monotonic() if saved else float('-inf')
     while True:
         delay = 3
         try:
             playing = any(name.casefold() == 'client-win64-shipping.exe'
                           for _, _, name, _ in win32ts.WTSEnumerateProcesses(None, 1, 0))
+            if display_state != playing:
+                try:
+                    game_display(playing)
+                    display_state = playing
+                except Exception:
+                    log.exception('WuWa refresh rate change failed')
             if playing:
                 last_seen = time.monotonic()
             # AWAC already handles solo 4B scaling. Only move an idle large profile.
             game_mode = playing or time.monotonic() - last_seen < 15
-            if playing or (saved and not game_mode):
-                if not line and not speech_line:
-                    previous = saved
-                    saved = await asyncio.to_thread(gaming_step, playing, saved)
-                    if playing and saved and saved != 'normal' and saved != previous:
-                        pending.write_text(saved)
-                    elif not playing:
-                        if saved:
-                            delay = 30
-                        else:
-                            pending.unlink(missing_ok=True)
+            paused = WHISPER_PAUSE.exists()
+            if not playing and task_state is not False:
+                if paused:
+                    await asyncio.to_thread(run_game_task)
+                task_state = False
+                next_profile_check = 0
+            if playing and task_state is not True and not line and not speech_line:
+                # Let AWAC finish its 4B handoff before the pause task takes the update lock.
+                previous = saved
+                saved = await asyncio.to_thread(gaming_step, True, saved)
+                if saved and saved != 'normal' and saved != previous:
+                    pending.write_text(saved)
+                if saved and (paused or (await asyncio.to_thread(awac_residency_progress))['state'] == 'unloaded'):
+                    if not paused:
+                        await asyncio.to_thread(run_game_task)
+                    task_state = True
+            if not game_mode and saved and not paused and not line and not speech_line and time.monotonic() >= next_profile_check:
+                saved = await asyncio.to_thread(gaming_step, False, saved)
+                if saved:
+                    next_profile_check = time.monotonic() + 30
+                else:
+                    pending.unlink(missing_ok=True)
         except Exception as exc:
             log.warning(json.dumps(dict(time=time.time(), gamingError=type(exc).__name__)))
             delay = 15

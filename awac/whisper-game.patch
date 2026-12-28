@@ -1,0 +1,55 @@
+--- a/Manage-AwacGamingPressure.py
++++ b/Manage-AwacGamingPressure.py
+@@ -1,3 +1,3 @@
+-"""Summary: Release idle AI capacity in stages during sustained game pressure.
++"""Summary: Pause idle WhisperSubs during WuWa and restore it after exit.
+ Description: Request normal 4B placement before pausing the idle Whisper GPU worker.
+ Name: Manage-AwacGamingPressure.py
+@@ -122,5 +122,5 @@
+
+ def decide(previous, now, playing, ram, gpu, residency, receipt):
+-    # Require two consecutive observations except for critically low headroom.
++    # Keep the pressure fallback for a large profile if the desktop watcher is unavailable.
+     gap = now - previous.get('at', 0)
+     if not 0 < gap <= 300:
+@@ -132,10 +132,13 @@
+               and not residency.get('rp_frontend_cleanup_pending'))
+     if receipt is not None:
+-        released = receipt.get('gpu_free_after_mib', 0) - receipt.get('gpu_free_before_mib', 0)
+-        need = 2048 + (released if 1536 <= released <= 4096 else 2048)
+-        if (ram < 5120 or gpu < need or residency.get('pressure_hold')
++        if playing:
++            return 'Whisper paused'
++        # The lazy adapter starts without loading the GPU model.
++        if (ram < 1536 or gpu < 512 or residency.get('pressure_hold')
+                 or residency['state'] in ('loading', 'unloading', 'recovering')):
+             return 'Whisper paused'
+-        return 'Resume whisper' if previous.get('stage') == 'Recovering' else 'Recovering'
++        return 'Resume whisper'
++    if playing and stable and residency.get('desired') is False:
++        return 'Pause whisper'
+     if not playing or not low:
+         return 'Normal'
+@@ -144,9 +147,5 @@
+     if residency.get('state') == 'loaded' and residency.get('target') in ('large', 'rp'):
+         return 'Return to 4B' if residency.get('can_change') else 'Waiting for 4B'
+-    if not stable or residency.get('desired') is not False:
+-        return 'Waiting for 4B'
+-    if previous.get('stage') in ('Return to 4B', 'Waiting for 4B'):
+-        return 'Observing'
+-    return 'Pause whisper'
++    return 'Waiting for 4B'
+
+
+@@ -187,5 +186,10 @@
+         if record is not None:
+             owner = record['worker']
+-            if worker()['State']['Running'] or stage == 'Resume whisper':
++            current_worker = worker()
++            if current_worker['Id'] != owner:
++                raise RuntimeError('WhisperSubs pause owner changed')
++            if playing and current_worker['State']['Running'] and Boundary(STATE / 'whisper.db').paused():
++                docker('stop', '--timeout', '25', owner)
++            elif stage == 'Resume whisper' or current_worker['State']['Running']:
+                 restore(owner, Boundary(STATE / 'whisper.db'))
+                 stage = 'Normal'

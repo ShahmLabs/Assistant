@@ -9,6 +9,55 @@ import httpx
 import router
 
 
+class GameDisplayTests(unittest.TestCase):
+    def test_switch_and_restore_only_our_change(self):
+        import tempfile
+        from pathlib import Path
+        import win32api
+        import win32con
+        with tempfile.TemporaryDirectory() as folder, patch.object(router, 'ROOT', Path(folder)), \
+                patch.object(win32api, 'GetMonitorInfo', return_value={'Device': 'screen'}), \
+                patch.object(win32api, 'EnumDisplaySettings') as current, \
+                patch.object(win32api, 'ChangeDisplaySettingsEx') as change:
+            (Path(folder) / 'state').mkdir()
+            applied = []
+            def switch(device, mode, flags):
+                if flags != win32con.CDS_TEST:
+                    applied.append((device, mode.DisplayFrequency, flags))
+                return 0
+            change.side_effect = switch
+            current.return_value.DisplayFrequency = 60
+            router.game_display(True)
+            router.game_display(False)
+            self.assertEqual(applied, [])
+            current.return_value.DisplayFrequency = 100
+            router.game_display(True)
+            router.game_display(True)
+            router.game_display(False)
+            router.game_display(False)
+            self.assertEqual(applied, [('screen', 60, 0), ('screen', 100, 0)])
+
+
+class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
+    async def test_launch_pause_then_exit_restore(self):
+        import win32ts
+        game = [(1, 42, 'Client-Win64-Shipping.exe', None)]
+        with patch.object(router, 'ROOT') as root, patch.object(router, 'WHISPER_PAUSE') as pause, \
+                patch.object(router, 'game_mode', False), patch.object(router, 'game_display') as display, \
+                patch.object(router, 'gaming_step', return_value='normal') as step, \
+                patch.object(router, 'awac_residency_progress', return_value={'state': 'unloaded'}), \
+                patch.object(router, 'run_game_task') as task, \
+                patch.object(win32ts, 'WTSEnumerateProcesses', side_effect=[game, game, []]), \
+                patch.object(asyncio, 'sleep', side_effect=[None, None, asyncio.CancelledError]):
+            (root / 'state' / 'gaming-restore.txt').exists.return_value = False
+            pause.exists.side_effect = [False, True, True]
+            with self.assertRaises(asyncio.CancelledError):
+                await router.watch_game()
+            self.assertEqual([call.args for call in display.call_args_list], [(True,), (False,)])
+            self.assertEqual(task.call_count, 2)
+            step.assert_called_once_with(True, None)
+
+
 class MaintenanceTests(unittest.TestCase):
     def test_only_recent_healthy_awac_scope_is_planned(self):
         for change in ('', 'UPDATE maintenance SET active=0',
@@ -87,6 +136,19 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                      dict(messages=messages, tools=tools, tool_choice='required'),
                      dict(messages=messages + [call(tools[1])], tools=tools)):
             self.assertEqual(router.omit_inactive_voice_tools(body), 0)
+
+    @patch.object(router, 'game_mode', True)
+    async def test_gaming_skips_voice_preload_and_releases_idle_cache(self):
+        with patch.object(router, 'awac_status') as status, patch.object(router, 'unload_speech') as unload:
+            for mode in ('standby', 'warm', 'prime'):
+                request = AsyncMock(headers={'authorization': router.keys['assistant']}, path_params={'mode': mode})
+                async def body():
+                    yield b'1'
+                request.stream = body
+                self.assertEqual((await router.speech(request)).status_code, 204)
+            status.assert_not_called()
+            router.check_speech_cache(router.time.monotonic())
+            unload.assert_called_once()
 
     async def test_idle_speech_cache_adapts_to_pressure(self):
         worker = Mock(returncode=None)
