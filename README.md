@@ -25,3 +25,5 @@ The service loads credentials and opens its rotating log at startup. The test su
 Copy .env.example to .env at the repository root and enter ASSISTANT_HOST without a scheme or port. PowerShell and the vault connector also accept the process variable. Use ./config/Render-OpenClaw.ps1 to emit the host-specific JSON for your private runtime. Keep the rendered configuration outside Git. The Android builds read ASSISTANT_HOST, RELAY_BIND_IP and RELAY_PEER_IP from the environment or speaker/local.properties. Set ASSISTANT_HOST in Termux for the Galaxy companion.
 
 For AWAC maintenance, set $env:AWAC_RESIDENCY_STAGE to the directory returned by the sibling AWAC-Residency repository's residency/Stage.ps1 before running the commands under awac. Root launchers preserve existing scheduled tasks.
+
+The configuration renderer accepts ASSISTANT_SOURCE for the path used by OpenClaw, ASSISTANT_ROOT for private runtime data, LABMCP_SOURCE for the server checkout, OPENCODE_WORKSPACE for companion tools and UV_EXE for the uv executable. Render from the same checkout path used by the running tasks. Set persistent variables for the scheduled account before registering new tasks.

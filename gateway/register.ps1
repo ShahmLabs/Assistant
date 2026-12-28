@@ -1,5 +1,6 @@
 param([switch]$UpdateTriggers)
 $ErrorActionPreference = 'Stop'
+$labMcp = $env:LABMCP_SOURCE ?? 'D:/Projects/LabMCP'
 $root = ($env:ASSISTANT_ROOT ?? 'D:\AI\Assistant')
 $folder = '\HomeLab\Applications\Assistant\'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -9,8 +10,8 @@ $log = 'Microsoft-Windows-TaskScheduler/Operational'
 if (!(Get-WinEvent -ListLog $log).IsEnabled) { throw 'Task Scheduler history is required for exit monitoring.' }
 $settings = New-ScheduledTaskSettingsSet -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $tasks = [ordered]@{
-    Router = New-ScheduledTaskAction -Execute 'D:\Projects\LabMCP\.venv\Scripts\pythonw.exe' -Argument "-B $PSScriptRoot\router.py" -WorkingDirectory $root
-    Gateway = New-ScheduledTaskAction -Execute 'D:\Projects\LabMCP\.venv\Scripts\pythonw.exe' -Argument "-B $PSScriptRoot\gateway.pyw" -WorkingDirectory $root
+    Router = New-ScheduledTaskAction -Execute "$labMcp\.venv\Scripts\pythonw.exe" -Argument "-B $PSScriptRoot\router.py" -WorkingDirectory $root
+    Gateway = New-ScheduledTaskAction -Execute "$labMcp\.venv\Scripts\pythonw.exe" -Argument "-B $PSScriptRoot\gateway.pyw" -WorkingDirectory $root
 }
 foreach ($role in $tasks.Keys) {
     $name = "Start$role"

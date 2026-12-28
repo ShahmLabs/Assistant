@@ -4,7 +4,7 @@
     "mode": "local", "bind": "loopback", "port": 18789,
     "auth": {"mode": "token", "token": "${OPENCLAW_GATEWAY_TOKEN}", "allowTailscale": false},
     "trustedProxies": ["127.0.0.1"],
-    "controlUi": {"allowedOrigins": ["https://pc.example.invalid:9446", "http://127.0.0.1:18789"]}
+    "controlUi": {"allowedOrigins": ["https://@ASSISTANT_HOST@:9446", "http://127.0.0.1:18789"]}
   },
   "discovery": {"mdns": {"mode": "off"}},
   "update": {"checkOnStart": false, "auto": {"enabled": false}},
@@ -49,21 +49,21 @@
   "memory": {"search": {"provider": "none"}},
   "agents": {"entries": {"main": {}}, "defaults": {
     "modelPolicy": {"allow": ["awac/assistant"]},
-    "workspace": "D:/AI/Assistant/workspace", "model": {"primary": "awac/assistant"},
+    "workspace": "@ASSISTANT_ROOT@/workspace", "model": {"primary": "awac/assistant"},
     "models": {"awac/assistant": {}}, "maxConcurrent": 2, "thinkingDefault": "off",
     "compaction": {"enabled":false},
     "skipBootstrap": true
   }},
-  "browser": {"enabled": true, "defaultProfile": "openclaw", "headless": true, "executablePath": "D:/AI/Assistant/packages/browser/chromium-1248/chrome-win64/chrome.exe"},
-  "plugins": {"load":{"paths":["D:/Projects/Assistant/voice","D:/Projects/Assistant/browser-idle","D:/Projects/Assistant/galaxy"]},"entries":{"awac-voice":{"enabled":true,"hooks":{"allowModelRequest":true,"allowConversationAccess":true}},"browser-idle":{"enabled":true},"galaxy-termux":{"enabled":true}}},
-  "talk": {"interruptOnSpeech": true, "provider": "tts-local-cli", "providers": {"tts-local-cli": {"command":"C:/PROGRA~1/POWERS~1/7/pwsh.exe","args":["-NoProfile","-NonInteractive","-File","D:/Projects/Assistant/speech.ps1","Speak","{{OutputPath}}"],"outputFormat":"wav","timeoutMs":30000}}, "realtime": {"mode":"realtime","transport":"gateway-relay","brain":"agent-consult","provider":"awac-voice","model":"assistant","providers":{"awac-voice":{}}}},
+  "browser": {"enabled": true, "defaultProfile": "openclaw", "headless": true, "executablePath": "@ASSISTANT_ROOT@/packages/browser/chromium-1248/chrome-win64/chrome.exe"},
+  "plugins": {"load":{"paths":["@ASSISTANT_SOURCE@/voice","@ASSISTANT_SOURCE@/browser-idle","@ASSISTANT_SOURCE@/galaxy"]},"entries":{"awac-voice":{"enabled":true,"hooks":{"allowModelRequest":true,"allowConversationAccess":true}},"browser-idle":{"enabled":true},"galaxy-termux":{"enabled":true}}},
+  "talk": {"interruptOnSpeech": true, "provider": "tts-local-cli", "providers": {"tts-local-cli": {"command":"C:/PROGRA~1/POWERS~1/7/pwsh.exe","args":["-NoProfile","-NonInteractive","-File","@ASSISTANT_SOURCE@/speech.ps1","Speak","{{OutputPath}}"],"outputFormat":"wav","timeoutMs":30000}}, "realtime": {"mode":"realtime","transport":"gateway-relay","brain":"agent-consult","provider":"awac-voice","model":"assistant","providers":{"awac-voice":{}}}},
   "tts": {
     "auto": "inbound", "provider": "tts-local-cli", "modelOverrides": {"enabled": false},
     "providers": {
       "microsoft": {"enabled": false},
       "tts-local-cli": {
         "command": "C:/PROGRA~1/POWERS~1/7/pwsh.exe",
-        "args": ["-NoProfile", "-NonInteractive", "-File", "D:/Projects/Assistant/speech.ps1", "Speak", "{{OutputPath}}"],
+        "args": ["-NoProfile", "-NonInteractive", "-File", "@ASSISTANT_SOURCE@/speech.ps1", "Speak", "{{OutputPath}}"],
         "outputFormat": "wav", "timeoutMs": 30000
       }
     }
@@ -74,7 +74,7 @@
       "models": [{
         "type": "cli", "capabilities": ["audio"], "timeoutSeconds": 60,
         "command": "C:/PROGRA~1/POWERS~1/7/pwsh.exe",
-        "args": ["-NoProfile", "-NonInteractive", "-File", "D:/Projects/Assistant/speech.ps1", "Transcribe", "{{AttachmentPath}}"]
+        "args": ["-NoProfile", "-NonInteractive", "-File", "@ASSISTANT_SOURCE@/speech.ps1", "Transcribe", "{{AttachmentPath}}"]
       }]
     },
     "toolSearch": {"mode":"tools","exclude":[{"source":"openclaw","name":"galaxy_control"},{"source":"openclaw","name":"get_goal"},{"source":"openclaw","name":"update_goal"},{"source":"openclaw","name":"memory_search"},{"source":"openclaw","name":"memory_get"},{"source":"openclaw","name":"session_status"}]},
@@ -84,14 +84,14 @@
     "loopDetection": {"enabled": true}
   },
   "mcp": {"sessionIdleTtlMs": 120000, "servers": {
-      "labmcp": {"command": "D:/Projects/LabMCP/.venv/Scripts/pythonw.exe", "args": ["-I", "-B", "D:/Projects/LabMCP/server.py"]},
-      "flipper": {"command":"C:/Users/LabUser/AppData/Local/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe/uv.exe","args":["run","--script","D:/AI/OpenCode/Workspace/FlipperMcp/server.py"]},
+      "labmcp": {"command": "@LABMCP_SOURCE@/.venv/Scripts/pythonw.exe", "args": ["-I", "-B", "@LABMCP_SOURCE@/server.py"]},
+      "flipper": {"command":"@UV_EXE@","args":["run","--script","@OPENCODE_WORKSPACE@/FlipperMcp/server.py"]},
       "obsidian": {
-    "command": "D:/AI/Assistant/packages/obsidian/Scripts/python.exe",
-    "args": ["-B", "D:/Projects/Assistant/obsidian.py"]
+    "command": "@ASSISTANT_ROOT@/packages/obsidian/Scripts/python.exe",
+    "args": ["-B", "@ASSISTANT_SOURCE@/obsidian.py"]
   }, "skydive": {
-    "command": "D:/AI/Assistant/openSkydive/openskydive.exe", "args": ["--mcp"],
-    "env": {"OPENSKYDIVE_MCP_FILE": "D:/AI/Assistant/desktop/mcp.json", "OPENSKYDIVE_AUTO_KEY_FILE": "D:/AI/Assistant/desktop/openclaw-auto.key"},
+    "command": "@ASSISTANT_ROOT@/openSkydive/openskydive.exe", "args": ["--mcp"],
+    "env": {"OPENSKYDIVE_MCP_FILE": "@ASSISTANT_ROOT@/desktop/mcp.json", "OPENSKYDIVE_AUTO_KEY_FILE": "@ASSISTANT_ROOT@/desktop/openclaw-auto.key"},
     "requestTimeoutMs": 180000, "tools": {"exclude": ["set_mode"]}
   }}}
 }

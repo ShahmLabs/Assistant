@@ -5,7 +5,8 @@ if ($UpdateSpeaker) { $Speaker = $true }
 $ErrorActionPreference = 'Stop'
 if ($Speaker) {
     $pair = @{setupCode = "https://$($assistantHost):9446/plugins/awac-voice/app.apk"}
-    $key = (Get-Content D:/AI/Assistant/state/wake-speaker.json -Raw | ConvertFrom-Json).key
+    $root = $env:ASSISTANT_ROOT ?? 'D:/AI/Assistant'
+    $key = (Get-Content "$root/state/wake-speaker.json" -Raw | ConvertFrom-Json).key
     if ($key -cnotmatch '^[a-f0-9]{20}$') { throw 'Missing speaker key' }
 } else {
     $url = "wss://$($assistantHost):9446"
@@ -18,7 +19,7 @@ if ($Speaker) {
     }
 }
 $matrix = $pair.setupCode | & 'C:\Program Files\nodejs\node.exe' -e '
-const QR = require("D:/AI/Assistant/runtime/node_modules/npm/node_modules/qrcode-terminal/vendor/QRCode");
+const QR = require((process.env.ASSISTANT_ROOT || "D:/AI/Assistant") + "/runtime/node_modules/npm/node_modules/qrcode-terminal/vendor/QRCode");
 const qr = new QR(-1, 1);
 qr.addData(require("node:fs").readFileSync(0,"utf8").trim());
 qr.make();

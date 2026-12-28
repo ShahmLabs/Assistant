@@ -1,5 +1,6 @@
 param([switch]$Monitor)
 $ErrorActionPreference = 'Stop'
+$labMcp = $env:LABMCP_SOURCE ?? 'D:/Projects/LabMCP'
 $root = ($env:ASSISTANT_ROOT ?? 'D:\AI\Assistant')
 function Read-Probe($Request) {
     try {
@@ -69,7 +70,7 @@ for ($attempt=0; $attempt -lt 2; $attempt++) {
     }
     if (!$attempt -or !$capacity) {
         $capacity = try {
-            & 'D:\Projects\LabMCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\..\router.py" --status 2>$null | ConvertFrom-Json
+            & "$labMcp\.venv\Scripts\python.exe" -B "$PSScriptRoot\..\router.py" --status 2>$null | ConvertFrom-Json
         } catch { $null }
     }
     if ($awac -and $capacity) { break }
@@ -97,7 +98,7 @@ $planned = $false
 if ($Monitor -and !$capacity.fault -and ($awacUnavailable -or $capacity.mode -in 'maintenance','training' -or
         $capacity.blocker -eq 'AWAC telemetry unavailable')) {
     $planned = try {
-        $result = & 'D:\Projects\LabMCP\.venv\Scripts\python.exe' -B "$PSScriptRoot\..\router.py" --awac-maintenance 2>$null
+        $result = & "$labMcp\.venv\Scripts\python.exe" -B "$PSScriptRoot\..\router.py" --awac-maintenance 2>$null
         $LASTEXITCODE -eq 0 -and $result -ceq 'true'
     } catch { $false }
 }
