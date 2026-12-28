@@ -1,0 +1,20 @@
+--- a/native_runner.py
++++ b/native_runner.py
+@@ -257,6 +257,17 @@
+             self._live = (process, endpoint, identity, log, kv, args[args.index('--model')+1],
+                           load_mode, microbatch, strict_weights, warmup, mtp, int(args[args.index('--cache-ram')+1]))
+             incident.log('worker_ready', pid=process.pid, **self.worker)
++            if uses_intel(backend, self.large_context):
++                # The interactive task owns WSL access and checks cache and disk pressure.
++                try:
++                    subprocess.run([r'C:\Windows\System32\schtasks.exe', '/Run', '/TN',
++                                    r'\HomeLab\Applications\AWAC\ReleaseCacheMemory'],
++                                   check=True, timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
++                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++                except (OSError, subprocess.SubprocessError) as error:
++                    print(f'AWAC WSL cache task unavailable: {error}', flush=True)
++                else:
++                    print('AWAC requested WSL cache relief for Intel 4B', flush=True)
+             return endpoint, identity, log
+         except BaseException as error:
+             incident.fail(error)
