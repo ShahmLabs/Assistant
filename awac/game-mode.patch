@@ -1,0 +1,65 @@
+--- a/residency_requests.py
++++ b/residency_requests.py
+@@ -36,8 +36,9 @@
+
+ class ResidencyRequests:
+-    def __init__(self, handoff, allowed, *, configure_context=None):
++    def __init__(self, handoff, allowed, *, configure_context=None, gaming=lambda: False):
+         self.handoff = handoff
+         self.allowed = allowed
+         self.configure_context = configure_context
++        self.gaming = gaming
+         self.context = None
+         self.target = 'normal'
+@@ -61,8 +62,13 @@
+         self.pressure_sample_at = None
+
++    def _check_game(self):
++        if self.gaming():
++            raise LargePressureHold('Game Mode active. Use the resident 4B model.')
++
+     def request_rp(self, draft=None):
+         if draft is not None and (type(draft) is not int or draft not in range(5)):
+             raise ValueError('Invalid RP draft setting')
+         with self.lock:
++            self._check_game()
+             if self.closed or self.pressure_held:
+                 raise LargePressureHold('RP is unavailable')
+@@ -96,4 +102,6 @@
+             if self.closed or self.allowed() is not True:
+                 raise RuntimeError('AWAC residency changes are unavailable')
++            if load:
++                self._check_game()
+             if load and self.target == 'rp':
+                 raise RuntimeError('Unload RP before loading 27B')
+@@ -167,4 +175,7 @@
+             verified_vram = type(resident_vram) is int and resident_vram > 0
+             if held:
++                if self.pressure_context is not None and self.gaming():
++                    self.pressure_since = None
++                    return None
+                 context = self.pressure_context
+                 eligible = False
+@@ -316,4 +327,5 @@
+                         or self.allowed() is not True):
+                     raise RuntimeError('27B is not ready for a context change')
++                self._check_game()
+                 context = CONTEXT_CHANGES[action]
+                 if context != self.context:
+--- a/residency_runtime.py
++++ b/residency_runtime.py
+@@ -215,5 +215,6 @@
+             self.lifecycle.failure = None
+         self._configure_large_context()
+-        self.requests = ResidencyRequests(self._handoff, self._allowed, configure_context=self._configure_large_context)
++        self.requests = ResidencyRequests(self._handoff, self._allowed, configure_context=self._configure_large_context,
++                                          gaming=lambda: self._solo_target() == 32768)
+         self.endpoints.requests = self.requests
+
+@@ -317,4 +318,6 @@
+             if not self._allowed():
+                 raise RuntimeError('AWAC no longer permits the residency transition')
++            if profile == 'normal':
++                self.settings['rtx-4b']['context'] = self._solo_target()
+             if profile in RP_PROFILES or self.journal.active()['profile'] in RP_PROFILES:
+                 return self._rp_switch(profile, progress)

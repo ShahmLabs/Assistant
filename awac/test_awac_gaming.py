@@ -8,10 +8,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 root = Path(r'C:\Program Files\AWAC')
-sys.path[:0] = [r'D:\AI\Assistant\packages\awac-gaming',
-                str(root / 'state/native-residency/code-direct-27b-v1'), str(root)]
+sys.path[:0] = [str(root / 'state/native-residency/code-direct-27b-v1'), str(root)]
 import residency_runtime as runtime
-from residency_requests import ResidencyRequests
+from residency_requests import LargePressureHold, ResidencyRequests
 from runner_profile import runner_arguments
 
 
@@ -93,6 +92,32 @@ class GamingTests(unittest.TestCase):
             self.r.requests.desired = True
             self.assertIsNone(self.r.poll())
             self.runner.stop.assert_not_called()
+
+    def test_game_blocks_gateway_operator_and_pressure_reload(self):
+        q = self.r.requests
+        q.configure_context = Mock()
+        q.gaming = lambda: True
+        for load in (lambda: q.request(True), q.request_rp, lambda: q.command('residency-load-128k')):
+            with self.assertRaisesRegex(LargePressureHold, 'Game Mode'):
+                load()
+        self.assertIsNone(q.request(False))
+        q.pressure_held = True
+        q.pressure_context = 131072
+        q.pressure_vram = 10 << 30
+        for now in range(0, 121, 10):
+            self.assertIsNone(q.observe_pressure(20000, 21000, commit=20000, large_alive=False,
+                                                now=now, resident_vram=2 << 30, reserve=1024))
+        self.assertTrue(q.pressure_held)
+        self.assertIsNone(q.future)
+
+    def test_unload_starts_small_context_directly(self):
+        r = self.r
+        r._configure_large_context = Mock()
+        r.owner_sid = 'test'
+        r.journal.active.return_value = {'profile': 'large'}
+        with patch.object(runtime, 'game_running', return_value=True), patch.object(runtime, 'handoff_profile'):
+            r._handoff('normal', Mock())
+        self.assertEqual(r.settings['rtx-4b']['context'], 32768)
 
     def test_arguments(self):
         def arguments(context):

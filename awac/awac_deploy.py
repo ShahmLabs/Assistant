@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
 from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,8 +36,30 @@ reviewed = '4722B68E7AA1E4AF3BE272CD96B4A55E55FF5765B849C17E79447AB592C3233F'
 host_module = LIVE.parent / 'state' / 'production_host_memory.py'
 
 
-def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False, companion=False):
-    if companion:
+def game_sources():
+    pins = {
+        'residency_requests.py': ('1D9DD3BCDB6F067913922DB0F4C61E53EA41E73FD4E6F2452DD7A22E00F39EE3',
+                                  'A1DF6FACBA0548FA0BD8523CD746C2EA07D424D4BBC6D7B2B37CC89814CC84AB'),
+        'residency_runtime.py': ('CCCC6329D40FEA6A0282EA1CA4C0AC3C63C90110071F943476E983CD7370C167',
+                                 'B36269236A4B0D03904397A22770BD80FC44A77600D3AFA1E6F540448B7D81C1'),
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        for name in pins:
+            (Path(folder) / name).write_bytes((code / name).read_bytes())
+        subprocess.run(['git', 'apply', '--whitespace=error', Path(__file__).with_name('game-mode.patch').resolve()],
+                       cwd=folder, check=True)
+        return [(code / name, (Path(folder) / name).read_bytes(), before, after, 1)
+                for name, (before, after) in pins.items()]
+
+
+def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False, companion=False, game_mode=False):
+    if game_mode:
+        check(not any((gaming, monitor, storage, recovery, cache, rp_floor, companion)), 'Separate game release')
+        original = '0DD08F64AEA63C7E15E5A929939F0A4001D5ADE85FA13D87E8A053AB5A8E0693'
+        target = '605D2B303204CDE936D3574D12670E68FA095451EACF9587C2AA18B55633F648'
+        package_pin = 'A8C33E1F9D9CD73954B810B4FD125EF9E298F1C68487CF7E0DB67AA8515CD788'
+        sources = game_sources()
+    elif companion:
         check(context == 262144 and not (gaming or monitor or storage or recovery or cache or rp_floor),
               'Expected installed RP floor release')
         runner = code / 'native_runner.py'
@@ -246,8 +270,15 @@ def require_rp_memory(""")
         path = wud / name
         prior[path] = path.read_bytes()
         old = digest(prior[path]).encode()
-        check(hashes.count(old) == 1 and prior[path].count(original.encode()) == count, 'WUD pin drift')
-        updated[path] = prior[path].replace(original.encode(), target.encode())
+        # The installed WUD package still references the preceding controller release.
+        previous = '96670FAC8B1F24FC31CE325BE551A2771C53B7D52ED99657CC2F7FB463D175C8' if game_mode else original
+        check(hashes.count(old) == 1 and prior[path].count(previous.encode()) == count, 'WUD pin drift')
+        updated[path] = prior[path].replace(previous.encode(), target.encode())
+        if game_mode:
+            for module, pin in [('residency_runtime.py', '9B33243ADD2B3ECEA72DF7F2E68D0BA961A8B9F3CD95C104076F16C8F4FD791B'),
+                                ('residency_requests.py', '08186829E0E91E5D5A605928509209B0E2D7A73120FD20DCE403052348FE1545')]:
+                check(updated[path].count(pin.encode()) == 1, 'WUD module drift')
+                updated[path] = updated[path].replace(pin.encode(), digest(updated[code / module]).encode())
         if gaming or recovery or rp_floor:
             runtime = host_module if recovery else code / 'residency_runtime.py'
             check(updated[path].count(digest(prior[runtime]).encode()) == 1, 'Runtime pin drift')
@@ -327,7 +358,8 @@ def restart():
     host.ps(f"Enable-ScheduledTask{task_path}RecoverController | Out-Null")
 
 
-def deploy(prior, updated, context):
+def deploy(prior, updated, context, game_mode=False):
+    global manifest
     gaming = code / 'residency_runtime.py' in updated
     backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
     previous = 262144 if gaming else 131072 if context == 262144 else 32768
@@ -344,18 +376,39 @@ def deploy(prior, updated, context):
     if gate in updated:
         backup = STATE / 'rollback' / ('assistant-storage-v1' if collector in updated else 'assistant-monitor-v1')
         previous = 262144
+    if game_mode:
+        backup = STATE / 'rollback' / 'assistant-game-mode-v2'
+        manifest = '46AC43C0F196E8CDBDA1F5A5C1D4654E05C0B88453C8849436C6F5D93A780039'
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
           {'StartController': 'Running', 'RecoverController': 'Ready'}, 'Unexpected controller task state')
     relay = (code / 'relay_projection_image.py').read_bytes()
-    check(digest(relay) == '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75',
+    relay_pin = ('609B227F61A542849F685E4661DE572BF0ADB7EC3BF41C3EBEDC92279E4BE860' if game_mode else
+                 '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75')
+    check(digest(relay) == relay_pin,
           'Unexpected relay verifier')
     scope = {'__name__': 'relay_projection_image'}
     exec(compile(relay, 'relay_projection_image.py', 'exec'), scope)
     release.verify = scope['verify']
+    if game_mode:
+        from functools import partial
+        boot = gate.read_bytes()
+        check(digest(boot) == 'BD7AA25FD7BD93539E2BB0419AF55601250014AED930D888D29BE7F9AB762982', 'Boot gate drift')
+        boot_scope = {'__name__': 'boot_gate'}
+        exec(compile(boot, str(gate), 'exec'), boot_scope)
+        approved, pending = boot_scope['BootGate'](host.state).files()
+        check(not pending, 'AWAC image update pending')
+        receipt = host.state / 'image-state.json'
+        host.expected_image_receipt = 'C768B9A1E9714FA314C2A8A1594B4E217E50D2195E6E4113D3721D34C5A690A8'
+        check(host.sha(receipt) == host.expected_image_receipt and json.loads(receipt.read_bytes()) == {'image': approved},
+              'Installed image receipt changed')
+        release.verify = partial(release.verify, approved_image=approved)
     release.verify(manifest, native=True, immutable=True)
     check(host.gateway()['active'] == 0, 'Inference busy')
     models = resident()['models']
+    if game_mode:
+        previous = context = models[0]['context_length']
+        check(context in (32768, 262144), 'Unexpected standalone context')
     check(len(models) == 1 and models[0]['context_length'] == previous
           and models[0]['name'] == 'qwen3.5:4b-q4_K_M', 'Expected standalone 4B')
     backup.mkdir(exist_ok=True)
@@ -416,8 +469,9 @@ if __name__ == '__main__':
     parser.add_argument('--cache', action='store_true')
     parser.add_argument('--rp-floor', action='store_true')
     parser.add_argument('--companion', action='store_true')
+    parser.add_argument('--game-mode', action='store_true')
     args = parser.parse_args()
-    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache, args.rp_floor, args.companion)
+    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache, args.rp_floor, args.companion, args.game_mode)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
-        deploy(prior, updated, args.context)
+        deploy(prior, updated, args.context, args.game_mode)

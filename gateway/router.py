@@ -274,6 +274,8 @@ def choose(body, event):
 
         for row in sorted(models.values(), key=strength, reverse=True):
             name = row['name']
+            if game_mode and name != MODELS['4b']:
+                continue
             if encoding and name != MODELS['27b']:
                 continue
             if name != MODELS['4b']:
@@ -814,7 +816,7 @@ async def speech(request):
 
 
 async def health(request):
-    return JSONResponse({'status': 'busy' if line else 'up', 'waiting': max(0, len(line)-1),
+    return JSONResponse({'status': 'busy' if line else 'up', 'gaming': game_mode, 'waiting': max(0, len(line)-1),
                          'speech': 'busy' if speech_line else 'up', 'speechWaiting': max(0, len(speech_line)-1),
                          'speechCached': speech_worker is not None and speech_worker.returncode is None,
                          'speechFloorMiB': MIN_HEADROOM_MIB})
@@ -832,18 +834,20 @@ UPDATE_LOCK = Path(r'D:\Docker\Maintenance\WUD-Custom-Updates\managed-update.loc
 
 
 def gaming_step(playing, saved):
+    previous = saved
     status = awac_status(True)
+    blocker = admission_blocker(status, requested_speech=True)
     profile = status['residency']
     if (not profile or not profile.get('can_change') or profile.get('pressure_hold')
-            or admission_blocker(status, requested_speech=True)
+            or (blocker and not (playing and blocker == 'memory pressure'))
             or any(g['active'] for g in status['storage']['gates'].values())):
         return saved
     if playing:
         if profile['state'] == 'unloaded':
             return saved or 'normal'
-        if saved or profile['state'] != 'loaded':
+        if profile['state'] != 'loaded':
             return saved
-        saved = restore_action(profile)
+        saved = saved or restore_action(profile)
         if not saved:
             return None
         action = 'residency-unload'
@@ -863,7 +867,7 @@ def gaming_step(playing, saved):
         with UPDATE_LOCK.open('rb'):
             pass
     except PermissionError:
-        return saved if not playing else None
+        return previous
     result = _request('AWAC-Production', action, timeout=10)
     if not result.get('accepted'):
         raise RuntimeError('AWAC declined gaming transition')
@@ -871,13 +875,17 @@ def gaming_step(playing, saved):
     return saved
 
 
+game_mode = False
+
+
 async def watch_game():
+    global game_mode
     import win32ts
     pending = ROOT / 'state' / 'gaming-restore.txt'
     saved = pending.read_text().strip() if pending.exists() else None
     if saved and not re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k)', saved):
         saved = None
-    last_seen = time.monotonic()
+    last_seen = time.monotonic() if saved else float('-inf')
     while True:
         delay = 3
         try:
@@ -886,10 +894,12 @@ async def watch_game():
             if playing:
                 last_seen = time.monotonic()
             # AWAC already handles solo 4B scaling. Only move an idle large profile.
-            if (playing and not saved) or (not playing and saved and time.monotonic()-last_seen >= 15):
+            game_mode = playing or time.monotonic() - last_seen < 15
+            if playing or (saved and not game_mode):
                 if not line and not speech_line:
+                    previous = saved
                     saved = await asyncio.to_thread(gaming_step, playing, saved)
-                    if playing and saved and saved != 'normal':
+                    if playing and saved and saved != 'normal' and saved != previous:
                         pending.write_text(saved)
                     elif not playing:
                         if saved:

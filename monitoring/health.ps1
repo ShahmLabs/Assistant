@@ -115,6 +115,7 @@ $report = [ordered]@{
     tailnetLive = $tailnetLive
     tailnetHttpStatus = $tailnetStatus
     router = $router.status
+    gaming = [bool]$router.gaming
     waiting = $router.waiting
     speechCached = $router.speechCached
     speechFloorMiB = $router.speechFloorMiB
@@ -152,6 +153,7 @@ function Send-AssistantHeartbeat([string]$Endpoint, [string]$Failed) {
     $state = if ($Failed) { 'down' } else { 'up' }
     $message = if ($Failed) { "Unavailable components — $Failed" }
         elseif ($planned) { 'AWAC maintenance, other Assistant checks passed' }
+        elseif ($router.gaming) { 'AWAC Game Mode' }
         elseif ($inference -eq 'model switching') { 'AWAC model switching' }
         else { 'Assistant ready' }
     $path = $Endpoint.Split('?')[0]

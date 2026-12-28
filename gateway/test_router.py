@@ -519,6 +519,13 @@ class RoutingTests(unittest.TestCase):
             saved = router.gaming_step(True, None)
             self.assertEqual(saved, 'residency-load-rp-mtp2')
             request.assert_called_once_with('AWAC-Production', 'residency-unload', timeout=10)
+            # A gateway reload during play must not replace the saved RP choice.
+            profile.update(target='large', context=131072)
+            with patch.dict(self.status['resources']['nvidia'], free_bytes=481 << 20):
+                self.assertEqual(router.gaming_step(True, saved), saved)
+                self.assertEqual(request.call_count, 2)
+                self.assertEqual(router.gaming_step(True, 'normal'), 'normal')
+                self.assertEqual(request.call_count, 3)
             profile.update(state='unloaded', target='normal')
             host = self.status['resources']['host']
             for action, floor in [(saved, 2), ('residency-load-rp', 2),
@@ -582,6 +589,11 @@ class RoutingTests(unittest.TestCase):
                 router.httpx, 'Client', return_value=client):
             self.event = {'native': native}
             return router.choose(self.body, self.event)[0]
+
+    def test_game_mode_prefers_4b_while_large_is_still_resident(self):
+        with patch.object(router, 'game_mode', True):
+            self.assertEqual(self.choose(), self.small)
+        self.assertEqual(self.choose(), self.large)
 
     def test_prefer_resident_then_fall_back_on_lease_expiry(self):
         self.assertEqual(self.choose(), self.large)
