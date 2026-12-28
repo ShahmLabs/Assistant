@@ -1,2 +1,2 @@
 awac-resident.patch text eol=lf
-assistant/galaxy/galaxy.py text eol=lf
+galaxy/galaxy.py text eol=lf

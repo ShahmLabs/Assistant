@@ -1,0 +1,34 @@
+plugins { id 'com.android.application' version '8.9.2' }
+def localSettings = new Properties()
+def settingsFile = rootProject.file('local.properties')
+if (settingsFile.exists()) settingsFile.withInputStream { localSettings.load(it) }
+
+android {
+    buildFeatures { buildConfig true }
+    namespace 'local.assistant.speaker'
+    compileSdk 35
+    defaultConfig {
+        def configuredHost = System.getenv('ASSISTANT_HOST') ?: localSettings.getProperty('ASSISTANT_HOST', 'pc.example.invalid')
+        if (!(configuredHost ==~ /[A-Za-z0-9.-]+/)) throw new GradleException('Invalid ASSISTANT_HOST')
+        buildConfigField 'String', 'ASSISTANT_HOST', '"' + configuredHost + '"'
+        applicationId 'local.assistant.speaker'
+        minSdk 31
+        targetSdk 35
+        versionCode 34
+        versionName '1.33'
+    }
+    buildTypes {
+        release { ndk { abiFilters 'arm64-v8a' } }
+        debug { ndk { abiFilters 'x86_64', 'arm64-v8a' } }
+    }
+    sourceSets.main.assets.srcDir 'D:/AI/Assistant/packages/speech/android/model'
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation files('D:/AI/Assistant/packages/speech/android/sherpa-onnx-static-link-onnxruntime-1.12.23.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.0'
+}
