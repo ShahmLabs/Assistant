@@ -33,6 +33,7 @@ class MaintenanceTests(unittest.TestCase):
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.enterContext(patch.dict(router.keys, {'assistant': 'Bearer fixture', 'desktop': 'Bearer desktop-fixture'}))
         self.capacity = {
             'residency': {'rp_ram_reserve_mib': 3222},
             'resources': {'host': {'available_ram_bytes': 8 << 30, 'commit_headroom_bytes': 10 << 30},

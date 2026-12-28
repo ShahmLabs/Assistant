@@ -8,6 +8,7 @@ import hmac
 from functools import lru_cache
 import json
 import logging
+import os
 import re
 import sqlite3
 from logging.handlers import RotatingFileHandler
@@ -23,15 +24,13 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-sys.path.insert(0, r'D:\Projects\LabMCP')
+sys.path.insert(0, os.environ.get('LABMCP_SOURCE', r'D:\Projects\LabMCP'))
 from awac import _request, awac_residency_progress, awac_status, MODELS, OLLAMA_LOOPBACK
 
 ROOT = Path(r'D:\AI\Assistant')
-keys = {owner: 'Bearer ' + (ROOT / 'state' / f'{owner}.key').read_text().strip()
-        for owner in ('assistant', 'desktop')}
+keys = {}
 log = logging.getLogger('requests')
 log.setLevel(logging.INFO)
-log.addHandler(RotatingFileHandler(ROOT / 'logs/router.jsonl', maxBytes=1048576, backupCount=4))
 line = deque()
 speech_line = deque()
 preload_pending = False
@@ -958,6 +957,9 @@ if __name__ == '__main__':
         sys.exit(0)
     from startup_limit import check_restarts
     check_restarts('Router', ROOT / 'logs')
+    keys = {owner: 'Bearer ' + (ROOT / 'state' / f'{owner}.key').read_text().strip()
+            for owner in ('assistant', 'desktop')}
+    log.addHandler(RotatingFileHandler(ROOT / 'logs/router.jsonl', maxBytes=1048576, backupCount=4))
     app = Starlette(lifespan=lifespan, routes=[Route('/v1/chat/completions', chat, methods=['POST']),
                             Route('/api/chat', chat, methods=['POST']),
                             Route('/v1/speech/{mode}', speech, methods=['POST']), Route('/health', health)])
