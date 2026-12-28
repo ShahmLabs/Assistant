@@ -42,6 +42,32 @@ class GamingTests(unittest.TestCase):
         r.requests = ResidencyRequests(r._handoff, r._allowed)
         self.addCleanup(r.requests.executor.shutdown)
 
+    def sample(self, ram, now, vram=3618, commit=6093):
+        q = self.r.requests
+        q.state, q.context = 'loaded', 131072
+        return q.observe_pressure(ram, vram, commit=commit, large_alive=True, now=now,
+                                  resident_vram=20 << 30, reserve=1024, large_busy=True)
+
+    def test_transient_ram_dip_during_generation(self):
+        q = self.r.requests
+        with patch.object(q, '_queue_locked') as queue:
+            self.sample(486, 0)
+            self.sample(3500, 10)
+            self.sample(486, 20)
+            queue.assert_not_called()
+            self.sample(470, 30)
+            queue.assert_called_once_with(False, None)
+            q.incident = SimpleNamespace(failure={'reason': 'memory_pressure'})
+            self.assertIn('system RAM 470 MiB', q.status()['blocker'])
+
+    def test_emergency_still_unloads_immediately(self):
+        q = self.r.requests
+        for ram, vram, commit in [(200, 3618, 6093), (486, 3618, 1024), (4000, 200, 6093)]:
+            q.pressure_held = False
+            with patch.object(q, '_queue_locked') as queue:
+                self.sample(ram, 0, vram, commit)
+                queue.assert_called_once_with(False, None)
+
     def test_override_is_scoped_and_does_not_trigger_reload(self):
         r = self.r
         with patch.object(runtime, 'game_running', return_value={(12, 'Mycelarium')}) as running:

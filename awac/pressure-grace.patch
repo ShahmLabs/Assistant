@@ -1,0 +1,54 @@
+--- a/residency_requests.py
++++ b/residency_requests.py
+@@ -19,6 +19,7 @@
+ PRESSURE_COMMIT_MIB = 2048
+ RECOVERY_COMMIT_MIB = 16384
+ CRITICAL_RAM_MIB = 512
++EMERGENCY_RAM_MIB = 256
+ CRITICAL_VRAM_MIB = 256
+ PRESSURE_RECOVERY_RAM_MIB = PRESSURE_RAM_MIB
+ 
+@@ -56,6 +57,7 @@
+         self.started = None
+         self.closed = False
+         self.retry_at = 0
++        self.pressure_detail = None
+         self.pressure_held = False
+         self.pressure_context = None
+         self.pressure_vram = None
+@@ -192,7 +194,10 @@
+                 eligible = (self.state == 'loaded' and large_alive and verified_vram
+                             and self.context in LOAD_CONTEXTS.values()
+                             and (critical or (pressure and not large_busy)))
+-                delay = 0 if critical else 20
++                # Windows can reclaim pages between the ten-second samples.
++                emergency = (vram < CRITICAL_VRAM_MIB or ram < EMERGENCY_RAM_MIB
++                             or (ram < CRITICAL_RAM_MIB and commit < PRESSURE_COMMIT_MIB))
++                delay = 0 if emergency else 10 if critical else 20
+             if not eligible or self.pressure_sample_at is None or now - self.pressure_sample_at > 25:
+                 self.pressure_since = None
+             self.pressure_sample_at = now
+@@ -213,6 +218,10 @@
+                 self.pressure_vram = None
+                 return future
+             self.pressure_held = True
++            low = [f'{label} {free} MiB' for label, free, limit in (
++                ('system RAM', ram, PRESSURE_RAM_MIB), ('VRAM', vram, PRESSURE_VRAM_MIB),
++                ('commit', commit, PRESSURE_COMMIT_MIB)) if free < limit]
++            self.pressure_detail = '27B paused at ' + ', '.join(low) + ' free. Auto-resume after 90s of headroom.'
+             self.pressure_context = self.context
+             self.pressure_vram = resident_vram
+             log.warning('AWAC unloading 27B for memory pressure: RAM=%s MiB, VRAM=%s MiB, commit free=%s MiB', ram, vram, commit)
+@@ -355,9 +364,10 @@
+                 result['pressure_hold'] = True
+                 if self.pressure_context is not None:
+                     result['context'] = self.pressure_context
+-                result['blocker'] = 'Paused for memory pressure'
++                result['blocker'] = self.pressure_detail or 'Paused for memory pressure'
+                 result['can_change'] = False
+-            if self.incident and self.incident.failure:
++            if self.incident and self.incident.failure and not (
++                    self.pressure_held and self.incident.failure.get('reason') == 'memory_pressure'):
+                 failure = self.incident.failure
+                 result['blocker'] = f"{failure['message']} [{failure['correlation_id']}]"
+             if busy or self.state == 'failed':
