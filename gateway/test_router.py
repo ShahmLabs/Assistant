@@ -38,11 +38,58 @@ class GameDisplayTests(unittest.TestCase):
             self.assertEqual(applied, [('screen', 60, 0), ('screen', 100, 0)])
 
 
+class GamePriorityTests(unittest.TestCase):
+    def test_restore_owned_priorities_after_restart_and_ignore_reused_pid(self):
+        import tempfile
+        from pathlib import Path
+        import game_priority as gp
+        levels = {1: 5, 2: 3, 3: 5, 4: 5, 5: 5, 6: 5}
+        births = {pid: str(pid) for pid in levels}
+
+        def priority(handle, value=None):
+            if value is not None:
+                levels[handle] = value
+            return levels[handle]
+
+        def times(handle):
+            return {'CreationTime': Mock(isoformat=lambda: births[handle])}
+
+        rows = [(1, 1, 'Opera.exe', None), (1, 2, 'ChatGPT.exe', None),
+                (1, 3, 'opencode-cli.exe', None), (2, 4, 'Opera.exe', None),
+                (1, 5, 'llama-server.exe', None)]
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(gp.win32ts, 'ProcessIdToSessionId', return_value=1), \
+                patch.object(gp.win32gui, 'GetForegroundWindow', return_value=1), \
+                patch.object(gp.win32process, 'GetWindowThreadProcessId', return_value=(1, 42)) as focus, \
+                patch.object(gp.win32api, 'OpenProcess', side_effect=lambda _, __, pid: pid), \
+                patch.object(gp.win32process, 'GetProcessTimes', side_effect=times), \
+                patch.object(gp, 'memory_priority', side_effect=priority):
+            policy = gp.GamePriority(Path(folder))
+            self.assertEqual(policy.games([(1, 42, 'Client-Win64-Shipping.exe', None),
+                                           (2, 7, 'Client-Win64-Shipping.exe', None)]), {42})
+            policy.update(rows, {42})
+            self.assertEqual(levels, {1: 3, 2: 3, 3: 3, 4: 5, 5: 5, 6: 5})
+            focus.return_value = (1, 7)
+            policy.update(rows, {42})
+            self.assertEqual((levels[1], levels[2], levels[3]), (5, 3, 5))
+            focus.return_value = (1, 42)
+            policy.update(rows, {42})
+            rows.append((1, 6, 'ChatGPT.exe', None))
+            policy.update(rows, {42})
+            self.assertEqual(levels[6], 3)
+            births[1] = 'replacement'
+            levels[3] = 2
+            gp.GamePriority(Path(folder)).update(rows, set())
+            self.assertEqual(levels, {1: 3, 2: 3, 3: 2, 4: 5, 5: 5, 6: 5})
+            self.assertFalse(policy.path.exists())
+
+
 class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
     async def test_launch_pause_then_exit_restore(self):
         import win32ts
         game = [(1, 42, 'Client-Win64-Shipping.exe', None)]
         with patch.object(router, 'ROOT') as root, patch.object(router, 'WHISPER_PAUSE') as pause, \
+                patch.object(router, 'GamePriority') as policy, \
                 patch.object(router, 'game_mode', False), patch.object(router, 'game_display') as display, \
                 patch.object(router, 'gaming_step', return_value='normal') as step, \
                 patch.object(router, 'awac_residency_progress', return_value={'state': 'unloaded'}), \
@@ -50,10 +97,13 @@ class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(win32ts, 'WTSEnumerateProcesses', side_effect=[game, game, []]), \
                 patch.object(asyncio, 'sleep', side_effect=[None, None, asyncio.CancelledError]):
             (root / 'state' / 'gaming-restore.txt').exists.return_value = False
+            policy.return_value.games.side_effect = [{42}, {42}, set()]
             pause.exists.side_effect = [False, True, True]
             with self.assertRaises(asyncio.CancelledError):
                 await router.watch_game()
             self.assertEqual([call.args for call in display.call_args_list], [(True,), (False,)])
+            self.assertEqual([c.args[1] for c in policy.return_value.update.call_args_list],
+                             [{42}, {42}, set()])
             self.assertEqual(task.call_count, 2)
             step.assert_called_once_with(True, None)
 

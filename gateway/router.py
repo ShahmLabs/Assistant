@@ -20,6 +20,7 @@ import uuid
 
 import httpx
 import uvicorn
+from game_priority import GamePriority
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
@@ -919,6 +920,7 @@ def run_game_task():
 async def watch_game():
     global game_mode
     import win32ts
+    priority = GamePriority(ROOT / 'state')
     pending = ROOT / 'state' / 'gaming-restore.txt'
     saved = pending.read_text().strip() if pending.exists() else None
     if saved and not re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k)', saved):
@@ -929,8 +931,13 @@ async def watch_game():
     while True:
         delay = 3
         try:
-            playing = any(name.casefold() == 'client-win64-shipping.exe'
-                          for _, _, name, _ in win32ts.WTSEnumerateProcesses(None, 1, 0))
+            processes = win32ts.WTSEnumerateProcesses(None, 1, 0)
+            games = priority.games(processes)
+            playing = bool(games)
+            try:
+                priority.update(processes, games)
+            except Exception:
+                log.exception('WuWa background priority update failed')
             if display_state != playing:
                 try:
                     game_display(playing)
