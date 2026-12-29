@@ -84,7 +84,42 @@ class GamePriorityTests(unittest.TestCase):
             self.assertFalse(policy.path.exists())
 
 
+class SubtitleTests(unittest.TestCase):
+    def test_resume_only_the_sweep_stopped_for_awac(self):
+        import tempfile
+        from pathlib import Path
+        task = dict(Key='WhisperSubsGenerator', Id='subs', State='Idle')
+        with tempfile.TemporaryDirectory() as folder, patch.object(router, 'ROOT', Path(folder)), \
+                patch.object(router.accounts, 'http'), patch.object(router.accounts, 'authenticated_request') as request:
+            (Path(folder) / 'state').mkdir()
+            request.return_value.raise_for_status.return_value.json.return_value = [
+                dict(Key='Other', Id='other', State='Running'), task]
+            router.sync_subtitles(True)
+            router.sync_subtitles(False)
+            task['State'] = 'Running'
+            router.sync_subtitles(True)
+            task['State'] = 'Idle'
+            router.sync_subtitles(True)
+            router.sync_subtitles(False)
+            router.sync_subtitles(False)
+            writes = [c.args[2:4] for c in request.call_args_list if c.args[2] != 'GET']
+            self.assertEqual(writes, [('DELETE', 'ScheduledTasks/Running/subs'), ('POST', 'ScheduledTasks/Running/subs')])
+
+
 class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
+    async def test_large_profile_holds_subtitles_until_worker_recovery(self):
+        large = dict(state='loaded', profile='large')
+        normal = dict(state='unloaded', profile='normal')
+        with patch.object(router, 'awac_residency_progress', side_effect=[large, large, normal, normal]), \
+                patch.object(router, 'WHISPER_PAUSE') as receipt, patch.object(router, 'run_game_task') as run, \
+                patch.object(router, 'sync_subtitles') as sync, \
+                patch.object(asyncio, 'sleep', side_effect=[None, None, None, asyncio.CancelledError]):
+            receipt.exists.side_effect = [False, True, True, False]
+            with self.assertRaises(asyncio.CancelledError):
+                await router.watch_whisper()
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual([c.args[0] for c in sync.call_args_list], [True, True, True, False])
+
     async def test_launch_pause_then_exit_restore(self):
         import win32ts
         game = [(1, 42, 'Client-Win64-Shipping.exe', None)]

@@ -27,6 +27,7 @@ from starlette.routing import Route
 
 sys.path.insert(0, os.environ.get('LABMCP_SOURCE', r'D:\Projects\LabMCP'))
 from awac import _request, awac_residency_progress, awac_status, MODELS, OLLAMA_LOOPBACK
+from auth import accounts
 
 ROOT = Path(os.environ.get('ASSISTANT_ROOT', 'D:/AI/Assistant'))
 keys = {}
@@ -917,6 +918,41 @@ def run_game_task():
                    capture_output=True, check=True, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
+def sync_subtitles(paused):
+    resume = ROOT / 'state' / 'whisper-resume.txt'
+    if not paused and not resume.exists():
+        return
+    with accounts.http('jellyfin') as client:
+        tasks = accounts.authenticated_request('jellyfin', client, 'GET', 'ScheduledTasks', None, None)
+        task = next(t for t in tasks.raise_for_status().json() if t.get('Key') == 'WhisperSubsGenerator')
+        path = 'ScheduledTasks/Running/' + task['Id']
+        if paused:
+            if task['State'] == 'Running':
+                accounts.authenticated_request('jellyfin', client, 'DELETE', path, None, None).raise_for_status()
+                resume.write_text(task['Id'])
+        elif task['Id'] == resume.read_text() and task['State'] in ('Idle', 'Running'):
+            if task['State'] == 'Idle':
+                accounts.authenticated_request('jellyfin', client, 'POST', path, None, None).raise_for_status()
+            resume.unlink()
+
+
+async def watch_whisper():
+    previous = None
+    while True:
+        try:
+            profile = await asyncio.to_thread(awac_residency_progress)
+            large = profile['state'] == 'loaded' and profile['profile'] == 'large'
+            paused = WHISPER_PAUSE.exists()
+            # AWAC removes its receipt only after the worker is healthy and admission is open.
+            await asyncio.to_thread(sync_subtitles, large or paused)
+            if large != previous and large != paused and not game_mode:
+                await asyncio.to_thread(run_game_task)
+            previous = large
+        except Exception as exc:
+            log.warning(json.dumps(dict(time=time.time(), whisperSyncError=type(exc).__name__)))
+        await asyncio.sleep(10)
+
+
 async def watch_game():
     global game_mode
     import win32ts
@@ -1013,7 +1049,7 @@ async def watch_kuma():
 
 @asynccontextmanager
 async def lifespan(app):
-    tasks = [asyncio.create_task(watch()) for watch in (watch_game, watch_kuma)]
+    tasks = [asyncio.create_task(watch()) for watch in (watch_game, watch_kuma, watch_whisper)]
     try:
         yield
     finally:

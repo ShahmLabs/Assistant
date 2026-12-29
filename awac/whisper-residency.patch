@@ -1,0 +1,158 @@
+--- a/Manage-AwacGamingPressure.py
++++ b/Manage-AwacGamingPressure.py
+@@ -1,4 +1,4 @@
+-"""Summary: Pause idle WhisperSubs during WuWa and restore it after exit.
+-Description: Request normal 4B placement before pausing the idle Whisper GPU worker.
++"""Summary: Reserve the GPU for the resident 27B model or WuWa.
++Description: Close Whisper admission, drain the current request and stop the worker until release.
+ Name: Manage-AwacGamingPressure.py
+ Component: AWAC
+@@ -121,5 +121,11 @@
+
+
++def large_loaded(residency):
++    return residency['profile'] == 'large' and residency['state'] == 'loaded'
++
++
+ def decide(previous, now, playing, ram, gpu, residency, receipt):
++    if large_loaded(residency):
++        return 'Whisper paused' if receipt is not None else 'Pause whisper'
+     # Keep the pressure fallback for a large profile if the desktop watcher is unavailable.
+     gap = now - previous.get('at', 0)
+@@ -168,19 +174,21 @@
+             return
+         current = controller('AWAC-Production', 'native-storage-status')
+-        if current['fenced'] or current['gateway']['active'] or not current['gateway']['admitting']:
++        if current['fenced'] or not current['gateway']['admitting']:
+             return
+         playing = gaming()
+         previous = json.loads(SAMPLE.read_text(encoding='utf-8')) if SAMPLE.exists() else {}
+-        if not playing and not RECEIPT.exists() and previous.get('stage', 'Normal') == 'Normal':
++        data = controller('AWAC-Telemetry', 'telemetry')
++        if data.get('Training lease') != 'None recorded':
++            return
++        telemetry = data['Native residency']
++        record = json.loads(RECEIPT.read_text(encoding='utf-8')) if RECEIPT.exists() else None
++        large = large_loaded(telemetry)
++        if not large and record is None and (current['gateway']['active'] or
++                (not playing and previous.get('stage', 'Normal') == 'Normal')):
+             return
+         now = int(time.time())
+         available = gpu_free()
+         ram = free_ram()
+-        data = controller('AWAC-Telemetry', 'telemetry')
+-        if data.get('Training lease') != 'None recorded':
+-            return
+-        telemetry = data['Native residency']
+-        record = json.loads(RECEIPT.read_text(encoding='utf-8')) if RECEIPT.exists() else None
+-        sample = dict(at=now, ramMiB=ram, gpuMiB=available, gaming=playing)
++        sample = dict(at=now, ramMiB=ram, gpuMiB=available, gaming=playing, large=large)
+         stage = decide(previous, now, playing, ram, available, telemetry, record)
+         if record is not None:
+@@ -189,12 +197,16 @@
+             if current_worker['Id'] != owner:
+                 raise RuntimeError('WhisperSubs pause owner changed')
+-            if playing and current_worker['State']['Running'] and Boundary(STATE / 'whisper.db').paused():
+-                docker('stop', '--timeout', '25', owner)
+-            elif stage == 'Resume whisper' or current_worker['State']['Running']:
+-                restore(owner, Boundary(STATE / 'whisper.db'))
+-                stage = 'Normal'
+-            publish(sample, stage)
+-            return
+-        if stage in ('Return to 4B', 'Pause whisper') and any(
++            boundary = Boundary(STATE / 'whisper.db')
++            if boundary.active():
++                publish(sample, 'Draining whisper')
++            elif stage == 'Resume whisper':
++                restore(owner, boundary)
++                publish(sample, 'Normal')
++            elif current_worker['State']['Running'] and boundary.paused():
++                stop_worker(owner, boundary, sample)
++            else:
++                publish(sample, stage)
++            return
++        if not large and stage in ('Return to 4B', 'Pause whisper') and any(
+                 gate.get('active') != 0 or gate.get('closed') is not False
+                 for gate in current['gates'].values()):
+@@ -207,5 +219,5 @@
+             publish(sample, stage)
+             return
+-        if data.get('WhisperSubs') != 'Open | 0 ticket(s)':
++        if not large and data.get('WhisperSubs') != 'Open | 0 ticket(s)':
+             publish(sample, 'Waiting for idle Whisper')
+             return
+@@ -219,38 +231,48 @@
+         owner = current_worker['Id']
+         with boundary.tx() as db:
+-            if db.execute('SELECT closed FROM gate WHERE id=1').fetchone()[0] or db.execute('SELECT 1 FROM tickets LIMIT 1').fetchone():
++            if db.execute('SELECT closed FROM gate WHERE id=1').fetchone()[0]:
++                return
++            if not large and db.execute('SELECT 1 FROM tickets LIMIT 1').fetchone():
+                 return
+             with RECEIPT.open('x', encoding='utf-8') as stream:
+                 json.dump({'worker': owner, 'started': time.time()}, stream)
+             db.execute('UPDATE gate SET closed=1 WHERE id=1')
+-        try:
+-            kuma(True)
+-            # Pick up a game exit or new admission before the stop.
+-            latest = controller('AWAC-Production', 'native-storage-status')
+-            if (not gaming() or latest['fenced'] or latest['gateway']['active']
+-                    or not boundary.paused() or worker()['Id'] != owner):
+-                restore(owner, boundary)
+-                publish(sample, 'Normal')
+-                return
+-            docker('stop', '--timeout', '25', owner)
+-            stopped = worker()
+-            if stopped['Id'] != owner or stopped['State']['Status'] != 'exited' or stopped['State'].get('OOMKilled'):
+-                raise RuntimeError('WhisperSubs stop was not clean')
+-            after = gpu_free()
+-            temporary = RECEIPT.with_suffix('.stage')
+-            temporary.write_text(json.dumps({'worker': owner, 'started': time.time(),
+-                                             'gpu_free_before_mib': available, 'gpu_free_after_mib': after}),
+-                                 encoding='utf-8')
+-            temporary.replace(RECEIPT)
+-            publish(sample, 'Whisper paused')
+-            print(f'WhisperSubs paused. RTX free MiB before={available} after={after}')
+-        except Exception:
+-            if RECEIPT.exists():
+-                restore(owner, boundary)
+-            raise
++        if not boundary.paused():
++            publish(sample, 'Draining whisper')
++            return
++        stop_worker(owner, boundary, sample)
+     finally:
+         api.CloseHandle(lock)
+
+
++def stop_worker(owner, boundary, sample):
++    try:
++        kuma(True)
++        latest = controller('AWAC-Production', 'native-storage-status')
++        large = large_loaded(controller('AWAC-Telemetry', 'telemetry')['Native residency'])
++        if (latest['fenced'] or not latest['gateway']['admitting']
++                or (not large and (not gaming() or latest['gateway']['active']))
++                or not boundary.paused() or worker()['Id'] != owner):
++            restore(owner, boundary)
++            publish(sample, 'Normal')
++            return
++        docker('stop', '--timeout', '25', owner)
++        stopped = worker()
++        if stopped['Id'] != owner or stopped['State']['Status'] != 'exited' or stopped['State'].get('OOMKilled'):
++            raise RuntimeError('WhisperSubs stop was not clean')
++        after = gpu_free()
++        temporary = RECEIPT.with_suffix('.stage')
++        temporary.write_text(json.dumps({'worker': owner, 'started': time.time(),
++                                         'gpu_free_before_mib': sample['gpuMiB'], 'gpu_free_after_mib': after}),
++                             encoding='utf-8')
++        temporary.replace(RECEIPT)
++        publish(sample, 'Whisper paused')
++        print(f"WhisperSubs paused. RTX free MiB before={sample['gpuMiB']} after={after}")
++    except Exception:
++        if RECEIPT.exists():
++            restore(owner, boundary)
++        raise
++
++
+ if __name__ == '__main__':
+     main()
