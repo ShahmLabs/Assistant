@@ -1,0 +1,169 @@
+--- a/Manage-AwacGamingPressure.py
++++ b/Manage-AwacGamingPressure.py
+@@ -1,4 +1,4 @@
+-"""Summary: Reserve the GPU for the resident 27B model or WuWa.
++"""Summary: Reserve the GPU for the resident coding model or WuWa.
+ Description: Close Whisper admission, drain the current request and stop the worker until release.
+ Name: Manage-AwacGamingPressure.py
+ Component: AWAC
+@@ -6,19 +6,17 @@
+ Execution: Scheduled Python worker
+ Trigger: HomeLab Applications AWAC ReleaseGamingMemory, every two minutes
+ Parameters: None
+-Dependencies: AWAC pipes, Docker Desktop, Windows, NVIDIA SMI and KumaSync
++Dependencies: AWAC pipes, Docker Desktop, Windows, NVIDIA SMI and Kuma
+ Permissions: Existing AWAC scheduled operator
+ Inputs: Game presence, available RAM and VRAM, workload gates and pause receipt
+ Outputs: gaming-pressure.json and an owned worker pause receipt
+ Logging: gaming-whispersubs-latest.log
+ ExitCodes: Zero for a completed observation. Failures propagate to the launcher.
+ SideEffects: Can unload RP or 27B and temporarily stop idle WhisperSubs.
+-Recovery: Verify worker identity and health before releasing its maintenance and gate.
++Recovery: Verify worker identity and health before resuming its monitors and reopening the gate.
+ Example: Inspect gaming-pressure.json to see the last decision without triggering it.
+ """
+-import importlib.util
+ import ctypes
+-import hashlib
+ import json
+ from pathlib import Path
+ import subprocess
+@@ -57,14 +55,64 @@
+     return result
+
+
+-def kuma(desired):
+-    source = STATE / 'whispersubs-monitor-v15' / 'KumaSync.py'
+-    if hashlib.sha256(source.read_bytes()).hexdigest() != 'e0f3d3e866316a54772d613713100ade2bc729bf8acc19313a268751116d681a':
+-        raise RuntimeError('WhisperSubs monitoring helper changed')
+-    spec = importlib.util.spec_from_file_location('gaming_kuma_scope', source)
+-    module = importlib.util.module_from_spec(spec)
+-    spec.loader.exec_module(module)
+-    module.set_desired(desired)
++MONITORS = {110: 'WhisperSubs | GPU Worker Health', 111: 'WhisperSubs | Chunk Proxy Health'}
++MONITOR_RPC = """
++const {io} = require('/app/node_modules/socket.io-client');
++const {auth, event, ids} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
++if (!['pauseMonitor','resumeMonitor'].includes(event) || !ids.every(id => [110,111].includes(id)))
++    throw Error('Unexpected monitor operation');
++const socket = io('http://127.0.0.1:4301', {autoConnect:false, reconnection:false, timeout:5000});
++const send = (name, arg) => new Promise((resolve, reject) =>
++    socket.timeout(8000).emit(name, arg, (err, reply) =>
++        err || reply?.ok !== true ? reject(Error(name)) : resolve()));
++(async () => {
++    await new Promise((ok, fail) => socket.once('connect', ok).once('connect_error', fail).connect());
++    if (typeof auth.username === 'string') await send('login', {username:auth.username, password:auth.password});
++    else await send('loginByToken', auth.token);
++    for (const id of ids) await send(event, id);
++})().catch(() => { process.exitCode = 1; }).finally(() => socket.disconnect());
++"""
++
++
++def monitor_state():
++    rows = json.loads(docker('exec', 'local-uptime-kuma', 'sqlite3', '-readonly', '-json', '/app/data/kuma.db',
++                             "SELECT id,name,active FROM monitor WHERE id IN (110,111) AND type='http'"))
++    if {r['id']: r['name'] for r in rows} != MONITORS:
++        raise RuntimeError('WhisperSubs monitor identity changed')
++    return {r['id'] for r in rows if r['active']}
++
++
++def kuma(pause):
++    from maintenance_exclusion import MutationGate
++    from monitoring_production import read_protected
++
++    with MutationGate(STATE).locked():
++        record = json.loads(RECEIPT.read_bytes())
++        active = monitor_state()
++        # Persist ownership before the first RPC so a partial pause can be reversed.
++        if pause and 'monitors' not in record:
++            record['monitors'] = sorted(active)
++            save_receipt(record)
++        owned = set(record.get('monitors', []))
++        if not owned <= MONITORS.keys():
++            raise RuntimeError('Invalid WhisperSubs monitor ownership')
++        change = owned & active if pause else owned - active
++        if not change:
++            return
++        event = 'pauseMonitor' if pause else 'resumeMonitor'
++        payload = dict(auth=read_protected(STATE / 'credentials.dpapi')['kuma'], event=event, ids=sorted(change))
++        subprocess.run(['docker.exe', '--context', 'desktop-linux', 'exec', '-i', 'local-uptime-kuma',
++                        'node', '-e', MONITOR_RPC], input=json.dumps(payload), text=True,
++                       capture_output=True, timeout=40, check=True)
++        if (monitor_state() & owned) != (set() if pause else owned):
++            raise RuntimeError('WhisperSubs monitor change not confirmed')
++        print(event, sorted(change))
++
++
++def save_receipt(record):
++    temporary = RECEIPT.with_suffix('.stage')
++    temporary.write_text(json.dumps(record), encoding='utf-8')
++    temporary.replace(RECEIPT)
+
+
+ def healthy(owner):
+@@ -80,14 +128,17 @@
+
+
+ def restore(owner, boundary):
+-    current = worker()
+-    if current['Id'] != owner or current['State'].get('OOMKilled'):
+-        raise RuntimeError('WhisperSubs identity or exit state requires review')
+-    if not current['State']['Running']:
+-        docker('start', owner)
+-    healthy(owner)
+-    boundary.restore(False)
+-    kuma(False)
++    try:
++        current = worker()
++        if current['Id'] != owner or current['State'].get('OOMKilled'):
++            raise RuntimeError('WhisperSubs identity or exit state requires review')
++        if not current['State']['Running']:
++            docker('start', owner)
++        healthy(owner)
++        boundary.restore(False)
++    finally:
++        # Failed recovery must be visible to Kuma too.
++        kuma(False)
+     RECEIPT.unlink()
+     print('WhisperSubs recovered')
+
+@@ -195,15 +246,22 @@
+             owner = record['worker']
+             current_worker = worker()
+             if current_worker['Id'] != owner:
++                kuma(False)
+                 raise RuntimeError('WhisperSubs pause owner changed')
+             boundary = Boundary(STATE / 'whisper.db')
++            if stage != 'Resume whisper':
++                # Controller recovery can reopen admission while our reservation still exists.
++                boundary.pause()
+             if boundary.active():
+                 publish(sample, 'Draining whisper')
+             elif stage == 'Resume whisper':
+                 restore(owner, boundary)
+                 publish(sample, 'Normal')
+-            elif current_worker['State']['Running'] and boundary.paused():
+-                stop_worker(owner, boundary, sample)
++            elif current_worker['State']['Running']:
++                if boundary.paused():
++                    stop_worker(owner, boundary, sample)
++                else:
++                    publish(sample, 'Draining whisper')
+             else:
+                 publish(sample, stage)
+             return
+@@ -261,11 +319,9 @@
+         if stopped['Id'] != owner or stopped['State']['Status'] != 'exited' or stopped['State'].get('OOMKilled'):
+             raise RuntimeError('WhisperSubs stop was not clean')
+         after = gpu_free()
+-        temporary = RECEIPT.with_suffix('.stage')
+-        temporary.write_text(json.dumps({'worker': owner, 'started': time.time(),
+-                                         'gpu_free_before_mib': sample['gpuMiB'], 'gpu_free_after_mib': after}),
+-                             encoding='utf-8')
+-        temporary.replace(RECEIPT)
++        record = json.loads(RECEIPT.read_bytes())
++        record.update(gpu_free_before_mib=sample['gpuMiB'], gpu_free_after_mib=after)
++        save_receipt(record)
+         publish(sample, 'Whisper paused')
+         print(f"WhisperSubs paused. RTX free MiB before={sample['gpuMiB']} after={after}")
+     except Exception:
