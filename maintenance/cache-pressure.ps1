@@ -6,7 +6,7 @@ $ErrorActionPreference='Stop'
 $targetMiB=5120
 function Get-ReclaimMiB($available,$gaming,$busy) {
     if ($busy -or $available -ge $targetMiB) {return 0}
-    $cap = if ($gaming) {128} elseif ($available -lt 2048) {512} else {256}
+    $cap = if ($gaming) {128} elseif ($available -lt 3072) {512} else {256}
     $amount = [Math]::Min([double]$cap,[double]($targetMiB-$available))
     if ($amount -lt 64) {return 0}
     return [int]$amount
@@ -22,7 +22,10 @@ function Get-Pressure {
 $state=Join-Path $PSScriptRoot 'last-host-reclaim.json'
 if (!$Inspect -and !$OnDemand -and (Test-Path -LiteralPath $state)) {
     $previous=Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
-    $delay=if ($previous.ExitCode -ne 0 -or $previous.AvailableAfterMiB -lt ($previous.AvailableBeforeMiB+32)) {30} else {10}
+    $delay=if ($previous.ExitCode -ne 0) {30}
+           elseif ($previous.AttemptedMiB -lt $previous.RequestedMiB) {5}
+           elseif ($previous.AvailableAfterMiB -lt ($previous.AvailableBeforeMiB+32)) {30}
+           else {10}
     if ((Get-Date) - (Get-Item -LiteralPath $state).LastWriteTime -lt [timespan]::FromMinutes($delay)) {return}
 }
 # Scheduled and on-demand tasks share one reclaim budget.
@@ -108,7 +111,7 @@ if (!$amount) {return}
 $result|ConvertTo-Json|Set-Content -LiteralPath $state
 $result.ExitCode=0
 $result.AttemptedMiB=0
-foreach ($id in $names.Keys) {
+foreach ($id in ($names.Keys | Sort-Object { $plan[$names[$_]] } -Descending)) {
     $size=$plan[$names[$id]]
     if (!$size) {continue}
     $now=Get-Pressure
