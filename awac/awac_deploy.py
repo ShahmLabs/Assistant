@@ -19,6 +19,7 @@ from deploy_128k_checkpoint_limit import change_mode, require_mode
 code = STATE / 'code-direct-27b-v1'
 stage = Path(r'D:\AI\Assistant\packages\awac-128k')
 wud = Path(r'D:\Docker\Maintenance\WUD-Custom-Updates\V19-Automatic')
+wud_approval = Path(r'C:\Program Files\HomeLab\WUD-dashboard.sha256')
 manifest = '31E3D2503025C08E132874D45B166C667C623525948757D67B099E261B065BBE'
 candidate = '9F8191A6954E98BCD0972EC250C2CFC80A28FF97D22DE6B58DB3D1B4CD2B424E'
 task_path = r" -TaskPath '\HomeLab\Applications\AWAC\' -TaskName "
@@ -317,6 +318,12 @@ def project_sources(sources, original, target, package_pin, *, requests_pin=Fals
     for name, pin in json.loads(hashes).items():
         path = wud / name
         check((digest(updated[path]) if path in updated else host.sha(path)) == pin, name)
+    # Publish only the reviewed projection, in the same transaction as the
+    # package. The normal readback and rollback cover both files.
+    if wud_approval.exists():
+        prior[wud_approval] = wud_approval.read_bytes()
+        check(prior[wud_approval] == package_pin.encode(), 'WUD dashboard predecessor changed')
+        updated[wud_approval] = digest(hashes).encode()
     if collector_files:
         prior[collector], updated[collector] = collector_files
     return prior, updated
