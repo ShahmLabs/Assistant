@@ -1,0 +1,135 @@
+--- a/native_endpoint.py
++++ b/native_endpoint.py
+@@ -93,7 +93,10 @@
+         if committed and committed['profile'] in ('large', 'compact') and 'rtx-4b-small' in self.metadata:
+             catalog[MODEL_4B] = self.metadata['rtx-4b-small']
+-        if MODEL_27B in catalog and self.large_context:
+-            entry = catalog[MODEL_27B]
+-            catalog[MODEL_27B] = dict(entry, details=dict(entry['details'], context_length=self.large_context))
++        coding = MODEL_27B
++        if committed and committed['profile'] == 'large':
++            coding = committed['placements']['rtx-27b']['model']
++        if coding in catalog and self.large_context:
++            entry = catalog[coding]
++            catalog[coding] = dict(entry, details=dict(entry['details'], context_length=self.large_context))
+         return catalog
+
+--- a/native_runner.py
++++ b/native_runner.py
+@@ -261,5 +261,5 @@
+                     raise StartupTimeout('Worker health deadline expired')
+                 self._verify_listener(port, process.pid)
+-                if backend == 'rtx-27b' and context == 131072:
++                if backend == 'rtx-27b' and (context == 131072 or qwen4):
+                     _lower_gpu_priority(process)
+                 probe = {'prompt': 'health', 'n_predict': 0}
+@@ -326,5 +326,5 @@
+                           no_host=load_mode == 'dio', strict_weights=strict_weights,
+                           production_mtp=mtp and (strict_weights or qwen4), text_only=identity['model'] == MODEL_RP,
+-                          cpu_projector=self.worker['backend'] == 'rtx-4b-small')
++                          cpu_projector=self.worker['backend'] == 'rtx-4b-small', draft_context=endpoint.context)
+         if not re.search(rf'\bn_ctx_slot\s*=\s*{endpoint.context}\b', text):
+             raise RuntimeError('Native runner context differs from the approved profile')
+@@ -378,5 +378,5 @@
+
+ def _verify_placement(device, text, rows, nvidia_pid=None, luid=None, *,
+-                      no_host=False, strict_weights=False, production_mtp=False, text_only=False, cpu_projector=False):
++                      no_host=False, strict_weights=False, production_mtp=False, text_only=False, cpu_projector=False, draft_context=131072):
+     layers = re.findall(r'offloaded\s+(\d+)/(\d+)\s+layers to GPU', text)
+     if not layers or any(loaded == '0' or loaded != total for loaded,total in layers):
+@@ -393,5 +393,5 @@
+         if not re.search(r'\bK \(q8_0\):[^\n]+\bV \(q8_0\):', target):
+             raise RuntimeError('Roleplay target cache is unverified')
+-    elif not re.search(rf'mtmd_subcontext: using {re.escape(projector_device)} backend\b', text):
++    elif not re.search(rf'mtmd_(?:subcontext|backends): using {re.escape(projector_device)} backend\b', text):
+         raise RuntimeError('Native projector placement is unverified')
+     if not rows:
+@@ -427,5 +427,4 @@
+         startup, ready, _ = text.partition('server_run_i: model loaded')
+         text, creation, draft = startup.partition('creating MTP draft context against the target model')
+-        draft_context = 131072
+         draft_kv = 'f16'
+         if not (ready and creation
+@@ -434,4 +433,5 @@
+                 and re.search(r'\bCUDA0\s+h_nextn buffer size\b', draft)):
+             raise RuntimeError('Native MTP draft allocation is unverified')
++    shared_compute = 'sched_new: sharing the compute buffers of the parent context' in draft
+     startup_lines = [(False, line) for line in text.splitlines()]
+     startup_lines.extend((True, line) for line in draft.splitlines())
+@@ -451,5 +451,5 @@
+             raise RuntimeError('Unexpected MTP next-token buffer placement')
+         labels.add((owner,kind))
+-        if draft_line and kind == 'compute' and 'sched_reserve:' in line:
++        if (draft_line or shared_compute) and kind == 'compute' and 'sched_reserve:' in line:
+             # The draft scheduler can replace its startup allocation before serving.
+             draft_compute[owner] = max(draft_compute.get(owner, 0), float(size))
+--- a/residency_requests.py
++++ b/residency_requests.py
+@@ -14,5 +14,5 @@
+ RP_ACTIONS = {'residency-load-rp': 0, **{f'residency-load-rp-mtp{n}': n for n in range(1, 5)}}
+ CONTEXT_CHANGES = {'residency-context-64k': 65536, 'residency-context-128k': 131072}
+-RESIDENCY_ACTIONS = frozenset(CONTEXT_CHANGES) | frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-load-qwen4', 'residency-unload',
++RESIDENCY_ACTIONS = frozenset(CONTEXT_CHANGES) | frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-load-qwen4', 'residency-load-qwen4-64k', 'residency-unload',
+     'residency-game-allow', 'residency-game-protect'}
+ PRESSURE_RAM_MIB = 1024
+@@ -144,5 +144,5 @@
+             self.context = RP_POLICY['context']
+         elif load and self.configure_context is not None:
+-            self.context = self.configure_context(131072, qwen4=True) if self.qwen4 else self.configure_context(context)
++            self.context = self.configure_context(context, qwen4=True) if self.qwen4 else self.configure_context(context)
+         self.target = 'normal' if not load else 'rp' if profile else 'large'
+         if self.target != 'rp':
+@@ -350,10 +350,8 @@
+         if action not in RESIDENCY_ACTIONS or action.startswith('residency-game-'):
+             raise ValueError('Unsupported residency command')
+-        if action == 'residency-load-qwen4':
+-            self.request(True, 131072, qwen4=True)
++        if action in ('residency-load-qwen4', 'residency-load-qwen4-64k'):
++            self.request(True, 65536 if action.endswith('-64k') else 131072, qwen4=True)
+         elif action in CONTEXT_CHANGES:
+             with self.lock:
+-                if self.qwen4:
+-                    raise RuntimeError('Qwen4 uses a fixed 128K context')
+                 if (self.closed or self.state != 'loaded' or self.target != 'large'
+                         or not self.desired or (self.future is not None and not self.future.done())
+--- a/residency_runtime.py
++++ b/residency_runtime.py
+@@ -256,9 +256,10 @@
+         context = self.default_large_context if context is None else context
+         self.settings['rtx-27b']['context'] = context
+-        self.journal.large_context = context
+-        self.runners['rtx-4b-small'].large_context = context
++        # Both Qwen4 sizes reserve the RTX for the MoE and keep the helper on Intel.
++        self.journal.large_context = 131072 if qwen4 else context
++        self.runners['rtx-4b-small'].large_context = self.journal.large_context
+         self.settings['rtx-27b']['microbatch'] = 64
+         self.settings['rtx-27b']['kv'] = 'q8_0' if context == 131072 and not qwen4 else 'q4_0'
+-        self.settings['rtx-27b']['mtp'] = context == 131072
++        self.settings['rtx-27b']['mtp'] = qwen4 or context == 131072
+         self.endpoints.large_context = context
+         return context
+--- a/residency_transition.py
++++ b/residency_transition.py
+@@ -50,5 +50,5 @@
+     if desired and current and current['profile'] == 'large' and 'rtx-4b-small' not in failed:
+         helper = current['placements']['rtx-4b-small']
+-        if (helper['device'] != 'CUDA0') != (settings['rtx-27b']['context'] == 131072):
++        if (helper['device'] != 'CUDA0') != (settings['rtx-27b'].get('qwen4') or settings['rtx-27b']['context'] == 131072):
+             failed = (*failed, 'rtx-4b-small')
+     if not failed:
+--- a/runner_profile.py
++++ b/runner_profile.py
+@@ -68,5 +68,5 @@
+                       and load_mode == 'dio' and microbatch == 64 and strict_weights and warmup)
+     if qwen4:
+-        if not (mtp and backend == 'rtx-27b' and context == 131072 and kv == 'q4_0' and load_mode == 'mmap'
++        if not (mtp and backend == 'rtx-27b' and context in (65536, 131072) and kv == 'q4_0' and load_mode == 'mmap'
+                 and microbatch == 64 and not strict_weights and warmup):
+             raise ValueError('Invalid Qwen4 profile')
+@@ -94,5 +94,5 @@
+         '-b', '256' if production_mtp else '512', '-ub', str(microbatch), '--spec-type', 'draft-mtp' if mtp else 'none',
+     ]
+-    if backend == 'rtx-27b' and context == 131072:
++    if backend == 'rtx-27b' and (context == 131072 or qwen4):
+         args.extend(('--ctx-checkpoints', '8'))
+     if rp:

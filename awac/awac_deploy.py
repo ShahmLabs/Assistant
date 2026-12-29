@@ -401,7 +401,7 @@ def restart():
     host.ps(f"Enable-ScheduledTask{task_path}RecoverController | Out-Null")
 
 
-def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None):
+def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None, context_update=False):
     global manifest
     game_mode = game_mode or kv or bool(qwen_pin)
     gaming = code / 'residency_runtime.py' in updated
@@ -424,7 +424,7 @@ def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None):
         backup = STATE / 'rollback' / ('assistant-kv-128k-v1' if kv else 'assistant-demand-cache-v6')
         manifest = '46AC43C0F196E8CDBDA1F5A5C1D4654E05C0B88453C8849436C6F5D93A780039'
     if qwen_pin:
-        backup = STATE / 'rollback' / 'assistant-qwen4-v1'
+        backup = STATE / 'rollback' / ('assistant-qwen4-context-v1' if context_update else 'assistant-qwen4-v1')
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
           {'StartController': 'Running', 'RecoverController': 'Ready'}, 'Unexpected controller task state')

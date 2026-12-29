@@ -13,6 +13,23 @@ from residency_requests import ResidencyRequests
 
 
 class CodingModeTests(unittest.TestCase):
+    def test_context_change_preserves_qwen4(self):
+        selected = []
+        def configure(context, *, qwen4=False):
+            selected.append((context, qwen4))
+            return context
+
+        queue = ResidencyRequests(lambda profile, progress: {'profile': profile}, lambda: True,
+                                  configure_context=configure)
+        try:
+            for action in ('residency-load-qwen4-64k', 'residency-context-128k', 'residency-context-64k'):
+                queue.command(action)
+                queue.future.result(3)
+                self.assertTrue(queue.status()['qwen4'])
+            self.assertEqual(selected, [(65536, True), (131072, True), (65536, True)])
+        finally:
+            queue.close()
+
     def test_idle_load_and_wrong_model(self):
         for requested, other in ((MODEL_27B, MODEL_QWEN4), (MODEL_QWEN4, MODEL_27B)):
             with self.subTest(requested=requested):
