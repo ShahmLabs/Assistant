@@ -283,6 +283,13 @@ def require_rp_memory(""")
                    for name, pin in pins.items()]
         original, target = launcher, candidate
         package_pin = '296D418172CDBF2030D929FE16D5C976BBED7828CC338CBEC7A3654B0D6F4947'
+    return project_sources(sources, original, target, package_pin, requests_pin=game_mode,
+                           runtime_pin=gaming or recovery or rp_floor or kv, recovery=recovery,
+                           collector_files=(old_probe, probe) if storage else None)
+
+
+def project_sources(sources, original, target, package_pin, *, requests_pin=False, runtime_pin=False,
+                    recovery=False, collector_files=None):
     prior, updated = prepare_reviewed_controller_sources(sources, original)
     check(digest(updated[LIVE]) == target, 'Unexpected launcher projection')
     package = wud / 'PackageHashes.json'
@@ -296,12 +303,12 @@ def require_rp_memory(""")
         old = digest(prior[path]).encode()
         check(hashes.count(old) == 1 and prior[path].count(original.encode()) == count, 'WUD pin drift')
         updated[path] = prior[path].replace(original.encode(), target.encode())
-        if game_mode:
+        if requests_pin:
             requests = code / 'residency_requests.py'
             pin = digest(prior[requests]).encode()
             check(updated[path].count(pin) == 1, 'WUD request module drift')
             updated[path] = updated[path].replace(pin, digest(updated[requests]).encode())
-        if gaming or recovery or rp_floor or kv:
+        if runtime_pin:
             runtime = host_module if recovery else code / 'residency_runtime.py'
             check(updated[path].count(digest(prior[runtime]).encode()) == 1, 'Runtime pin drift')
             updated[path] = updated[path].replace(digest(prior[runtime]).encode(), digest(updated[runtime]).encode())
@@ -310,8 +317,8 @@ def require_rp_memory(""")
     for name, pin in json.loads(hashes).items():
         path = wud / name
         check((digest(updated[path]) if path in updated else host.sha(path)) == pin, name)
-    if storage:
-        prior[collector], updated[collector] = old_probe, probe
+    if collector_files:
+        prior[collector], updated[collector] = collector_files
     return prior, updated
 
 
@@ -348,17 +355,19 @@ def resident():
         return json.load(response)
 
 
-def verify_live(context, game_mode=False, kv=False):
+def verify_live(context, game_mode=False, kv=False, qwen_pin=None):
     result = resident()
     if game_mode:
         # A game may start or exit while the controller is draining.
-        check(host.sha(code / 'residency_runtime.py') == (kv_runtime if kv else
+        check(host.sha(code / 'residency_runtime.py') == (qwen_pin or kv_runtime if kv or qwen_pin else
               '7DD779E579F95585BEA5FEEBF54AE9508B56850D233249B0A01C76CB774F4A8B'),
               'Unexpected game runtime')
         from win_pipe import client
         reply = client('AWAC-Telemetry', {'action': 'telemetry'}, timeout=5)
         state = reply['result']['Native residency']
         check(state['profile'] == 'normal' and state['state'] == 'unloaded', 'Waiting for standalone profile')
+        if qwen_pin:
+            check(state.get('qwen4_available') is True, 'Missing Qwen4 controls')
         context = 32768 if state.get('game_name') else 262144
     check(result.get('awac_resident_epoch') and len(result['models']) == 1
           and result['models'][0]['context_length'] == context, 'Waiting for standalone resident')
@@ -392,9 +401,9 @@ def restart():
     host.ps(f"Enable-ScheduledTask{task_path}RecoverController | Out-Null")
 
 
-def deploy(prior, updated, context, game_mode=False, kv=False):
+def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None):
     global manifest
-    game_mode = game_mode or kv
+    game_mode = game_mode or kv or bool(qwen_pin)
     gaming = code / 'residency_runtime.py' in updated
     backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
     previous = 262144 if gaming else 131072 if context == 262144 else 32768
@@ -414,6 +423,8 @@ def deploy(prior, updated, context, game_mode=False, kv=False):
     if game_mode:
         backup = STATE / 'rollback' / ('assistant-kv-128k-v1' if kv else 'assistant-demand-cache-v6')
         manifest = '46AC43C0F196E8CDBDA1F5A5C1D4654E05C0B88453C8849436C6F5D93A780039'
+    if qwen_pin:
+        backup = STATE / 'rollback' / 'assistant-qwen4-v1'
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
           {'StartController': 'Running', 'RecoverController': 'Ready'}, 'Unexpected controller task state')
@@ -428,7 +439,7 @@ def deploy(prior, updated, context, game_mode=False, kv=False):
     if game_mode:
         from functools import partial
         boot = gate.read_bytes()
-        check(digest(boot) == '08A1AB33B6631BDC08FDA09F899DAD22FFF5CB0608DF1D6158956E5CD5D8FA60', 'Boot gate drift')
+        check(digest(boot) == (kv_gate if qwen_pin else '08A1AB33B6631BDC08FDA09F899DAD22FFF5CB0608DF1D6158956E5CD5D8FA60'), 'Boot gate drift')
         boot_scope = {'__name__': 'boot_gate'}
         exec(compile(boot, str(gate), 'exec'), boot_scope)
         approved, pending = boot_scope['BootGate'](host.state).files()
@@ -483,7 +494,7 @@ def deploy(prior, updated, context, game_mode=False, kv=False):
         wait_for(lambda: require_mode('maintenance'), 150)
         change_mode('normal')
     try:
-        wait_for(lambda: verify_live(context, game_mode, kv), 240)
+        wait_for(lambda: verify_live(context, game_mode, kv, qwen_pin), 240)
     except Exception:
         check(host.gateway()['active'] == 0, 'Busy after restart, defer rollback')
         change_mode('maintenance')

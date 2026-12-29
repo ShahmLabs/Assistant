@@ -1,0 +1,413 @@
+--- a/gateway.py
++++ b/gateway.py
+@@ -14,5 +14,5 @@
+                          ollama_chat_to_native, ollama_generate_to_native, ollama_raw_to_native,
+                          openai_chat_to_native, openai_completion_to_native)
+-from residency_control import MODEL_27B
++from residency_control import MODEL_QWEN4, MODEL_27B
+ from residency_requests import LargePressureHold
+ from residency_diagnostics import Incident
+@@ -185,5 +185,5 @@
+         return self.reply_json(status, {'error': message, 'code': code})
+     def readiness_error(self, native, model, error, code, status=503):
+-        if model not in (MODEL_27B, MODEL_RP, MODEL_4B):
++        if model not in (MODEL_27B, MODEL_QWEN4, MODEL_RP, MODEL_4B):
+             model = 'unrecognized'
+         requests = native.requests
+@@ -211,5 +211,5 @@
+
+         if incident is None:
+-            incident = Incident('gateway', model, native.large_context if model == MODEL_27B else None)
++            incident = Incident('gateway', model, native.large_context if model in (MODEL_27B, MODEL_QWEN4) else None)
+         failure = getattr(error, 'failure', None) or incident.failure
+         if not failure or reason or isinstance(error, TimeoutError):
+@@ -351,6 +351,11 @@
+                             if not isinstance(model, str) or not model:
+                                 raise ValueError('Native chat model required')
++                            active = native.conflicting_model(model)
++                            if active:
++                                return self.error_json(409, 'WRONG_MODEL_LOADED',
++                                    f'AWAC: Wrong model loaded. Requested {model}, but {active} is loaded. '
++                                    'Unload the active model in AWAC before switching.')
+                             effort = 'medium'
+-                            if model == MODEL_27B and path.path in ('/v1/chat/completions', '/api/chat'):
++                            if model in (MODEL_27B, MODEL_QWEN4) and path.path in ('/v1/chat/completions', '/api/chat'):
+                                 effort = request.pop('reasoning_effort', 'medium')
+                             epoch = request.pop('awac_resident_epoch', None)
+@@ -386,5 +391,8 @@
+                                     admission.enter_context(self.server.gate.request())
+                                 else:
+-                                    native.prepare_large(timeout=180)
++                                    if model == MODEL_QWEN4:
++                                        native.prepare_large(timeout=300, qwen4=True)
++                                    else:
++                                        native.prepare_large(timeout=180)
+                                 port, key, current_context = routes.enter_context(native.route(model, require_open=True))
+                                 if current_context != context:
+--- a/native_endpoint.py
++++ b/native_endpoint.py
+@@ -8,5 +8,5 @@
+
+ from native_chat import MODEL_4B, MODEL_RP, RP_POLICY
+-from residency_control import MODEL_27B, profile_models
++from residency_control import MODEL_QWEN4, MODEL_27B, profile_models
+
+
+@@ -48,4 +48,15 @@
+                     self._last_large_finish is not None and now - self._last_large_finish < 60)
+
++    def conflicting_model(self, model):
++        if model not in (MODEL_27B, MODEL_QWEN4, MODEL_RP) or self.snapshot is None:
++            return None
++        current = self.snapshot()
++        if current:
++            for slot in ('rtx-27b', 'rtx-rp'):
++                active = current['placements'].get(slot, {}).get('model')
++                if active and active != model:
++                    return active
++        return None
++
+     def pending_context(self, model):
+         if model == MODEL_RP and self.requests is not None:
+@@ -53,11 +64,11 @@
+             if not current or current['profile'] not in ('rp', 'rp-intel'):
+                 return RP_POLICY['context']
+-        if (model == MODEL_27B and self.requests is not None and self.large_requested is not None
++        if (model in (MODEL_27B, MODEL_QWEN4) and self.requests is not None and self.large_requested is not None
+                 and (not self.large_requested() or 'rtx-27b' not in self.endpoints)):
+-            return self.large_context
++            return 131072 if model == MODEL_QWEN4 else self.large_context
+         return None
+
+-    def prepare_large(self, timeout):
+-        pending = self.requests.request(True)
++    def prepare_large(self, timeout, *, qwen4=False):
++        pending = self.requests.request(True, 131072, qwen4=True) if qwen4 else self.requests.request(True)
+         if pending is not None:
+             pending.result(timeout)
+@@ -75,5 +86,5 @@
+         if self.metadata is None:
+             raise RuntimeError('Native model catalog is unavailable')
+-        catalog = {name: self.metadata[name] for name in (MODEL_4B, MODEL_27B, MODEL_RP)
++        catalog = {name: self.metadata[name] for name in (MODEL_4B, MODEL_27B, MODEL_QWEN4, MODEL_RP)
+                    if name in self.metadata}
+         committed = self.snapshot() if self.snapshot else None
+@@ -110,8 +121,14 @@
+             if require_open and (self.control.gate.closed or not self.control.permits()):
+                 raise RuntimeError('Native admission closed while waiting for the model')
+-            backend = self.control.backend(model, expected_epoch=expected_epoch)
++            # Both coding models use the same exclusive large slot. Check the committed identity before routing.
++            coding = model in (MODEL_27B, MODEL_QWEN4)
++            backend = self.control.backend(MODEL_27B if coding else model, expected_epoch=expected_epoch)
++            if coding and self.snapshot:
++                active = self.snapshot()
++                if not active or active['placements'][backend]['model'] != model:
++                    raise LookupError('Requested coding model is not active')
+             if model == MODEL_RP:
+                 self._verify_rp(backend)
+-            if model == MODEL_27B and (self.large_requested is None or not self.large_requested()):
++            if coding and (self.large_requested is None or not self.large_requested()):
+                 raise LookupError('No active 27B lease')
+             record = self.endpoints[backend]
+@@ -150,4 +167,6 @@
+             allocated = self.runners[backend].resident_vram(placement)
+             if allocated is not None and backend in endpoints:
++                if backend == 'rtx-27b':
++                    model = placement['model']
+                 metadata = self.metadata.get(backend, self.metadata[model])
+                 result.append(dict(metadata, context_length=endpoints[backend].context,
+--- a/native_runner.py
++++ b/native_runner.py
+@@ -19,5 +19,5 @@
+ from residency_diagnostics import Incident, StartupTimeout, WorkerExited, current, stderr_tail
+ from native_job import Job
+-from residency_control import MODEL_RP
++from residency_control import MODEL_QWEN4, MODEL_RP
+ from native_chat import RP_POLICY
+ from runner_profile import uses_intel, is_vulkan_device, runner_arguments, select_native_device, verify_screening_profile
+@@ -192,5 +192,5 @@
+     def _start(self, backend, weights, projector, port, context, kv, timeout=120, check=None, *,
+               load_mode='mmap', microbatch=512, strict_weights=False, warmup=None, mtp=False,
+-              draft=0, verify_weights=None):
++              draft=0, verify_weights=None, qwen4=False):
+         if self.job is not None:
+             raise RuntimeError('Native runner already owns a process')
+@@ -199,4 +199,6 @@
+                 raise RuntimeError('Missing roleplay admission probe')
+             check()
++        if qwen4 and (backend != 'rtx-27b' or Path(weights) != verify_weights()):
++            raise RuntimeError('Qwen4 weight verification failed')
+         if backend == 'rtx-rp':
+             if (warmup is not True or not callable(verify_weights)
+@@ -221,10 +223,10 @@
+             if self.dll != expected_dll:
+                 raise RuntimeError('Native backend DLL does not match the authorized device')
+-            env = self._environment(backend, production_mtp=mtp and strict_weights)
++            env = self._environment(backend, production_mtp=mtp and (strict_weights or qwen4))
+             device = self._discover_device(backend, env)
+             args = runner_arguments(backend, self.executable, weights, projector, port,
+                                     self.key_file, context, kv, device=device,
+                                     load_mode=load_mode, microbatch=microbatch, strict_weights=strict_weights,
+-                                    warmup=warmup is not False, mtp=mtp, draft=draft, large_context=self.large_context)
++                                    warmup=warmup is not False, mtp=mtp, draft=draft, large_context=self.large_context, qwen4=qwen4)
+             model = args[args.index('--alias')+1]
+             self.worker['model'] = model
+@@ -237,4 +239,6 @@
+                 trim_pending = backend == 'rtx-4b-rp' and load_mode == 'mmap'
+                 while process.poll() is None and time.monotonic() < deadline:
++                    if qwen4:
++                        _trim_companion(process)
+                     if trim_pending and _trim_companion(process):
+                         trim_pending = False
+@@ -315,7 +319,11 @@
+              'nvidia_compute_pid_confirmed':nvidia_pid,'cuda_adapter_luid':luid},
+             indent=2),encoding='utf-8')
++        qwen4 = identity['model'] == MODEL_QWEN4
++        if qwen4 and ('per_layer_token_embd.weight (size = 10986 MiB) lazy read enabled' not in text
++                      or 'offloaded 42/42 layers to GPU' not in text):
++            raise RuntimeError('Qwen4 layer placement or on-demand embeddings unverified')
+         _verify_placement(identity['device'], text, rows, nvidia_pid, luid,
+                           no_host=load_mode == 'dio', strict_weights=strict_weights,
+-                          production_mtp=mtp and strict_weights, text_only=identity['model'] == MODEL_RP,
++                          production_mtp=mtp and (strict_weights or qwen4), text_only=identity['model'] == MODEL_RP,
+                           cpu_projector=self.worker['backend'] == 'rtx-4b-small')
+         if not re.search(rf'\bn_ctx_slot\s*=\s*{endpoint.context}\b', text):
+--- a/production_native_factory.py
++++ b/production_native_factory.py
+@@ -14,5 +14,5 @@
+ from runner_profile import CONTEXT_4B, KV_4B, RP_ASSISTANT
+ from native_chat import RP_POLICY, load_rp_policy
+-from residency_control import MODEL_RP, MODEL_27B
++from residency_control import MODEL_QWEN4, MODEL_RP, MODEL_27B
+ from residency_inputs import model_files, protect_inputs, safe_relative, verify_input
+ from residency_journal import ResidencyJournal
+@@ -28,4 +28,14 @@
+ COMPACT_4B = SOLO_4B.with_name('Qwen3.5-4B-Q3_K_S-compact.gguf')
+ COMPACT_4B_SHA256 = '04A40ECEA1C4CDB586E0CE970E574DB0BF619996F66C67DE166BF08A95180C37'
++QWEN4_ROOT = Path(r'D:\Docker\Maintenance\Ollama-Hybrid-01\benchmark-models\Qwen4-35B-A3B-Heretic-v3-a31d2884817f')
++QWEN4_FILES = (
++    ('Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf',
++     '40c7bdd2fd62becb73f69e1a2b921892047deff976376091ceba6419f8064e01', 20516282464),
++    ('Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf',
++     '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4', 11520258240),
++    ('mmproj-Qwen4-35B-A3B-BF16.gguf',
++     'db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e', 902822144),
++)
++QWEN4_INVENTORY = 'DF0F3D530C56C5117DD883E4D5C9E4B7B825CF210C56D0C1BED9C7274EB7D5D7'
+ VRAM_RESERVE_MIB = 512
+ RP_VRAM_RESERVE_MIB = 2048
+@@ -310,4 +320,36 @@
+             journal = ResidencyJournal(private / 'residency.json', str(executable), pins['llama-server.exe'],
+                                        vram_reserve_mib=VRAM_RESERVE_MIB)
++            # The newer tokenizer and lazy embedding support are isolated from the 27B and RP binaries.
++            qdir = private / 'runtime-qwen4-b13791'
++            inventory = verify_input(qdir / 'inventory.json', QWEN4_INVENTORY, protect)
++            qp = json.loads(inventory.read_bytes())
++            if {p.relative_to(qdir).as_posix() for p in qdir.rglob('*')
++                    if p.suffix.lower() in ('.exe', '.dll')} != set(qp):
++                raise RuntimeError('Unexpected Qwen4 runtime inventory')
++            for name, digest in qp.items():
++                verify_input(qdir / safe_relative(name), digest, protect)
++            cuda = 'cuda_v13/ggml-cuda.dll'
++            qr = NativeRunner(qdir / 'llama-server.exe', qdir / cuda, qp['llama-server.exe'], qp[cuda], private)
++            qfiles = inputs.enter_context(ExitStack())
++            pinned = False
++
++            def verify_qwen4():
++                nonlocal pinned
++                if not pinned:
++                    with ExitStack() as staged:
++                        hold = protect_inputs(api, staged)
++                        for name, digest, size in QWEN4_FILES:
++                            verify_input(QWEN4_ROOT / name, digest, hold, size)
++                        qfiles.enter_context(staged.pop_all())
++                    pinned = True
++                return QWEN4_ROOT / QWEN4_FILES[0][0]
++
++            spec['metadata'][MODEL_QWEN4] = dict(
++                name=MODEL_QWEN4, model=MODEL_QWEN4, size=sum(item[2] for item in QWEN4_FILES),
++                digest=QWEN4_FILES[0][1], details=dict(format='gguf', family='qwen4exp', families=['qwen4exp'],
++                parameter_size='35B-A3B', quantization_level='UD-IQ4_XS', context_length=131072))
++            qsettings = dict(settings['rtx-27b'], weights=str(QWEN4_ROOT / QWEN4_FILES[0][0]),
++                             projector=str(QWEN4_ROOT / QWEN4_FILES[2][0]), load_mode='mmap', strict_weights=False,
++                             verify_weights=verify_qwen4, qwen4=True, timeout=180)
+             runtime = NativeResidencyRuntime(journal, runners, settings, spec['metadata'], owner, data_key=data_key,
+                                              listen_port=spec['listen_port'], permitted=permitted,
+@@ -315,4 +357,5 @@
+                                              verify_release=verify_release, free_vram=free_vram,
+                                              ram_total_mib=total_ram_mib, pressure_probe=pressure_probe)
++            runtime.coding_profiles = {False: (runners['rtx-27b'], settings['rtx-27b']), True: (qr, qsettings)}
+             runtime.inputs = inputs.pop_all()
+             runtime.configure_rp = configure_rp
+--- a/residency_control.py
++++ b/residency_control.py
+@@ -7,4 +7,5 @@
+
+ MODEL_27B = 'DavidAU/Qwen3.8-27B-Turbo-Fable-Cold-Fusion:iq4_xs'
++MODEL_QWEN4 = 'OS-Software/Qwen4-35B-A3B-Heretic-v3:ud-iq4_xs'
+ _PROFILES = {
+     'normal': {MODEL_4B: 'rtx-4b'},
+--- a/residency_journal.py
++++ b/residency_journal.py
+@@ -19,4 +19,5 @@
+             raise ValueError('Expected reviewed native runner identity')
+         self.path = Path(path)
++        self.large_identity = None
+         self.executable, self.sha256 = executable.casefold(), sha256.upper()
+         self.clock = clock
+@@ -118,6 +119,9 @@
+                 raise RuntimeError('Invalid native runner creation time') from None
+             device_ok = is_vulkan_device(proof['device']) if uses_intel(backend, self.large_context) else proof['device'] == 'CUDA0'
+-            if (created.utcoffset() is None or str(proof['executable']).casefold() != self.executable
+-                    or str(proof['sha256']).upper() != self.sha256 or proof['model'] != model
++            executable, digest = self.executable, self.sha256
++            if backend == 'rtx-27b' and self.large_identity:
++                model, executable, digest = self.large_identity
++            if (created.utcoffset() is None or str(proof['executable']).casefold() != executable
++                    or str(proof['sha256']).upper() != digest or proof['model'] != model
+                     or not device_ok or proof['ready'] is not True):
+                 raise RuntimeError('Native runner identity, readiness or placement mismatch')
+--- a/residency_requests.py
++++ b/residency_requests.py
+@@ -14,5 +14,5 @@
+ RP_ACTIONS = {'residency-load-rp': 0, **{f'residency-load-rp-mtp{n}': n for n in range(1, 5)}}
+ CONTEXT_CHANGES = {'residency-context-64k': 65536, 'residency-context-128k': 131072}
+-RESIDENCY_ACTIONS = frozenset(CONTEXT_CHANGES) | frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-unload',
++RESIDENCY_ACTIONS = frozenset(CONTEXT_CHANGES) | frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-load-qwen4', 'residency-unload',
+     'residency-game-allow', 'residency-game-protect'}
+ PRESSURE_RAM_MIB = 1024
+@@ -43,4 +43,5 @@
+         self.allowed = allowed
+         self.configure_context = configure_context
++        self.qwen4 = False
+         self.gaming = gaming
+         self.context = None
+@@ -85,4 +86,5 @@
+             if busy or self.target != 'normal' or self.state != 'unloaded' or self.allowed() is not True:
+                 raise RuntimeError('Return to normal before loading RP')
++            self.qwen4 = False
+             self.draft = 2 if draft is None else draft
+             return self._queue_locked(True, RP_POLICY['context'], profile='rp')
+@@ -99,5 +101,5 @@
+             return self._queue_locked(False, None, keep_blocker=True)
+
+-    def request(self, load, context=None):
++    def request(self, load, context=None, *, qwen4=False):
+         if type(load) is not bool:
+             raise ValueError('A residency target is required')
+@@ -116,4 +118,9 @@
+                 self.pressure_context = None
+                 return self.future
++            if load:
++                if self.state == 'unloaded' and (self.future is None or self.future.done()):
++                    self.qwen4 = qwen4
++                elif self.qwen4 != qwen4:
++                    raise RuntimeError('Unload the current coding model before choosing another')
+             return self._request_locked(load, context)
+
+@@ -137,5 +144,5 @@
+             self.context = RP_POLICY['context']
+         elif load and self.configure_context is not None:
+-            self.context = self.configure_context(context)
++            self.context = self.configure_context(131072, qwen4=True) if self.qwen4 else self.configure_context(context)
+         self.target = 'normal' if not load else 'rp' if profile else 'large'
+         if self.target != 'rp':
+@@ -146,5 +153,5 @@
+         self.stage = ''
+         self.started = time.monotonic()
+-        model = '4B' if not load else '12B' if self.target == 'rp' else '27B'
++        model = '4B' if not load else '12B' if self.target == 'rp' else '35B' if self.qwen4 else '27B'
+         if self.pressure_held or keep_blocker:
+             if not pressure_retry_vram or self.incident is None:
+@@ -343,6 +350,10 @@
+         if action not in RESIDENCY_ACTIONS or action.startswith('residency-game-'):
+             raise ValueError('Unsupported residency command')
+-        if action in CONTEXT_CHANGES:
++        if action == 'residency-load-qwen4':
++            self.request(True, 131072, qwen4=True)
++        elif action in CONTEXT_CHANGES:
+             with self.lock:
++                if self.qwen4:
++                    raise RuntimeError('Qwen4 uses a fixed 128K context')
+                 if (self.closed or self.state != 'loaded' or self.target != 'large'
+                         or not self.desired or (self.future is not None and not self.future.done())
+@@ -364,5 +375,6 @@
+             result = {'state': self.state, 'desired': self.desired,
+                       'can_change': not busy and not self.closed and self.allowed() is True}
+-            result.update(target=self.target, draft=self.draft)
++            result.update(target=self.target, draft=self.draft, qwen4_available=True,
++                          qwen4=self.qwen4 and (self.target == 'large' or self.state == 'unloading' or self.pressure_held))
+             if self._can_cancel():
+                 result['cancel_id'] = self.load_id
+--- a/residency_runtime.py
++++ b/residency_runtime.py
+@@ -15,5 +15,5 @@
+ from renewal import Renewal
+ from residency_client import ResidencyClient
+-from residency_control import ResidencyControl
++from residency_control import MODEL_QWEN4, ResidencyControl
+ from residency_requests import LargeLoadRolledBack, RpRolledBack, ResidencyRequests
+ from pocketrisu import PocketRisu
+@@ -246,5 +246,12 @@
+                 and self.journal.active() is not None)
+
+-    def _configure_large_context(self, context=None):
++    def _configure_large_context(self, context=None, *, qwen4=False):
++        if hasattr(self, 'coding_profiles'):
++            runner, settings = self.coding_profiles[qwen4]
++            if self.runners['rtx-27b'] is not runner and self.runners['rtx-27b'].job is not None:
++                raise RuntimeError('Coding runner is still active')
++            self.runners['rtx-27b'], self.settings['rtx-27b'] = runner, settings
++            self.journal.large_identity = ((MODEL_QWEN4, str(runner.executable).casefold(), runner.sha256)
++                                           if qwen4 else None)
+         context = self.default_large_context if context is None else context
+         self.settings['rtx-27b']['context'] = context
+@@ -252,5 +259,5 @@
+         self.runners['rtx-4b-small'].large_context = context
+         self.settings['rtx-27b']['microbatch'] = 64
+-        self.settings['rtx-27b']['kv'] = 'q8_0' if context == 131072 else 'q4_0'
++        self.settings['rtx-27b']['kv'] = 'q8_0' if context == 131072 and not qwen4 else 'q4_0'
+         self.settings['rtx-27b']['mtp'] = context == 131072
+         self.endpoints.large_context = context
+--- a/runner_profile.py
++++ b/runner_profile.py
+@@ -4,5 +4,5 @@
+
+ from native_chat import MODEL_4B, RP_POLICY
+-from residency_control import MODEL_RP, MODEL_27B
++from residency_control import MODEL_QWEN4, MODEL_RP, MODEL_27B
+
+
+@@ -35,6 +35,6 @@
+ def runner_arguments(backend, executable, weights, projector, port, key_file, context, kv, *,
+                      device='CUDA0', load_mode='mmap', microbatch=512, strict_weights=False,
+-                     warmup=True, mtp=False, draft=0, large_context=None):
+-    model = _MODELS[backend]
++                     warmup=True, mtp=False, draft=0, large_context=None, qwen4=False):
++    model = MODEL_QWEN4 if qwen4 else _MODELS[backend]
+     rp = backend == 'rtx-rp'
+     if (type(draft) is not int or not 0 <= draft <= 4 or (draft and not rp)
+@@ -67,4 +67,9 @@
+     production_mtp = (mtp and backend == 'rtx-27b' and context == 131072 and kv == 'q8_0'
+                       and load_mode == 'dio' and microbatch == 64 and strict_weights and warmup)
++    if qwen4:
++        if not (mtp and backend == 'rtx-27b' and context == 131072 and kv == 'q4_0' and load_mode == 'mmap'
++                and microbatch == 64 and not strict_weights and warmup):
++            raise ValueError('Invalid Qwen4 profile')
++        production_mtp = True
+     if not rp and (load_mode == 'none' or not warmup or mtp) and not production_mtp and (
+             backend != 'rtx-27b' or context != 8192 or strict_weights or load_mode == 'dio'):
+@@ -96,5 +101,5 @@
+         args.append('--no-warmup')
+     if mtp:
+-        args.extend(('--spec-draft-n-max', str(draft) if rp else '4', '--spec-draft-backend-sampling'))
++        args.extend(('--spec-draft-n-max', str(draft) if rp else '2' if qwen4 else '4', '--spec-draft-backend-sampling'))
+         if rp:
+             args.extend(('--spec-draft-model', str(PureWindowsPath(weights).with_name(RP_ASSISTANT)),
+@@ -103,4 +108,6 @@
+     if production_mtp:
+         args.extend(('--spec-draft-type-k', 'f16', '--spec-draft-type-v', 'f16'))
++    if qwen4:
++        args.extend(('--lazy-mode', 'on', '-ot', 'per_layer_token_embd=CPU', '--fit', 'off'))
+     if load_mode == 'dio':
+         args.append('--no-host')
