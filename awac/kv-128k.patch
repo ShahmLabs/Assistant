@@ -1,0 +1,17 @@
+--- a/runner_profile.py
++++ b/runner_profile.py
+@@ -65,5 +65,5 @@
+             or (load_mode == 'dio' and backend == 'rtx-4b-rp')):
+         raise ValueError('Unapproved native load mode')
+-    production_mtp = (mtp and backend == 'rtx-27b' and context == 131072 and kv == 'q4_0'
++    production_mtp = (mtp and backend == 'rtx-27b' and context == 131072 and kv == 'q8_0'
+                       and load_mode == 'dio' and microbatch == 64 and strict_weights and warmup)
+     if not rp and (load_mode == 'none' or not warmup or mtp) and not production_mtp and (
+--- a/residency_runtime.py
++++ b/residency_runtime.py
+@@ -252,4 +252,5 @@
+         self.runners['rtx-4b-small'].large_context = context
+         self.settings['rtx-27b']['microbatch'] = 64
++        self.settings['rtx-27b']['kv'] = 'q8_0' if context == 131072 else 'q4_0'
+         self.settings['rtx-27b']['mtp'] = context == 131072
+         self.endpoints.large_context = context

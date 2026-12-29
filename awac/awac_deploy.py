@@ -36,8 +36,22 @@ reviewed = '4722B68E7AA1E4AF3BE272CD96B4A55E55FF5765B849C17E79447AB592C3233F'
 host_module = LIVE.parent / 'state' / 'production_host_memory.py'
 
 
-def game_sources():
+kv_runtime = '9BB7AEBAAB1F00992099924C4735F409A717ACDEBBA43E2A9D22EEEF21F4214A'
+kv_gate = 'A3AF71E184BF2705AE273B62B652EAF593FC9BB6FBE9C6C523FD2B55EB6D4EB6'
+
+
+def check_reviewed_scripts():
+    network = Path(r'D:\Scripts\Docker\Ensure-DockerSharedNetwork.ps1')
+    check(host.sha(network) == 'A6D22DADC558E3642B967BEB5FA4DBB8D33FF25275A68EDF97C9430E809A3F74', 'Network script drift')
+    check(host.sha(collector) == '9FCED12F8FED46479B1A25630BF87F50BB5FDEB1765D59F9A5FFCAE01963A2F3', 'Collector drift')
+
+
+def game_sources(kv=False):
     pins = {
+        'runner_profile.py': ('0D737D916BE2B07D909FDCB2AAC5CBE811093A272D4B7049C3A98BFBCC1D75B7',
+                              'C95675ABC420794E1ED9B46D842276D589008701CDA0CD3283B0A9154BD654B4'),
+        'residency_runtime.py': ('7DD779E579F95585BEA5FEEBF54AE9508B56850D233249B0A01C76CB774F4A8B', kv_runtime),
+    } if kv else {
         'native_runner.py': ('32F6A8B2EFCBD745A99B68120D451154439CE801BB98B39CB36111D24C316E1E',
                               'EFD8BC1269865FD7B9B0D2C273087BA0C62A16A6978A6E3526FCA29514D4D29B'),
         'residency_requests.py': ('7E9770D01C01C6B3F145578D83ABE188A9AFE5D83FC11F45C3DEAA7689B02099',
@@ -46,14 +60,24 @@ def game_sources():
     with tempfile.TemporaryDirectory() as folder:
         for name in pins:
             (Path(folder) / name).write_bytes((code / name).read_bytes())
-        subprocess.run(['git', 'apply', '--whitespace=error', Path(__file__).with_name('cache-before-unload.patch').resolve()],
+        subprocess.run(['git', 'apply', '--whitespace=error', Path(__file__).with_name('kv-128k.patch' if kv else 'cache-before-unload.patch').resolve()],
                        cwd=folder, check=True)
         return [(code / name, (Path(folder) / name).read_bytes(), before, after, 1)
                 for name, (before, after) in pins.items()]
 
 
-def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False, companion=False, game_mode=False):
-    if game_mode:
+def project(context, gaming=False, monitor=False, storage=False, recovery=False, cache=False, rp_floor=False, companion=False, game_mode=False, kv=False):
+    if kv:
+        check(not any((gaming, monitor, storage, recovery, cache, rp_floor, companion, game_mode)), 'Separate KV release')
+        original = 'DA634343687C2735077269CF5E9763C171F1E976F016D6D69DB65267D9BFBC3F'
+        target = '06BE041382BDE78248B81C3D0C11594AD0700CFE1DF80435770A618E92F781F5'
+        package_pin = 'E688EA5C78966425015585B23DA9902B7702057447B4D2E3C0065F687059DFB4'
+        check_reviewed_scripts()
+        reviewed_gate = Path(__file__).resolve().parents[2] / 'AWAC-Controller/deployed/AWAC/Controller/state' / gate.name
+        sources = game_sources(kv=True)
+        sources.append((gate, reviewed_gate.read_bytes(),
+                        '08A1AB33B6631BDC08FDA09F899DAD22FFF5CB0608DF1D6158956E5CD5D8FA60', kv_gate, 2))
+    elif game_mode:
         check(not any((gaming, monitor, storage, recovery, cache, rp_floor, companion)), 'Separate game release')
         original = 'FDFBA4016C44DAB42F24E045E1BCB96F112DB2FEBE77D0CD101B4F8907D2B9D2'
         target = 'DA634343687C2735077269CF5E9763C171F1E976F016D6D69DB65267D9BFBC3F'
@@ -277,7 +301,7 @@ def require_rp_memory(""")
             pin = digest(prior[requests]).encode()
             check(updated[path].count(pin) == 1, 'WUD request module drift')
             updated[path] = updated[path].replace(pin, digest(updated[requests]).encode())
-        if gaming or recovery or rp_floor:
+        if gaming or recovery or rp_floor or kv:
             runtime = host_module if recovery else code / 'residency_runtime.py'
             check(updated[path].count(digest(prior[runtime]).encode()) == 1, 'Runtime pin drift')
             updated[path] = updated[path].replace(digest(prior[runtime]).encode(), digest(updated[runtime]).encode())
@@ -324,11 +348,12 @@ def resident():
         return json.load(response)
 
 
-def verify_live(context, game_mode=False):
+def verify_live(context, game_mode=False, kv=False):
     result = resident()
     if game_mode:
         # A game may start or exit while the controller is draining.
-        check(host.sha(code / 'residency_runtime.py') == '7DD779E579F95585BEA5FEEBF54AE9508B56850D233249B0A01C76CB774F4A8B',
+        check(host.sha(code / 'residency_runtime.py') == (kv_runtime if kv else
+              '7DD779E579F95585BEA5FEEBF54AE9508B56850D233249B0A01C76CB774F4A8B'),
               'Unexpected game runtime')
         from win_pipe import client
         reply = client('AWAC-Telemetry', {'action': 'telemetry'}, timeout=5)
@@ -344,7 +369,9 @@ def switch(before, after):
     with host.wud_lock():
         fence()
         check(all(path.read_bytes() == data for path, data in before.items()), 'Release changed')
-        if gate in after and collector not in after and reviewed.encode() in after[gate]:
+        if gate in before and kv_gate in (digest(before[gate]), digest(after[gate])):
+            check_reviewed_scripts()
+        elif gate in after and collector not in after and reviewed.encode() in after[gate]:
             check(host.sha(collector) == reviewed, 'Collector changed during maintenance')
         stop()
         try:
@@ -365,8 +392,9 @@ def restart():
     host.ps(f"Enable-ScheduledTask{task_path}RecoverController | Out-Null")
 
 
-def deploy(prior, updated, context, game_mode=False):
+def deploy(prior, updated, context, game_mode=False, kv=False):
     global manifest
+    game_mode = game_mode or kv
     gaming = code / 'residency_runtime.py' in updated
     backup = STATE / 'rollback' / ('assistant-gaming-v1' if gaming else f'assistant-{context // 1024}k-v1')
     previous = 262144 if gaming else 131072 if context == 262144 else 32768
@@ -384,7 +412,7 @@ def deploy(prior, updated, context, game_mode=False):
         backup = STATE / 'rollback' / ('assistant-storage-v1' if collector in updated else 'assistant-monitor-v1')
         previous = 262144
     if game_mode:
-        backup = STATE / 'rollback' / 'assistant-demand-cache-v6'
+        backup = STATE / 'rollback' / ('assistant-kv-128k-v1' if kv else 'assistant-demand-cache-v6')
         manifest = '46AC43C0F196E8CDBDA1F5A5C1D4654E05C0B88453C8849436C6F5D93A780039'
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
@@ -412,20 +440,24 @@ def deploy(prior, updated, context, game_mode=False):
         release.verify = partial(release.verify, approved_image=approved)
     release.verify(manifest, native=True, immutable=True)
     check(host.gateway()['active'] == 0, 'Inference busy')
-    models = resident()['models']
-    if game_mode:
-        previous = context = models[0]['context_length']
-        check(context in (32768, 262144), 'Unexpected standalone context')
-    check(len(models) == 1 and models[0]['context_length'] == previous
-          and models[0]['name'] == 'qwen3.5:4b-q4_K_M', 'Expected standalone 4B')
+    if kv:
+        fence()
+    else:
+        models = resident()['models']
+        if game_mode:
+            previous = context = models[0]['context_length']
+            check(context in (32768, 262144), 'Unexpected standalone context')
+        check(len(models) == 1 and models[0]['context_length'] == previous
+              and models[0]['name'] == 'qwen3.5:4b-q4_K_M', 'Expected standalone 4B')
     backup.mkdir(exist_ok=True)
     for path, data in prior.items():
         dest = backup / path.name
         if not dest.exists():
             host.create(dest, data)
         check(dest.read_bytes() == data, 'Backup mismatch')
-    print('Verified tasks, relay, idle standalone model and backups', flush=True)
-    change_mode('maintenance')
+    print('Verified tasks, relay and backups', flush=True)
+    if not kv:
+        change_mode('maintenance')
     try:
         wait_for(fence, 90)
         print('Maintenance drained', flush=True)
@@ -451,7 +483,7 @@ def deploy(prior, updated, context, game_mode=False):
         wait_for(lambda: require_mode('maintenance'), 150)
         change_mode('normal')
     try:
-        wait_for(lambda: verify_live(context, game_mode), 240)
+        wait_for(lambda: verify_live(context, game_mode, kv), 240)
     except Exception:
         check(host.gateway()['active'] == 0, 'Busy after restart, defer rollback')
         change_mode('maintenance')
@@ -477,8 +509,9 @@ if __name__ == '__main__':
     parser.add_argument('--rp-floor', action='store_true')
     parser.add_argument('--companion', action='store_true')
     parser.add_argument('--game-mode', action='store_true')
+    parser.add_argument('--kv-128k', action='store_true', help='Apply Q8 KV and reviewed boot pins from drained maintenance')
     args = parser.parse_args()
-    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache, args.rp_floor, args.companion, args.game_mode)
+    prior, updated = project(args.context, args.gaming, args.monitor, args.storage, args.recovery, args.cache, args.rp_floor, args.companion, args.game_mode, args.kv_128k)
     print('Verified AWAC and WUD release projection', flush=True)
     if args.apply:
-        deploy(prior, updated, args.context, args.game_mode)
+        deploy(prior, updated, args.context, args.game_mode, args.kv_128k)
