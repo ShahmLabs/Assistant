@@ -35,15 +35,18 @@ function listSize(query) {
     10 * 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').indexOf(count));
 }
 
+function withoutGatewayEnvelope(text) {
+  return text.trim()
+    .replace(/^\[[A-Za-z]{3} \d{4}-\d\d-\d\d [^\]\n]+\]\s*/, '')
+    .replace(/^Conversation info: ⟦openclaw:ctx⟧\r?\n```json\r?\n[^\x60]*\r?\n```\s*/, '');
+}
+
 // Keep action requests, follow-ups and ambiguous questions on the full agent path.
 export function shortVoiceRequest(user, payload, now = new Date(), action) {
   const text = typeof user?.content === 'string' ? user.content :
     user?.content?.length === 1 ? user.content[0]?.text : '';
   if (typeof text !== 'string' || (payload.messages && payload.messages.at(-1)?.role !== 'user')) return;
-  // Voice ingress can prepend a timestamp and a fenced sender envelope.
-  const query = text.trim()
-    .replace(/^\[[A-Za-z]{3} \d{4}-\d\d-\d\d [^\]\n]+\]\s*/, '')
-    .replace(/^Conversation info: ⟦openclaw:ctx⟧\r?\n```json\r?\n[^\x60]*\r?\n```\s*/, '')
+  const query = withoutGatewayEnvelope(text)
     .replace(/[.?!]+$/, '').replace(/^(?:(?:please|(?:can|could|would|will) you)[,\s]+)+/i,'')
     .replace(/^(list|name|count)(?:[,\s]+(?:uh+|um+|erm+))+[,\s]+/i,'$1 ')
     .replace(/^(list|name) me /i,'$1 ')
@@ -228,7 +231,7 @@ export function selectContext(payload, user, action, phoneApps) {
     else policy[index]={...policy[index],content:policy[index].content+'\n'+hint};
   }
   const live=messages.slice(start);
-  if (phoneApps && text) live[0]={...live[0],content:text};
+  if (phoneApps && text) live[0]={...live[0],content:withoutGatewayEnvelope(text)};
   return {...payload,messages:[...policy,...selected,...live]};
 }
 

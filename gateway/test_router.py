@@ -208,6 +208,8 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(opening, {'action': 'open', 'package': package})
         step(opening, '{"state":"failed","retry":false}')
         self.assertIsInstance(router.galaxy_reply(body), str)
+        messages[-1]['content'] = '[tool error] {"status":"error","error":"Use a signed-in OpenClaw chat."}'
+        self.assertIn('signed-in owner', router.galaxy_reply(body))
         messages[-1]['content'] = '{"state":"verified","foreground":"other.app"}'
         self.assertIsInstance(router.galaxy_reply(body), str)
         messages[-1]['content'] = '{"state":"verified","foreground":"'+package+'"}'

@@ -337,12 +337,15 @@ def galaxy_reply(body):
         if last.get('role') != 'tool' or last.get('tool_name') != 'galaxy_control':
             return
         try:
-            result = json.loads(last.get('content', ''))
+            content = last.get('content')
+            result = json.loads(content.removeprefix('[tool error] ') if isinstance(content, str) else content)
         except (ValueError, TypeError):
             return 'Galaxy control stopped. I couldn’t verify the last action.'
         if not isinstance(result, dict):
             return
         state = result.get('state')
+        if result.get('error') == 'Use a signed-in OpenClaw chat.':
+            return 'Galaxy control requires a signed-in owner chat. No action was sent to your phone.'
         if state == 'locked':
             return 'Unlock your Galaxy first.'
         if state == 'wrong_app' or 'Wrong foreground app' in str(result.get('error', '')):

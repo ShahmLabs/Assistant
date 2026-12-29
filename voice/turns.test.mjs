@@ -166,6 +166,9 @@ test('strip gateway sender metadata only from standalone voice requests', () => 
   assert.equal(short.messages[1].content,'list 125 cities');
   assert.equal(short.think,false);
   assert.equal(shortVoiceRequest({content:envelope+'Open Outlook\nlist me 100 cities'},payload),undefined);
+  const command='Open calculator on my phone and do 10 × 25';
+  const chat=selectContext(payload,{content:envelope+command},undefined,['com.sec.android.app.popupcalculator']);
+  assert.equal(chat.messages.at(-1).content,command);
 });
 
 test('scope chat history to one relevant text pair and retain current tool calls', () => {
