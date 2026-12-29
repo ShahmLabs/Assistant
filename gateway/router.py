@@ -258,7 +258,8 @@ def choose(body, event):
     if any(m.get('images') or (isinstance(m.get('content'), list) and any(
             p.get('type') == 'image_url' for p in m['content'])) for m in body['messages']):
         need.add('vision')
-    with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=httpx.Timeout(25, connect=8)) as client:
+    # These are local metadata reads for an already resident model.
+    with httpx.Client(base_url=OLLAMA_LOOPBACK, trust_env=False, timeout=httpx.Timeout(4, connect=2)) as client:
         def resident():
             status = client.get('/api/ps').raise_for_status().json()
             return {m['name']: m for m in status['models']}, status.get('awac_resident_epoch') is True
@@ -317,6 +318,71 @@ def choose(body, event):
                     body['awac_resident_epoch'] = row['residency_epoch']
                 return row, None
     return None, 'no compatible resident model with sufficient context and lease time'
+
+
+def galaxy_reply(body):
+    # Return ordinary tool calls. OpenClaw still authorizes and runs every action.
+    if body.get('tool_choice') or not any(
+            isinstance(t, dict) and (t.get('function') or {}).get('name') == 'galaxy_control'
+            for t in body.get('tools') or []):
+        return
+    messages = body['messages']
+    start = next((i for i in reversed(range(len(messages))) if messages[i].get('role') == 'user'), None)
+    if start is None:
+        return
+    user = messages[start]
+    steps = messages[start+1:]
+    if steps:
+        last = steps[-1]
+        if last.get('role') != 'tool' or last.get('tool_name') != 'galaxy_control':
+            return
+        try:
+            result = json.loads(last.get('content', ''))
+        except (ValueError, TypeError):
+            return 'Galaxy control stopped. I couldn’t verify the last action.'
+        if not isinstance(result, dict):
+            return
+        state = result.get('state')
+        if state == 'locked':
+            return 'Unlock your Galaxy first.'
+        if state == 'wrong_app' or 'Wrong foreground app' in str(result.get('error', '')):
+            return 'The requested app isn’t in front on your Galaxy. I stopped before sending input.'
+        if result.get('status') == 'error' or result.get('retry') is False or state in (
+                'failed', 'unavailable', 'unconfirmed', 'out_of_bounds'):
+            return 'Galaxy control couldn’t verify the last step. I stopped without retrying it.'
+        if len(steps) >= 4 and steps[-3].get('role') == 'tool' and steps[-3].get('tool_name') == 'galaxy_control':
+            calls = steps[-2].get('tool_calls') or []
+            prior = steps[-4].get('tool_calls') or []
+            if (len(calls) == len(prior) == 1 and calls[0].get('function') == prior[0].get('function')
+                    and state in ('ready', 'controls', 'found', 'not_found', 'ambiguous')
+                    and last.get('content') == steps[-3].get('content')):
+                return 'The same Galaxy check returned no new information. I stopped there.'
+    text = user.get('content')
+    if user.get('images') or not isinstance(text, str):
+        return
+    match = re.fullmatch(
+        r'(?:please )?(?:open|launch|start) (?:the |my )?(?:samsung )?calculator(?: app)? '
+        r'on (?:my |the )?(?:phone|galaxy|android)(?: and|,| then)? (?:do|calculate|enter|compute) '
+        r'([0-9]+(?: *[+*/×÷−-] *[0-9]+)+)[.!?]?', text.strip(), re.I)
+    if not match:
+        return
+    expression = match[1].translate(str.maketrans('×÷−', '*/-', ' '))
+    if len(expression) > 32:
+        return
+    package = 'com.sec.android.app.popupcalculator'
+    if not steps:
+        return {'action': 'open', 'package': package}
+    calls = steps[-2].get('tool_calls') if len(steps) >= 2 else None
+    if not calls or len(calls) != 1 or calls[0].get('function', {}).get('name') != 'galaxy_control':
+        return
+    action = calls[0]['function']['arguments']
+    if (len(steps) == 2 and action == {'action': 'open', 'package': package}
+            and state == 'verified' and result.get('foreground') == package):
+        return {'action': 'calculate', 'package': package, 'expression': expression}
+    if (action == {'action': 'calculate', 'package': package, 'expression': expression}
+            and state == 'verified' and re.fullmatch(r'[-−]?[0-9]+(?:[,.][0-9]+)*', str(result.get('display', '')))):
+        return 'Your Galaxy calculator shows ' + str(result['display']) + '.'
+    return 'I couldn’t verify the calculation on your Galaxy.'
 
 
 def omit_inactive_voice_tools(body):
@@ -445,6 +511,18 @@ async def chat(request):
                 return fail('invalid voice list size', 400)
             if omitted := omit_inactive_voice_tools(body):
                 event['inactiveVoiceTools'] = omitted
+            reply = galaxy_reply(body)
+            if reply:
+                message = {'role': 'assistant', 'content': reply if isinstance(reply, str) else ''}
+                if isinstance(reply, dict):
+                    message['tool_calls'] = [{'function': {'name': 'galaxy_control', 'arguments': reply}}]
+                event['local'] = 'galaxy'
+                finish('ok')
+                frame = dict(model='assistant', created_at=datetime.now(timezone.utc).isoformat(),
+                             message=message, done=True, done_reason='stop')
+                if body.get('stream', True):
+                    return Response(json.dumps(frame)+'\n', media_type='application/x-ndjson')
+                return JSONResponse(frame)
         set_reply_language(body['messages'])
         if owner == 'desktop':
             event['shortenedResults'] = bound_desktop_results(body['messages'])
@@ -480,6 +558,7 @@ async def chat(request):
                 return fail('cancelled', 499)
         if not row:
             return fail(reason)
+        event['preflightMs'] = round((time.monotonic()-start)*1000) - event['queueMs']
         body['model'] = row['name']
         event.update(model=row['name'], epoch=row['residency_epoch'], guarded='awac_resident_epoch' in body)
         for field in ('store', 'metadata', 'user', 'service_tier', 'reasoning_effort'):

@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {validate,parameters,fields,description} from './actions.mjs';
-import {screenAction,verifiedDevice} from './keypad.mjs';
+import {screenAction} from './keypad.mjs';
 
 function reachable(host,port) {
   return new Promise(resolve=>{
@@ -32,31 +32,42 @@ export async function advertisedPort(records, service, host, probe=reachable) {
 }
 
 export async function galaxyPort({adbPath,adbService,tailnetIp},run=async (...args)=>
-  (await promisify(execFile)(adbPath,args,{windowsHide:true,timeout:5000})).stdout) {
+  (await promisify(execFile)(adbPath,args,{windowsHide:true,timeout:5000})).stdout,probe=reachable) {
   if (!adbService || !tailnetIp) return;
   // A paired PC can stay connected over Tailscale when LAN multicast is unavailable.
-  const devices=(await run('devices')).split(/\r?\n/).map(line=>line.match(/^(\S+):(\d{4,5})\s+device$/))
+  const listing=await run('devices');
+  const devices=listing.split(/\r?\n/).map(line=>line.match(/^(\S+):(\d{4,5})\s+device$/))
     .filter(m=>m && m[1]===tailnetIp && +m[2]>=1024 && +m[2]<=65535);
-  if (devices.length===1) {
-    const [,host,port]=devices[0];
-    const serial=(await run('-s',host+':'+port,'shell','getprop','ro.serialno')).trim();
-    if (serial && adbService.startsWith('adb-'+serial+'-')) return +port;
-    return;
-  }
-  return advertisedPort(await run('mdns','services'),adbService,tailnetIp);
+  let port=devices.find(m=>m[2]==='5555')?.[2] ?? (devices.length===1 ? devices[0][2] : undefined);
+  if (!devices.length && /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(tailnetIp)
+      && await probe(tailnetIp,5555)) port=5555;
+  port ??= await advertisedPort(await run('mdns','services'),adbService,tailnetIp);
+  if (port && await reconnectGalaxy({adbService,tailnetIp},port,run,listing)) return +port;
 }
 
 export async function reconnectGalaxy({adbPath,adbService,tailnetIp},port,run=async (...args)=>
-  (await promisify(execFile)(adbPath,args,{windowsHide:true,timeout:5000})).stdout) {
+  (await promisify(execFile)(adbPath,args,{windowsHide:true,timeout:5000})).stdout,listing) {
   if (!adbService || !tailnetIp || !/^\d{4,5}$/.test(port) || +port<1024 || +port>65535) return false;
   const target=tailnetIp+':'+port;
-  const devices=await run('devices');
+  const devices=listing ?? await run('devices');
   const active=devices.split(/\r?\n/).some(line=>line.trim()===target+'\tdevice');
   if (!active) await run('connect',target);
-  const serial=(await run('-s',target,'shell','getprop','ro.serialno')).trim();
+  const identify=()=>run('-s',target,'shell','getprop','ro.serialno');
+  const serial=(await identify().catch(async error=>{
+    if (!active || !/closed|offline|not found/i.test(error.stderr ?? '')) throw error;
+    await run('connect',target);
+    return identify();
+  })).trim();
   if (serial && adbService.startsWith('adb-'+serial+'-')) return true;
   if (!active) await run('disconnect',target);
   return false;
+}
+
+async function verifiedDevice(binding,signal) {
+  const adb=async(...args)=>(await promisify(execFile)(binding.adbPath,args,
+    {windowsHide:true,timeout:7500,signal,maxBuffer:2*1024*1024})).stdout;
+  const port=await galaxyPort(binding,adb);
+  if (port) return {adb,target:binding.tailnetIp+':'+port};
 }
 
 export async function launchApp(app,send) {
@@ -88,6 +99,39 @@ export async function startLauncher(pkg,shell) {
   if (!component.startsWith(pkg+'/') || !/^[\w.]+\/[\w.$]+$/.test(component)) return {state:'failed'};
   const result=await shell('am','start','-W','--user','0',...intent,'-n',component.replaceAll('$','\\$'));
   return {state:/^Status: ok\s*$/m.test(result)?'dispatched':'failed'};
+}
+
+// Keep the same lock, foreground and input limits as the Termux controller.
+const blocked=['moe.shizuku.privileged.api','com.termux','com.android.settings','com.android.systemui',
+  'com.android.permissioncontroller','com.google.android.permissioncontroller',
+  'com.android.packageinstaller','com.google.android.packageinstaller'];
+
+export async function adbAction(p,shell) {
+  const windows=await shell("dumpsys window | grep -E '^[[:space:]]*(showing|inputRestricted|mCurrentFocus)=|cur=[0-9]+x'");
+  if (!/^\s*showing=false\s*$/m.test(windows) || !/^\s*inputRestricted=false\s*$/m.test(windows))
+    return {state:'locked'};
+  const foreground=/mCurrentFocus=Window\{[^\n}]*\su0 ([\w.]+)\//.exec(windows)?.[1];
+  const size=/\bcur=(\d+)x(\d+)\b/.exec(windows);
+  if (!foreground || !size) return {state:'unavailable'};
+  if (p.action==='status') return {state:'ready',foreground,size:size[1]+'x'+size[2]};
+  if (p.action==='open') return startLauncher(p.package,shell);
+  if (p.action==='home' || p.action==='recents') {
+    await shell('input','keyevent',p.action==='home'?'HOME':'APP_SWITCH');
+    return {state:'dispatched'};
+  }
+  if (p.package!==foreground || blocked.some(name=>foreground.startsWith(name))) return {state:'wrong_app'};
+  const [,w,h]=size.map(Number);
+  if (p.action==='back') await shell('input','keyevent','BACK');
+  else if (p.action==='tap') {
+    if (!(p.x>=0 && p.x<w && p.y>=0 && p.y<h)) return {state:'out_of_bounds'};
+    await shell('input','tap',String(p.x),String(p.y));
+  } else if (p.action==='swipe') {
+    const [dx,dy]={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]}[p.direction];
+    const coords=[w*(2-dx),h*(2-dy),w*(2+dx),h*(2+dy)].map(v=>String(Math.floor(v/4)));
+    await shell('input','swipe',...coords,'300');
+  } else if (p.action==='type' && validate(p)) await shell('input','text',p.text.replaceAll(' ','%s'));
+  else return {state:'failed'};
+  return {state:'dispatched'};
 }
 
 export async function openApp(open,send) {
@@ -208,11 +252,11 @@ export function bridge(api, binding, isConnected) {
     busy=true;
     try {
       const opening=verifyOpen && params.action==='open';
+      const device=binding.adbPath && binding.tailnetIp ? await verifiedDevice(binding,signal) : undefined;
+      if (device && !await isConnected()) throw Error('Paired Galaxy disconnected.');
       const send=async command=>{
-        if (command.action==='open' && binding.adbPath && binding.tailnetIp) {
-          const device=await verifiedDevice(binding,galaxyPort,signal);
-          if (device) return startLauncher(command.package,(...args)=>device.adb('-s',device.target,'shell',...args));
-        }
+        if (device) return adbAction(command,(...args)=>device.adb('-s',device.target,'shell',...args))
+          .catch(()=>{throw Error('Galaxy ADB failed. The outcome is unknown. Do not repeat the action.');});
         return (await step(command,signal)).details;
       };
       let details;
@@ -220,8 +264,8 @@ export function bridge(api, binding, isConnected) {
       else if (params.action==='open') details=await send(params);
       else if (params.action==='swipe' && params.count) details=await swipeSteps(params,send,signal);
       else if (['find','calculate'].includes(params.action) || (params.action==='tap' && params.label))
-        details=await screenAction(params,binding,galaxyPort,send,signal);
-      else return await step(params,signal);
+        details=await screenAction(params,binding,device,send,signal);
+      else details=await send(params);
       return {content:[{type:'text',text:JSON.stringify(details)}],details};
     } finally {busy=false;}
   }
@@ -257,14 +301,17 @@ export function bridge(api, binding, isConnected) {
       return await launchApp(app,async params=>{
         // After a gateway restart the phone can still be backing off its long poll.
         const deadline=Date.now()+(submitted?1500:6500);
-        while (!listener && Date.now()<deadline) await wait(100,undefined,{signal});
-        if (!listener) throw Error('Termux offline');
+        if (!binding.adbPath || !binding.tailnetIp) {
+          while (!listener && Date.now()<deadline) await wait(100,undefined,{signal});
+          if (!listener) throw Error('Termux offline');
+        }
         if (params.action==='open') submitted=true;
         return (await dispatch(params,signal,false)).details;
       });
     } catch (error) {
       if (error.message==='Invalid launcher app') throw error;
       if (submitted) return 'I lost contact with your Galaxy during the launch. I couldn’t confirm whether '+app.label+' opened.';
+      if (binding.adbPath && binding.tailnetIp) return 'Galaxy control is unavailable. No launch was sent.';
       if (!listener) return 'Termux hasn’t reconnected yet. No launch was sent.';
       if (error.name==='TimeoutError') return 'The Galaxy status check timed out before launch.';
       throw error;

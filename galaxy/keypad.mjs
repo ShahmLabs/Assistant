@@ -120,19 +120,7 @@ export function checkedTap(pkg,result,x,y) {
   return {action:'tap',package:pkg,x:result.x,y:result.y};
 }
 
-export async function verifiedDevice(binding,discover,signal) {
-  const adb=async(...args)=>(await promisify(execFile)(binding.adbPath,args,
-    {windowsHide:true,timeout:7500,signal,maxBuffer:2*1024*1024})).stdout;
-  const port=await discover(binding,adb);
-  if (!port) return;
-  const target=binding.tailnetIp+':'+port;
-  await adb('connect',target);
-  const serial=(await adb('-s',target,'shell','getprop','ro.serialno')).trim();
-  if (!serial || !binding.adbService.startsWith('adb-'+serial+'-')) throw Error('Galaxy identity mismatch.');
-  return {adb,target};
-}
-
-export async function screenAction({package:pkg,action,expression,label,x,y},binding,discover,send,signal) {
+export async function screenAction({package:pkg,action,expression,label,x,y},binding,device,send,signal) {
   let local=false;
   const check=async()=>{
     const status=await send({action:'status'});
@@ -143,7 +131,6 @@ export async function screenAction({package:pkg,action,expression,label,x,y},bin
     return status.size;
   };
   const size=await check();
-  const device=await verifiedDevice(binding,discover,signal);
   if (!device && !local) throw Error('No verified Galaxy connection.');
   // The mobile helper returns only controls of the verified foreground app.
   const dump=async()=>{

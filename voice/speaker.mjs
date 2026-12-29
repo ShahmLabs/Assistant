@@ -63,10 +63,7 @@ export function needsProgress(text) {
 
 const catalogTtl=10*60*1000;
 let catalog;
-export async function voiceApp(text,node,call,options,signal,targets=[]) {
-  if (shortVoiceRequest({content:text},{})) return;
-  // A single launch cannot satisfy a compound request.
-  const compound=compoundRequest(text);
+async function matchingApps(text,node,call,options,signal,targets) {
   if (!/\b(?:open|launch|start|run|bring up|go to|switch to|take me to)\b/i.test(text) ||
       /\b(?:desktop|windows|laptop|pc|do not|don['’]t|never)\b/i.test(text)) return;
   const age=catalog?.node===node ? Date.now()-catalog.loaded : Infinity;
@@ -99,7 +96,24 @@ export async function voiceApp(text,node,call,options,signal,targets=[]) {
     const pkg=localLaunch(app,'launcher-v1');
     if (pkg) targets.push(pkg);
   }
-  if (compound) return;
+  return matches;
+}
+
+export async function chatApps(text,session) {
+  const {nodeId,session:paired}=JSON.parse(await readFile(join(process.env.OPENCLAW_STATE_DIR,'galaxy-termux.json'),'utf8'));
+  if (session!==paired) return;
+  const {callGatewayFromCli}=await import('file:///D:/AI/Assistant/runtime/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js');
+  const options={url:'ws://127.0.0.1:18789',token:process.env.OPENCLAW_GATEWAY_TOKEN,timeout:'2500',json:true};
+  const targets=[];
+  await matchingApps(text,nodeId,callGatewayFromCli,options,undefined,targets);
+  return targets;
+}
+
+export async function voiceApp(text,node,call,options,signal,targets=[]) {
+  if (shortVoiceRequest({content:text},{})) return;
+  const matches=await matchingApps(text,node,call,options,signal,targets);
+  // A single launch cannot satisfy a compound request.
+  if (!matches || compoundRequest(text)) return;
   const response=await fetch('http://127.0.0.1:18791/api/chat',{
     method:'POST',signal:AbortSignal.any([signal,AbortSignal.timeout(6500)]),
     headers:{Authorization:'Bearer '+process.env.AWAC_ASSISTANT_KEY,'Content-Type':'application/json'},

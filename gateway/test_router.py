@@ -192,6 +192,38 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             router.record_inference_metrics(event, tail)
         self.assertEqual(event, {'loadMs': 9, 'inputTokens': 133})
 
+    def test_galaxy_calculator_requires_explicit_request_and_verified_results(self):
+        user = {'role': 'user', 'content': 'Open calculator on my phone and do 10 × 25'}
+        messages = [user]
+        body = {'messages': messages, 'tools': [{'function': {'name': 'galaxy_control'}}]}
+        self.assertIsNone(router.galaxy_reply(dict(body, tools=[])))
+        for text in ('Do not '+user['content'], user['content']+' and send it', 'Calculate 10 × 25'):
+            self.assertIsNone(router.galaxy_reply(dict(body, messages=[dict(user, content=text)])))
+        package = 'com.sec.android.app.popupcalculator'
+        def step(args, result):
+            messages.extend([{'role': 'assistant', 'tool_calls': [{'function': {
+                'name': 'galaxy_control', 'arguments': args}}]},
+                {'role': 'tool', 'tool_name': 'galaxy_control', 'content': result}])
+        opening = router.galaxy_reply(body)
+        self.assertEqual(opening, {'action': 'open', 'package': package})
+        step(opening, '{"state":"failed","retry":false}')
+        self.assertIsInstance(router.galaxy_reply(body), str)
+        messages[-1]['content'] = '{"state":"verified","foreground":"other.app"}'
+        self.assertIsInstance(router.galaxy_reply(body), str)
+        messages[-1]['content'] = '{"state":"verified","foreground":"'+package+'"}'
+        calculation = router.galaxy_reply(body)
+        self.assertEqual(calculation, {'action': 'calculate', 'package': package, 'expression': '10*25'})
+        step(calculation, '{"state":"verified","display":"250"}')
+        self.assertIn('250', router.galaxy_reply(body))
+        user['content'] = 'Check my phone'
+        messages[-1]['content'] = '{"status":"error","error":"Wrong foreground app."}'
+        self.assertIn('stopped', router.galaxy_reply(body))
+        messages[:] = [user]
+        step({'action': 'status'}, '{"state":"ready"}')
+        self.assertIsNone(router.galaxy_reply(body))
+        step({'action': 'status'}, '{"state":"ready"}')
+        self.assertIn('stopped', router.galaxy_reply(body))
+
     def test_only_direct_voice_omits_tools(self):
         system = {'role': 'system', 'content': 'Answer directly without using tools or taking actions. Answer directly for speech.'}
         user = {'role': 'user', 'content': 'Count to ten'}

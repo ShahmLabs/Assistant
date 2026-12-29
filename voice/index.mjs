@@ -1,5 +1,5 @@
 import { consult, markWake, priorAction, reader, selectContext, registerTurns, voiceRequest, stopCommand, speakDirectly } from './turns.mjs';
-import { buttonRun, registerSpeaker } from './speaker.mjs';
+import { buttonRun, chatApps, registerSpeaker } from './speaker.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -278,6 +278,11 @@ export default {
       if (request?.stopped) return {payload:stoppedReply(payload,request)};
       const short = voiceRequest(ctx, buttonPrompt ? {content:buttonPrompt} : user, payload);
       if (short) return { payload: short };
+      if (!wake && ctx.sessionKey && origin?.kind==='external_user' && typeof user.content==='string' &&
+          /\b(?:phone|galaxy|android)\b/i.test(user.content) && /\b(?:open|launch|start)\b/i.test(user.content)) {
+        return chatApps(user.content,ctx.sessionKey).catch(()=>undefined)
+          .then(targets=>({payload:selectContext(payload,user,priorAction(ctx),targets)}));
+      }
       const scoped = selectContext(payload, buttonPrompt ? {content:buttonPrompt} : user, priorAction(ctx), request?.targets);
       if ((wake || origin?.kind === 'realtime_voice') && scoped?.messages && scoped.tools?.length) {
         // Keep action arguments and observations, without replaying speculative device narration.

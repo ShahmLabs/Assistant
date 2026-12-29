@@ -3,7 +3,51 @@ import {EventEmitter} from 'node:events';
 import {keypad,locate,toolbar,iconCell,screenAction,checkedTap} from './keypad.mjs';
 import {validate} from './actions.mjs';
 import assert from 'node:assert/strict';
-import {advertisedPort,galaxyPort,reconnectGalaxy,observeAction,startLauncher,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
+import {adbAction,advertisedPort,galaxyPort,reconnectGalaxy,observeAction,startLauncher,bridge,launchApp,openApp,swipeSteps,voiceSwipe} from './index.mjs';
+
+test('Loop ADB takes priority only on the bound host with a matching serial',async()=>{
+  const binding={adbService:'adb-test-abc',tailnetIp:'100.64.0.1'};
+  const run=async (...args)=>{
+    if (args[0]==='devices') return '100.64.0.1:43210\tdevice\n100.64.0.2:5555\tdevice\n100.64.0.1:5555\tdevice\n';
+    assert.deepEqual(args,['-s','100.64.0.1:5555','shell','getprop','ro.serialno']);
+    return 'test';
+  };
+  assert.equal(await galaxyPort(binding,run),5555);
+  assert.equal(await galaxyPort({...binding,adbService:'adb-other-abc'},run),undefined);
+});
+
+test('direct ADB checks the lock, foreground and bounds before sending input',async()=>{
+  let windows='showing=false\ninputRestricted=false\ncur=1080x2340\nmCurrentFocus=Window{1 u0 example.app/.Main}';
+  const sent=[];
+  const shell=async (...args)=>args[0].startsWith('dumpsys ')?windows:sent.push(args);
+  const tap={action:'tap',package:'example.app',x:32,y:40};
+  assert.deepEqual(await adbAction({action:'status'},shell),{state:'ready',foreground:tap.package,size:'1080x2340'});
+  assert.equal((await adbAction(tap,shell)).state,'dispatched');
+  assert.equal((await adbAction({...tap,x:1080},shell)).state,'out_of_bounds');
+  assert.equal((await adbAction({...tap,package:'other.app'},shell)).state,'wrong_app');
+  windows=windows.replace('example.app','com.android.settings');
+  assert.equal((await adbAction({...tap,package:'com.android.settings'},shell)).state,'wrong_app');
+  windows=windows.replace('showing=false','showing=true');
+  assert.equal((await adbAction({action:'home'},shell)).state,'locked');
+  assert.deepEqual(sent,[['input','tap','32','40']]);
+});
+
+test('Loop ADB reconnects and checks identity before any phone action',async()=>{
+  const binding={adbService:'adb-test-abc',tailnetIp:'100.64.0.1'};
+  for (const stale of [true,false]) {
+    let connected=false;
+    const run=async (...args)=>{
+      if (args[0]==='devices') return stale?'100.64.0.1:5555\tdevice\n':'';
+      assert.equal(args[1],'100.64.0.1:5555');
+      if (args[0]==='connect') {connected=true;return;}
+      assert.deepEqual(args.slice(2),['shell','getprop','ro.serialno']);
+      if (!connected) throw Object.assign(Error(),{stderr:'error: closed'});
+      return 'test';
+    };
+    assert.equal(await galaxyPort(binding,run,async()=>true),5555);
+    assert.ok(connected);
+  }
+});
 
 test('launch uses the resolved activity of the requested package only',async()=>{
   for (const component of ['example.app/.Main','other.app/.Main','example.app/.Main;bad','No activity found']) {
@@ -85,9 +129,9 @@ test('mobile screen lookup stays on the verified foreground and needs no ADB por
     assert.deepEqual(command,{action:'controls',package:pkg,keypad:false});
     return {state:'ready',controls:'<node package="example.reader" enabled="true" password="false" clickable="true" text="Search" bounds="[0,0][100,200]" />'};
   };
-  assert.deepEqual(await screenAction(params,{},async()=>undefined,send),{state:'found',x:50,y:100});
+  assert.deepEqual(await screenAction(params,{},undefined,send),{state:'found',x:50,y:100});
   assert.deepEqual(calls,['status','controls','status']);
-  await assert.rejects(screenAction(params,{},async()=>undefined,async()=>({state:'ready',foreground:pkg})),/No verified/);
+  await assert.rejects(screenAction(params,{},undefined,async()=>({state:'ready',foreground:pkg})),/No verified/);
 });
 
 test('voice scroll maps page direction to finger motion and limits repeated batches',()=>{
