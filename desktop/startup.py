@@ -7,9 +7,12 @@ import sys
 import time
 
 CLIENTS = {
-    "desktop": (18791, "/health", {"up", "busy"}, Path(__file__).with_name("desktop.vbs")),
+    "desktop": (18791, "/health", {"up", "busy"},
+                [r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoProfile", "-NonInteractive",
+                 "-File", Path(__file__).with_name("desktop.ps1")]),
     "bridge": (8718, "/healthz", {"ok"},
-               Path(r"D:\Docker\Maintenance\Notification-ServiceAPI\Start-Bridge-Hidden.vbs")),
+               [r"C:\Windows\System32\wscript.exe", "//B", "//NoLogo",
+                r"D:\Docker\Maintenance\Notification-ServiceAPI\Start-Bridge-Hidden.vbs"]),
 }
 
 
@@ -29,7 +32,7 @@ def ready(port, path, statuses):
 
 
 def launch(client):
-    port, path, statuses, launcher = CLIENTS[client]
+    port, path, statuses, command = CLIENTS[client]
     deadline = time.monotonic() + 120
     while not ready(port, path, statuses):
         if time.monotonic() >= deadline:
@@ -38,7 +41,7 @@ def launch(client):
                 return 1
             break
         time.sleep(0.5)
-    return subprocess.call([r"C:\Windows\System32\wscript.exe", "//B", "//NoLogo", launcher])
+    return subprocess.call(command, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 if __name__ == "__main__":
