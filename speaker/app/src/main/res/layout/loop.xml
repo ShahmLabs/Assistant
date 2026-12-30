@@ -1,0 +1,46 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/page" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingHorizontal="24dp" android:paddingVertical="20dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_vertical">
+            <ImageView android:layout_width="36dp" android:layout_height="36dp"
+                android:src="@drawable/loop" android:importantForAccessibility="no" />
+            <TextView android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:layout_marginStart="10dp"
+                android:text="@string/loop_name" android:textSize="20sp" android:textColor="#EFF6F5" android:textStyle="bold" />
+            <Button android:id="@+id/settings" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/loop_settings" />
+        </LinearLayout>
+        <Space android:layout_width="1dp" android:layout_height="36dp" android:layout_weight="1" />
+        <TextView android:id="@+id/status" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/loop_working" android:textColor="#EFF6F5"
+            android:accessibilityLiveRegion="polite" android:textSize="32sp" android:textStyle="bold" />
+        <TextView android:id="@+id/detail" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="10dp" android:textColor="#BBC9C8"
+            android:textSize="16sp" android:lineSpacingExtra="3dp" />
+        <Button android:id="@+id/toggle" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="24dp"
+            android:background="@drawable/primary" android:textColor="#062E24"
+            android:enabled="false" android:textSize="16sp" android:text="@string/loop_working" />
+        <Button android:id="@+id/authorize" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:visibility="gone" android:text="@string/loop_authorize" />
+        <Space android:layout_width="1dp" android:layout_height="32dp" android:layout_weight="1" />
+        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#2E393A" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:gravity="center_vertical">
+            <TextView android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:text="@string/loop_pc" android:textColor="#EFF6F5"
+                android:textStyle="bold" android:textSize="17sp" />
+            <Button android:id="@+id/copy" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/loop_copy" />
+        </LinearLayout>
+        <TextView android:id="@+id/address" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textIsSelectable="true" android:textColor="#9CE9D1"
+            android:fontFamily="monospace" android:textSize="13sp" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="22dp" android:text="@string/loop_safety" android:lineSpacingExtra="3dp"
+            android:textColor="#9EAEAE" />
+    </LinearLayout>
+</ScrollView>

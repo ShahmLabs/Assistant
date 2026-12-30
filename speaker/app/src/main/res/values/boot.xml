@@ -1,0 +1,5 @@
+<resources>
+    <string name="boot_name">Loop ADB Boot</string>
+    <string name="boot_restore">Restore at startup</string>
+    <string name="boot_help">Ask Loop ADB to enable port 5555 now and after the first unlock on each restart.\n\nRecovery needs an authorized Loop ADB app and Wireless debugging on trusted Wi-Fi within 15 minutes. On mobile data alone, use LoopADB.cmd over USB.\n\nPort 5555 also listens outside Tailscale without encryption. Turning this switch off cancels retries. Use Loop ADB to close the port.</string>
+</resources>

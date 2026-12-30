@@ -1,0 +1,24 @@
+<resources>
+    <string name="loop_name">Loop ADB</string>
+    <string name="loop_settings">Settings</string>
+    <string name="loop_pc">PC via Tailscale</string>
+    <string name="loop_copy">Copy</string>
+    <string name="loop_safety">Port 5555 also listens outside Tailscale without encryption. Monitoring can only react after a connection starts.</string>
+    <string name="loop_connect">adb connect %1$s:5555</string>
+    <string name="loop_no_vpn">Connect Tailscale on both devices.</string>
+    <string name="loop_ready">ADB is on</string>
+    <string name="loop_inactive">ADB is off</string>
+    <string name="loop_working">Checking ADB…</string>
+    <string name="loop_active_help">Starting the connection monitor…</string>
+    <string name="loop_inactive_help">Enable on trusted Wi-Fi with Wireless debugging, or run LoopADB.cmd over USB. You can switch to mobile data afterward.</string>
+    <string name="loop_enable">Enable ADB</string>
+    <string name="loop_disable">Turn off ADB over TCP</string>
+    <string name="loop_switching">Restarting ADB…</string>
+    <string name="loop_failed_start">Use LoopADB.cmd over USB. For phone-only recovery, allow Loop ADB on this phone first and enable Wireless debugging on trusted Wi-Fi.</string>
+    <string name="loop_failed_stop">TCP is still on. Run LoopADB.cmd and choose Turn off, or restart this phone.</string>
+    <string name="loop_authorize">Authorize this app</string>
+    <string name="loop_auth_help">Allow this phone to restart ADB. Select “Always allow” on the debugging prompt for startup recovery.</string>
+    <string name="loop_guarded">Monitoring port 5555. Any remote address except your PC (%1$s) shuts down TCP debugging.</string>
+    <string name="loop_starting">Waiting for ADB and checking connections…</string>
+    <string name="loop_cancel">Stop</string>
+</resources>

@@ -1,4 +1,0 @@
-<resources>
-    <string name="app_name">Flipper Relay</string>
-    <string name="detail">Shares battery, firmware, storage and app names with your PC over Tailscale. Close other Flipper apps before connecting. Reconnects automatically until stopped.</string>
-</resources>

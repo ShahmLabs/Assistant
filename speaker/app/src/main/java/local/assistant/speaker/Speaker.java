@@ -34,7 +34,6 @@ public class Speaker extends Service {
     private Thread worker;
     private WirelessPort wireless;
     private final Semaphore reconnect = new Semaphore(0);
-    private NotificationManager manager;
     private volatile Object progress;
 
     private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
@@ -98,21 +97,10 @@ public class Speaker extends Service {
         if (step==0) progress=null;
     }
 
-    private PendingIntent action(String name) {
-        return PendingIntent.getService(this,0,new Intent(this,Speaker.class).setAction(name),PendingIntent.FLAG_IMMUTABLE);
-    }
-    private Notification notification(boolean playing) {
-        Notification.Builder b = new Notification.Builder(this,"speaker")
-            .setSmallIcon(R.drawable.ic_audio)
-            .setContentTitle("Wake Speaker").setContentText(status).setOnlyAlertOnce(true).setOngoing(true)
-            .setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE));
-        if (playing) b.addAction(new Notification.Action.Builder(null,"Silence",action("silence")).build());
-        return b.addAction(new Notification.Action.Builder(null,"Disable",action("disable")).build()).build();
-    }
     private synchronized void update(String text, boolean playing) {
         if (closed || status.equals(text)) return;
         status=text;
-        manager.notify(1,notification(playing));
+        LinkStatus.update(this,"Voice · "+status,playing);
     }
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
@@ -120,10 +108,8 @@ public class Speaker extends Service {
         if ("silence".equals(intent.getAction())) { silence(); return START_NOT_STICKY; }
         if (worker==null) {
             sensitivity=getSharedPreferences("private",0).getInt("sensitivity",1);
-            manager=getSystemService(NotificationManager.class);
-            manager.createNotificationChannel(new NotificationChannel("speaker","Wake replies",NotificationManager.IMPORTANCE_LOW));
             status="Connecting…";
-            startForeground(1,notification(false));
+            LinkStatus.start(this,"Voice · "+status);
             running=true;
             worker=new Thread(this::listen,"Wake replies");
             worker.start();
@@ -623,6 +609,7 @@ public class Speaker extends Service {
         if (!status.equals("Playback key rejected")) status="Disabled";
         silence();
         if (worker!=null) worker.interrupt();
+        LinkStatus.stop(this);
         super.onDestroy();
     }
 }

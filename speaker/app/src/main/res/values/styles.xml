@@ -1,0 +1,16 @@
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101517</item>
+        <item name="android:colorAccent">#83E7C4</item>
+        <item name="android:colorControlActivated">#83E7C4</item>
+        <item name="android:buttonStyle">@style/Action</item>
+        <item name="android:statusBarColor">#101517</item>
+        <item name="android:navigationBarColor">#101517</item>
+    </style>
+    <style name="Action" parent="android:style/Widget.Material.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#83E7C4</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">60dp</item>
+    </style>
+</resources>
