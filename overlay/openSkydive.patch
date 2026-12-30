@@ -472,10 +472,10 @@ index f025565..c9dddff 100644
  
 diff --git a/src-tauri/src/floating.rs b/src-tauri/src/floating.rs
 new file mode 100644
-index 0000000..0e4561c
+index 0000000..f6b20cd
 --- /dev/null
 +++ b/src-tauri/src/floating.rs
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,389 @@
 +//! Windows foreground policy and motion for the single overlay window.
 +use super::*;
 +use std::{collections::BTreeSet, fs, time::Duration};
@@ -495,22 +495,25 @@ index 0000000..0e4561c
 +    once: Option<String>,
 +    saved: BTreeSet<String>,
 +    fullscreen: bool,
-+    saved_open: bool,
++    focused: bool,
 +    active: bool,
 +}
 +
 +impl Policy {
 +    fn hidden(&self) -> bool {
-+        self.fullscreen || (!self.active && (self.saved_open || self.once.as_ref() == Some(&self.app)))
++        self.fullscreen
++            || (self.focused && !self.active
++                && (self.saved.contains(&self.app) || self.once.as_ref() == Some(&self.app)))
 +    }
 +
-+    fn update_windows(&mut self, survey: Survey, lookup: impl Fn(u32) -> Option<String>) {
-+        self.fullscreen = survey.fullscreen;
-+        self.saved_open = !self.active && !self.saved.is_empty()
-+            && survey.apps.into_iter().filter_map(lookup).any(|name| self.saved.contains(&name));
++    fn blur(&mut self) {
++        // Keep the last app as a menu target, without letting it hide the bar.
++        self.focused = false;
++        self.fullscreen = false;
 +    }
 +
 +    fn foreground(&mut self, app: String) {
++        self.focused = !app.is_empty();
 +        if self.app != app {
 +            self.once = None;
 +            self.app = app;
@@ -563,20 +566,6 @@ index 0000000..0e4561c
 +    matches!(name, "WorkerW" | "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
 +}
 +
-+#[derive(Default)]
-+struct Survey {
-+    fullscreen: bool,
-+    apps: BTreeSet<u32>,
-+}
-+
-+impl Survey {
-+    fn record_window(&mut self, pid: u32, minimized: bool) -> bool {
-+        // A minimized app still owns a window, but it cannot cover the screen.
-+        self.apps.insert(pid);
-+        !minimized
-+    }
-+}
-+
 +fn covers_monitor(rect: &RECT, screen: &RECT) -> bool {
 +    rect.left <= screen.left + 1 && rect.top <= screen.top + 1
 +        && rect.right >= screen.right - 1 && rect.bottom >= screen.bottom - 1
@@ -609,61 +598,34 @@ index 0000000..0e4561c
 +    covers_monitor(&rect, &info.rcMonitor)
 +}
 +
-+unsafe extern "system" fn visible_app(hwnd: HWND, found: isize) -> i32 {
-+    if IsWindowVisible(hwnd) == 0 {
-+        return 1;
-+    }
-+    let mut pid = 0;
-+    GetWindowThreadProcessId(hwnd, &mut pid);
-+    if pid == std::process::id() || shell(&class(hwnd)) {
-+        return 1;
-+    }
-+    let mut cloaked = 0u32;
-+    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&mut cloaked as *mut u32).cast(), 4);
-+    if cloaked != 0 {
-+        return 1;
-+    }
-+    let survey = &mut *(found as *mut Survey);
-+    let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-+    let minimized = IsIconic(hwnd) != 0;
-+    if style & WS_EX_TOOLWINDOW == 0 && (style & WS_EX_APPWINDOW != 0 || GetWindowTextLengthW(hwnd) != 0) {
-+        survey.record_window(pid, minimized);
-+    }
-+    1
-+}
-+
 +fn inspect(policy: &mut Policy, last_pid: &mut u32) {
 +    unsafe {
++        policy.blur();
 +        let hwnd = GetForegroundWindow();
-+        let mut survey = Survey::default();
-+        if !policy.active && !policy.saved.is_empty() {
-+            EnumWindows(Some(visible_app), (&mut survey as *mut Survey) as isize);
-+        }
-+        policy.update_windows(survey, executable);
-+        if hwnd.is_null() {
++        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
 +            return;
 +        }
 +        let mut pid = 0;
 +        GetWindowThreadProcessId(hwnd, &mut pid);
-+        if pid == std::process::id() {
++        if pid == 0 || pid == std::process::id() {
 +            return;
 +        }
 +        let name = class(hwnd);
-+        if matches!(name.as_str(), "#32768" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
++        if name == "#32768" || shell(&name) {
 +            return;
 +        }
-+        if shell(&name) {
-+            policy.foreground(String::new());
-+            *last_pid = 0;
++        let mut cloaked = 0u32;
++        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&mut cloaked as *mut u32).cast(), 4);
++        if cloaked != 0 {
 +            return;
 +        }
-+        // Only the focused window suppresses overlays for fullscreen. An
-+        // unfocused game's window still counts for explicit saved app rules.
-+        policy.fullscreen = IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && fullscreen(hwnd);
-+        if pid != *last_pid {
++        if pid != *last_pid || policy.app.is_empty() {
 +            policy.foreground(executable(pid).unwrap_or_default());
 +            *last_pid = pid;
++        } else {
++            policy.focused = true;
 +        }
++        policy.fullscreen = fullscreen(hwnd);
 +    }
 +}
 +
@@ -853,9 +815,9 @@ index 0000000..0e4561c
 +        assert!(!p.hidden());
 +        p.foreground("editor".into());
 +        assert!(!p.hidden());
-+        p.update_windows(Survey { fullscreen: true, ..Survey::default() }, |_| None);
++        p.fullscreen = true;
 +        assert!(p.hidden());
-+        p.update_windows(Survey::default(), |_| None);
++        p.blur();
 +        assert!(!p.hidden());
 +    }
 +
@@ -865,10 +827,7 @@ index 0000000..0e4561c
 +        p.foreground("game".into());
 +        p.fullscreen = true;
 +        assert!(p.hidden());
-+        let mut windows = Survey::default();
-+        windows.record_window(1, false);
-+        windows.record_window(2, false);
-+        p.update_windows(windows, |_| Some("game".into()));
++        p.blur();
 +        p.foreground("outlook".into());
 +        assert!(!p.hidden());
 +    }
@@ -885,34 +844,25 @@ index 0000000..0e4561c
 +        assert!(p.hidden());
 +        p.active = false;
 +        p.once = None;
-+        let mut survey = Survey::default();
-+        survey.record_window(5, true);
-+        p.update_windows(survey, |_| Some("editor".into()));
++        p.fullscreen = false;
 +        assert!(p.hidden());
 +        p.active = true;
 +        assert!(!p.hidden());
 +    }
 +
 +    #[test]
-+    fn saved_hide_tracks_windows_even_minimized_until_the_last_one_closes() {
++    fn saved_hide_ignores_background_and_minimized_apps() {
 +        let mut p = Policy::default();
 +        p.saved.insert("editor".into());
-+        p.foreground("browser".into());
-+        let lookup = |pid| Some(if pid == 1 { "browser" } else { "editor" }.into());
-+        let mut survey = Survey::default();
-+        assert!(survey.record_window(1, false));
-+        assert!(survey.record_window(2, false));
-+        assert!(!survey.record_window(3, true));
-+        p.update_windows(survey, lookup);
++        p.foreground("editor".into());
 +        assert!(p.hidden());
-+        let mut minimized = Survey::default();
-+        assert!(!minimized.record_window(3, true));
-+        p.update_windows(minimized, lookup);
-+        assert!(p.hidden());
-+        let mut remaining = Survey::default();
-+        remaining.record_window(1, false);
-+        p.update_windows(remaining, lookup);
++        p.blur();
 +        assert!(!p.hidden());
++        assert_eq!(p.app, "editor");
++        p.foreground("browser".into());
++        assert!(!p.hidden());
++        p.foreground("editor".into());
++        assert!(p.hidden());
 +    }
 +}
 diff --git a/src-tauri/src/hands.rs b/src-tauri/src/hands.rs
