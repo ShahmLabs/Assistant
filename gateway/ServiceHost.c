@@ -1,10 +1,17 @@
-// Run the existing service inside its own windowless process, using the LabMCP virtual environment.
+// Run each service in a named windowless process with an isolated Python runtime.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shlobj.h>
 #include <Python.h>
 
-#ifdef GATEWAY
+#if defined(ALERT_API) || defined(ALERT_BRIDGE)
+#define ALERT_HOST
+#ifdef ALERT_API
+#define ROLE L"api"
+#else
+#define ROLE L"bridge"
+#endif
+#elif defined(GATEWAY)
 #define SERVICE L"D:\\Projects\\Assistant\\gateway.pyw"
 #else
 #define SERVICE L"D:\\Projects\\Assistant\\router.py"
@@ -21,6 +28,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     PyConfig config;
     PyConfig_InitIsolatedConfig(&config);
     config.write_bytecode = 0;
+#ifdef ALERT_HOST
+    wchar_t script[MAX_PATH];
+    DWORD length = GetModuleFileNameW(NULL, script, MAX_PATH);
+    if (!length || length >= MAX_PATH) return 4;
+    wchar_t *name = wcsrchr(script, L'\\');
+    if (!name || wcscpy_s(name + 1, MAX_PATH - (name + 1 - script), L"Start-Alerts.py")) return 4;
+    wchar_t *argv[] = { script, ROLE, L"--check" };
+    config.site_import = 0;
+    PyStatus status = PyConfig_SetArgv(&config, check ? 3 : 2, argv);
+    if (!PyStatus_Exception(status))
+        status = PyConfig_SetString(&config, &config.executable, L"C:\\Program Files\\Python313\\pythonw.exe");
+    if (!PyStatus_Exception(status))
+        status = PyConfig_SetString(&config, &config.run_filename, script);
+#else
     wchar_t *argv[] = { SERVICE };
     PyStatus status = PyConfig_SetArgv(&config, 1, argv);
     if (!PyStatus_Exception(status))
@@ -34,6 +55,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
         else
             status = PyConfig_SetString(&config, &config.run_filename, SERVICE);
     }
+#endif
     if (!PyStatus_Exception(status)) status = Py_InitializeFromConfig(&config);
     PyConfig_Clear(&config);
     if (PyStatus_Exception(status)) return 4;

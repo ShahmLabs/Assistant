@@ -1,4 +1,8 @@
-#ifdef GATEWAY
+#ifdef ALERT_API
+#define TITLE "HomeLab Notification API"
+#elif defined(ALERT_BRIDGE)
+#define TITLE "HomeLab Notification Bridge"
+#elif defined(GATEWAY)
 #define TITLE "Home Link Gateway"
 #else
 #define TITLE "Assistant Router"
