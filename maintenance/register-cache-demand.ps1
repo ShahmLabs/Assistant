@@ -7,9 +7,12 @@ $worker=Join-Path $env:LOCALAPPDATA 'AWAC\MemoryPressure\Invoke-AwacMemoryRelief
 if ((Get-FileHash $worker).Hash -ne (Get-FileHash "$PSScriptRoot\cache-pressure.ps1").Hash) {
     throw 'Install the reviewed cache-pressure.ps1 worker first.'
 }
-$arguments='-I -S -B -c "import subprocess as s,sys;sys.exit(s.call(sys.argv[1:],creationflags=s.CREATE_NO_WINDOW))" ' +
-    '"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -NonInteractive -WindowStyle Hidden -File "' + $worker + '" -OnDemand'
 $principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
-$action=New-ScheduledTaskAction -Execute 'C:\Program Files\Python313\pythonw.exe' -Argument $arguments
+$hostPath='C:\Program Files\HomeLab\Maintenance\Coordinator\HLV.Coordinator.exe'
+if ($periodic.Actions.Count -ne 1 -or $periodic.Actions[0].Execute -ine $hostPath -or
+    $periodic.Actions[0].Arguments -cne '--cache' -or !(Test-Path -LiteralPath $hostPath)) {
+    throw 'Install the HLV periodic cache action before registering on-demand relief.'
+}
+$action=New-ScheduledTaskAction -Execute $hostPath -Argument '--cache-demand'
 Register-ScheduledTask -TaskPath $path -TaskName ReleaseCacheMemoryOnDemand -Action $action `
     -Principal $principal -Settings $periodic.Settings
