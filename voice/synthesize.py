@@ -16,6 +16,8 @@ import numpy as np
 import onnxruntime as ort
 import soundfile
 
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).parent))
 from echo import subtract_echo
 
 assets = Path("D:/AI/Assistant/packages/speech")

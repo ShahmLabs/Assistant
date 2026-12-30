@@ -2,6 +2,8 @@
 #define TITLE "HomeLab Notification API"
 #elif defined(ALERT_BRIDGE)
 #define TITLE "HomeLab Notification Bridge"
+#elif defined(SPEECH)
+#define TITLE "Assistant Speech Recognition and Synthesis"
 #elif defined(GATEWAY)
 #define TITLE "Home Link Gateway"
 #else

@@ -717,7 +717,7 @@ def unload_speech():
         speech_expiry.cancel()
         speech_expiry = None
     if speech_worker and speech_worker.returncode is None:
-        speech_worker.stdin.close()  # Release the child interpreter behind the Windows venv launcher.
+        speech_worker.stdin.close()
         with suppress(ProcessLookupError):
             speech_worker.kill()
     speech_worker = None
@@ -730,8 +730,12 @@ async def convert_speech(mode, data, *, reuse_only=False):
     if not speech_worker or speech_worker.returncode is not None:
         if reuse_only:
             raise ConnectionAbortedError('Speech worker exited')
+        package = ROOT / 'packages/speech'
+        host = package / 'Assistant.Speech.exe'
+        command = [host] if host.is_file() else [
+            package / 'venv/Scripts/python.exe', '-B', Path(__file__).parent.parent / 'voice/synthesize.py']
         speech_worker = await asyncio.create_subprocess_exec(
-            ROOT / 'packages/speech/venv/Scripts/python.exe', '-B', Path(__file__).parent.parent / 'voice/synthesize.py',
+            *command,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
     worker = speech_worker

@@ -11,6 +11,8 @@
 #else
 #define ROLE L"bridge"
 #endif
+#elif defined(SPEECH)
+#define SERVICE L"D:\\Projects\\ShahmLabs\\Assistant\\voice\\synthesize.py"
 #elif defined(GATEWAY)
 #define SERVICE L"D:\\Projects\\Assistant\\gateway.pyw"
 #else
@@ -42,16 +44,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     if (!PyStatus_Exception(status))
         status = PyConfig_SetString(&config, &config.run_filename, script);
 #else
+#ifdef SPEECH
+    const wchar_t *runtime = L"D:\\AI\\Assistant\\packages\\speech\\venv\\Scripts\\python.exe";
+    const wchar_t *probe = L"import numpy, onnxruntime, soundfile, sherpa_onnx, kokoro_onnx\n";
+#else
+    const wchar_t *runtime = L"D:\\Projects\\LabMCP\\.venv\\Scripts\\pythonw.exe";
+    const wchar_t *probe =
+        L"import sys, pathlib, win32api, win32job, win32evtlog, win32ts, httpx, uvicorn, starlette\n"
+        L"assert pathlib.Path(sys.prefix).samefile(r'D:\\Projects\\LabMCP\\.venv')\n"
+        L"p = pathlib.Path(sys.argv[0]); compile(p.read_bytes(), str(p), 'exec')\n";
+#endif
     wchar_t *argv[] = { SERVICE };
     PyStatus status = PyConfig_SetArgv(&config, 1, argv);
     if (!PyStatus_Exception(status))
-        status = PyConfig_SetString(&config, &config.executable, L"D:\\Projects\\LabMCP\\.venv\\Scripts\\pythonw.exe");
+        status = PyConfig_SetString(&config, &config.executable, runtime);
     if (!PyStatus_Exception(status)) {
         if (check)
-            status = PyConfig_SetString(&config, &config.run_command,
-                L"import sys, pathlib, win32api, win32job, win32evtlog, win32ts, httpx, uvicorn, starlette\n"
-                L"assert pathlib.Path(sys.prefix).samefile(r'D:\\Projects\\LabMCP\\.venv')\n"
-                L"p = pathlib.Path(sys.argv[0]); compile(p.read_bytes(), str(p), 'exec')\n");
+            status = PyConfig_SetString(&config, &config.run_command, probe);
         else
             status = PyConfig_SetString(&config, &config.run_filename, SERVICE);
     }
