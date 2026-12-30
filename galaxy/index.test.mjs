@@ -49,6 +49,20 @@ test('Loop ADB reconnects and checks identity before any phone action',async()=>
   }
 });
 
+test('a timed-out Galaxy identity check retries once and still rejects a different phone',async()=>{
+  const binding={adbService:'adb-test-abc',tailnetIp:'100.64.0.1'};
+  let attempts=0;
+  const run=async (...args)=>{
+    if (args[0]==='devices') return '100.64.0.1:5555\tdevice\n';
+    if (args[0]==='connect') return;
+    assert.deepEqual(args,['-s','100.64.0.1:5555','shell','getprop','ro.serialno']);
+    if (++attempts===1) throw Object.assign(Error('timeout'),{timedOut:true});
+    return 'other';
+  };
+  assert.equal(await galaxyPort(binding,run),undefined);
+  assert.equal(attempts,2);
+});
+
 test('launch uses the resolved activity of the requested package only',async()=>{
   for (const component of ['example.app/.Main','other.app/.Main','example.app/.Main;bad','No activity found']) {
     const calls=[];

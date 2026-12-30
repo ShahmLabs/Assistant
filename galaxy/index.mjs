@@ -54,7 +54,9 @@ export async function reconnectGalaxy({adbPath,adbService,tailnetIp},port,run=as
   if (!active) await run('connect',target);
   const identify=()=>run('-s',target,'shell','getprop','ro.serialno');
   const serial=(await identify().catch(async error=>{
-    if (!active || !/closed|offline|not found/i.test(error.stderr ?? '')) throw error;
+    if (error.name==='AbortError') throw error;
+    const timedOut=error.timedOut===true || (error.killed && error.signal==='SIGTERM' && error.code==null);
+    if (!timedOut && (!active || !/closed|offline|not found/i.test(error.stderr ?? ''))) throw error;
     await run('connect',target);
     return identify();
   })).trim();
