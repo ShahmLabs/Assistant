@@ -666,7 +666,8 @@ class RoutingTests(unittest.TestCase):
     @patch('router.log.info', Mock())
     @patch('router.UPDATE_LOCK')
     @patch('router._request', return_value={'accepted': True})
-    def test_gaming_handoff(self, request, lock):
+    @patch('router._load_coding_model', return_value={'accepted': True})
+    def test_gaming_handoff(self, reserve, request, lock):
         profile = self.status['residency']
         profile.update(can_change=True, target='rp', draft=2)
         with patch.object(router, 'awac_status', return_value=self.status):
@@ -689,20 +690,36 @@ class RoutingTests(unittest.TestCase):
             profile.update(state='unloaded', target='normal')
             host = self.status['resources']['host']
             for action, floor in [(saved, 2), ('residency-load-rp', 2),
-                                  ('residency-load-64k', 6), ('residency-load-128k', 6)]:
+                                  ('residency-load-64k', 6), ('residency-load-128k', 6),
+                                  ('residency-load-qwen4-64k', 6), ('residency-load-qwen4', 6)]:
                 with self.subTest(action=action):
                     request.reset_mock()
+                    reserve.reset_mock()
+                    self.assertEqual(router.gaming_step(False, action, paused=True), action)
                     for key in ('available_ram_bytes', 'commit_headroom_bytes'):
                         with patch.dict(host, {key: (floor << 30) - 1}):
                             self.assertEqual(router.gaming_step(False, action), action)
                             request.assert_not_called()
+                            reserve.assert_not_called()
                     with patch.dict(host, available_ram_bytes=floor << 30):
                         self.assertEqual(router.gaming_step(False, action), action)
-                        request.assert_called_once_with('AWAC-Production', action, timeout=10)
+                        if floor == 2:
+                            request.assert_called_once_with('AWAC-Production', action, timeout=10)
+                            reserve.assert_not_called()
+                        else:
+                            reserve.assert_called_once_with(action)
+                            request.assert_not_called()
+            reserve.return_value = {'accepted': False}
+            with self.assertRaisesRegex(RuntimeError, 'declined'):
+                router.gaming_step(False, 'residency-load-128k')
+            request.assert_not_called()
             profile.update(state='loaded', target='large', context=131072)
-            self.assertIsNone(router.gaming_step(False, saved))
-            self.assertEqual(request.call_count, 1)
+            self.assertIsNone(router.gaming_step(False, saved, paused=True))
             self.assertEqual(router.restore_action(profile), 'residency-load-128k')
+            profile['qwen4'] = True
+            self.assertEqual(router.restore_action(profile), 'residency-load-qwen4')
+            profile['context'] = 65536
+            self.assertEqual(router.restore_action(profile), 'residency-load-qwen4-64k')
 
     def test_large_trees_preserve_instruction_and_recent_result(self):
         user = 'open Outlook'

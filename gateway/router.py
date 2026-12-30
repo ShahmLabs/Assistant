@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 sys.path.insert(0, os.environ.get('LABMCP_SOURCE', r'D:\Projects\LabMCP'))
-from awac import _request, awac_residency_progress, awac_status, MODELS, OLLAMA_LOOPBACK
+from awac import _load_coding_model, _request, awac_residency_progress, awac_status, MODELS, OLLAMA_LOOPBACK
 from auth import accounts
 
 ROOT = Path(os.environ.get('ASSISTANT_ROOT', 'D:/AI/Assistant'))
@@ -928,13 +928,15 @@ def restore_action(profile):
         draft = profile['draft']
         return 'residency-load-rp' + (f'-mtp{draft}' if draft else '')
     if profile['target'] == 'large' and profile['context'] in (65536, 131072):
+        if profile.get('qwen4'):
+            return 'residency-load-qwen4-64k' if profile['context'] == 65536 else 'residency-load-qwen4'
         return f"residency-load-{profile['context']//1024}k"
 
 
 UPDATE_LOCK = Path(r'D:\Docker\Maintenance\WUD-Custom-Updates\managed-update.lock')
 
 
-def gaming_step(playing, saved):
+def gaming_step(playing, saved, *, paused=False):
     previous = saved
     status = awac_status(True)
     blocker = admission_blocker(status, requested_speech=True)
@@ -956,7 +958,7 @@ def gaming_step(playing, saved):
         # A new user-selected profile supersedes our saved choice.
         if profile['state'] == 'loaded' or saved == 'normal':
             return None
-        if profile['state'] != 'unloaded' or not saved:
+        if paused or profile['state'] != 'unloaded' or not saved:
             return saved
         host = status['resources']['host']
         restore_mib = 2048 if saved.startswith('residency-load-rp') else 6144
@@ -969,7 +971,10 @@ def gaming_step(playing, saved):
             pass
     except PermissionError:
         return previous
-    result = _request('AWAC-Production', action, timeout=10)
+    if playing or action.startswith('residency-load-rp'):
+        result = _request('AWAC-Production', action, timeout=10)
+    else:
+        result = _load_coding_model(action)
     if not result.get('accepted'):
         raise RuntimeError('AWAC declined gaming transition')
     log.info(json.dumps(dict(time=time.time(), gaming=playing, action=action, restore=saved)))
@@ -1037,7 +1042,7 @@ async def watch_game():
     priority = GamePriority(ROOT / 'state')
     pending = ROOT / 'state' / 'gaming-restore.txt'
     saved = pending.read_text().strip() if pending.exists() else None
-    if saved and not re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k)', saved):
+    if saved and not re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k|qwen4(?:-64k)?)', saved):
         saved = None
     task_state = None
     next_profile_check = 0
@@ -1072,8 +1077,8 @@ async def watch_game():
                     if not paused:
                         await asyncio.to_thread(run_game_task)
                     task_state = True
-            if not game_mode and saved and not paused and not line and not speech_line and time.monotonic() >= next_profile_check:
-                saved = await asyncio.to_thread(gaming_step, False, saved)
+            if not game_mode and saved and not line and not speech_line and time.monotonic() >= next_profile_check:
+                saved = await asyncio.to_thread(gaming_step, False, saved, paused=paused)
                 if saved:
                     next_profile_check = time.monotonic() + 30
                 else:
