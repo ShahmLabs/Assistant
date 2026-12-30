@@ -10,4 +10,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'HomeLink'
-include ':app', ':talk'
+include ':app'
