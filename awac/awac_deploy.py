@@ -408,7 +408,8 @@ def restart():
     host.ps(f"Enable-ScheduledTask{task_path}RecoverController | Out-Null")
 
 
-def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None, context_update=False):
+def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None, context_update=False,
+           maintenance_only=False):
     global manifest
     game_mode = game_mode or kv or bool(qwen_pin)
     gaming = code / 'residency_runtime.py' in updated
@@ -432,6 +433,8 @@ def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None, co
         manifest = '46AC43C0F196E8CDBDA1F5A5C1D4654E05C0B88453C8849436C6F5D93A780039'
     if qwen_pin:
         backup = STATE / 'rollback' / ('assistant-qwen4-context-v1' if context_update else 'assistant-qwen4-v1')
+    if maintenance_only:
+        backup = STATE / 'rollback' / 'assistant-host-pressure-v1'
     check(ctypes.windll.shell32.IsUserAnAdmin(), 'Administrator required')
     check({t['TaskName']: t['state'] for t in tasks()} ==
           {'StartController': 'Running', 'RecoverController': 'Ready'}, 'Unexpected controller task state')
@@ -458,7 +461,7 @@ def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None, co
         release.verify = partial(release.verify, approved_image=approved)
     release.verify(manifest, native=True, immutable=True)
     check(host.gateway()['active'] == 0, 'Inference busy')
-    if kv:
+    if kv or maintenance_only:
         fence()
     else:
         models = resident()['models']
@@ -474,7 +477,7 @@ def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None, co
             host.create(dest, data)
         check(dest.read_bytes() == data, 'Backup mismatch')
     print('Verified tasks, relay and backups', flush=True)
-    if not kv:
+    if not kv and not maintenance_only:
         change_mode('maintenance')
     try:
         wait_for(fence, 90)
@@ -499,7 +502,11 @@ def deploy(prior, updated, context, game_mode=False, kv=False, qwen_pin=None, co
         raise
     finally:
         wait_for(lambda: require_mode('maintenance'), 150)
-        change_mode('normal')
+        if not maintenance_only:
+            change_mode('normal')
+    if maintenance_only:
+        fence()
+        return
     try:
         wait_for(lambda: verify_live(context, game_mode, kv, qwen_pin), 240)
     except Exception:

@@ -1,2 +1,3 @@
 awac-resident.patch text eol=lf
 galaxy/galaxy.py text eol=lf
+awac/host-pressure.patch text eol=lf

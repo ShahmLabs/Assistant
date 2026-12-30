@@ -1,0 +1,51 @@
+--- a/residency_requests.py
++++ b/residency_requests.py
+@@ -17,6 +17,7 @@
+     'residency-game-allow', 'residency-game-protect'}
+-PRESSURE_RAM_MIB = 1024
++PRESSURE_RAM_MIB = 2048
+ PRESSURE_VRAM_MIB = 512
+-PRESSURE_COMMIT_MIB = 2048
+-RECOVERY_COMMIT_MIB = 16384
++PRESSURE_COMMIT_MIB = 4096
++CRITICAL_COMMIT_MIB = 2048
++RECOVERY_COMMIT_MIB = 24576
+ CRITICAL_RAM_MIB = 512
+@@ -24,3 +25,3 @@
+ CRITICAL_VRAM_MIB = 256
+-PRESSURE_RECOVERY_RAM_MIB = PRESSURE_RAM_MIB
++PRESSURE_RECOVERY_RAM_MIB = 5120
+
+@@ -187,4 +188,7 @@
+             held = self.pressure_held
++            host_pressure = commit < PRESSURE_COMMIT_MIB or ram < PRESSURE_RAM_MIB
+             verified_vram = type(resident_vram) is int and resident_vram > 0
+             if held:
++                if host_pressure:
++                    self.pressure_context = None
+                 if self.pressure_context is not None and self.gaming():
+@@ -203,3 +207,2 @@
+                              and self.context in LOAD_CONTEXTS.values())
+-                host_pressure = commit < PRESSURE_COMMIT_MIB or ram < PRESSURE_RAM_MIB
+                 # Start once per episode, even during generation. The next sample
+@@ -212,3 +215,3 @@
+                                      daemon=True).start()
+-                critical = ram < CRITICAL_RAM_MIB or vram < CRITICAL_VRAM_MIB
++                critical = ram < CRITICAL_RAM_MIB or vram < CRITICAL_VRAM_MIB or commit < CRITICAL_COMMIT_MIB
+                 pressure = host_pressure or vram < PRESSURE_VRAM_MIB
+@@ -216,3 +219,3 @@
+                 # Windows can reclaim pages between the ten-second samples.
+-                emergency = (vram < CRITICAL_VRAM_MIB or ram < EMERGENCY_RAM_MIB
++                emergency = (commit < CRITICAL_COMMIT_MIB or vram < CRITICAL_VRAM_MIB or ram < EMERGENCY_RAM_MIB
+                              or (ram < CRITICAL_RAM_MIB and commit < PRESSURE_COMMIT_MIB))
+@@ -242,6 +245,7 @@
+                 ('commit', commit, PRESSURE_COMMIT_MIB)) if free < limit]
+-            self.pressure_detail = '27B paused at ' + ', '.join(low) + ' free. Auto-resume after 90s of headroom.'
+-            self.pressure_context = self.context
++            self.pressure_detail = 'Large model paused at ' + ', '.join(low) + ' free. Hold clears after 90s of headroom.'
++            # Unloading itself frees commit. That alone must not trigger another host-memory spike.
++            self.pressure_context = None if host_pressure else self.context
+             self.pressure_vram = resident_vram
+-            log.warning('AWAC unloading 27B for memory pressure: RAM=%s MiB, VRAM=%s MiB, commit free=%s MiB', ram, vram, commit)
++            log.warning('AWAC unloading large model for memory pressure: RAM=%s MiB, VRAM=%s MiB, commit free=%s MiB', ram, vram, commit)
+             return self._queue_locked(False, None)

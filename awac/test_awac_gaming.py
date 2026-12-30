@@ -1,5 +1,6 @@
 """Regression checks for AWAC's standalone 4B gaming profile. Uses no GPU."""
 from contextlib import nullcontext
+import os
 from pathlib import Path
 import sys
 import threading
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import Mock, ThreadingMock, patch
 
 root = Path(r'C:\Program Files\AWAC')
-sys.path[:0] = [str(root / 'state/native-residency/code-direct-27b-v1'), str(root)]
+sys.path[:0] = [os.environ.get('AWAC_TEST_CODE', str(root / 'state/native-residency/code-direct-27b-v1')), str(root)]
 import residency_runtime as runtime
 from residency_requests import LargePressureHold, ResidencyRequests
 from runner_profile import runner_arguments
@@ -77,6 +78,30 @@ class GamingTests(unittest.TestCase):
             queue.assert_called_once_with(False, None)
             q.incident = SimpleNamespace(failure={'reason': 'memory_pressure'})
             self.assertIn('system RAM 470 MiB', q.status()['blocker'])
+
+    def test_host_pressure_does_not_reload_on_reclaimed_memory(self):
+        q = self.r.requests
+        with patch.object(q, '_queue_locked') as queue:
+            self.sample(2989, 0, commit=1257)
+            queue.assert_called_once_with(False, None)
+            q.state = 'unloaded'
+            for now in range(10, 121, 10):
+                q.observe_pressure(8192, 21000, commit=35000, large_alive=False, now=now,
+                                   resident_vram=4 << 30, reserve=1024)
+            self.assertFalse(q.pressure_held)
+            self.assertEqual(queue.call_count, 1)
+            q.request(True)
+            queue.assert_called_with(True, None)
+
+    def test_gpu_only_pressure_still_recovers_with_headroom(self):
+        q = self.r.requests
+        with patch.object(q, '_queue_locked') as queue:
+            self.sample(8192, 0, vram=200)
+            q.state = 'unloaded'
+            for now in range(10, 101, 10):
+                q.observe_pressure(8192, 21000, commit=35000, large_alive=False, now=now,
+                                   resident_vram=4 << 30, reserve=1024)
+            queue.assert_called_with(True, 131072, pressure_retry_vram=20 << 30)
 
     def test_emergency_still_unloads_immediately(self):
         q = self.r.requests
