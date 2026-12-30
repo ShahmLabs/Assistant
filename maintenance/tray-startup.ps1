@@ -3,12 +3,14 @@ param([switch]$Install, [switch]$Check)
 $ErrorActionPreference = 'Stop'
 if ($Install) {
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $hostPath = 'C:\Program Files\HomeLab\Maintenance\HLV.TaskHost.exe'
+    if (!(Test-Path -LiteralPath $hostPath -PathType Leaf)) { throw 'Run HomeLab setup before registering tray startup.' }
     $task = @{
         TaskPath = '\HomeLab\System\Startup\'
         TaskName = 'CheckTrayStartup'
         Principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
         Trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-        Action = New-ScheduledTaskAction -Execute 'C:\Program Files\PowerShell\7\pwsh.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -File `"$PSCommandPath`""
+        Action = New-ScheduledTaskAction -Execute $hostPath -Argument tray
         Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
     }
     Register-ScheduledTask @task -Force | Out-Null

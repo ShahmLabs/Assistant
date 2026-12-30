@@ -33,7 +33,9 @@ foreach ($role in $tasks.Keys) {
     Start-ScheduledTask -TaskPath $folder -TaskName $name
 }
 if (!(Get-ScheduledTask -TaskPath $folder -TaskName CheckHealth -ErrorAction SilentlyContinue)) {
-    $action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\wscript.exe" -Argument "//B //NoLogo $PSScriptRoot\..\monitor.vbs" -WorkingDirectory $root
+    $hostPath = 'C:\Program Files\HomeLab\Maintenance\HLV.TaskHost.exe'
+    if (!(Test-Path -LiteralPath $hostPath -PathType Leaf)) { throw 'Run HomeLab setup before registering Assistant health checks.' }
+    $action = New-ScheduledTaskAction -Execute $hostPath -Argument health -WorkingDirectory $root
     $interval = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)
     $limits = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskPath $folder -TaskName CheckHealth -Action $action -Settings $limits -Trigger $interval -Principal $principal
