@@ -657,3 +657,24 @@ and the production, staged and installed executable hashes matched. Rebuild
 with `npm run tauri -- build --no-bundle` so the frontend is embedded. The
 restore patch reproduced source tree `35a5186e52c49e21fa04a079340927f813200f60`
 from `7312caf`. The previous binary is in `backups/overlay-pre-idle-005cb60.exe`.
+
+### Home Link 2.1 on the Galaxy A54, December 30
+
+The Android 16 owner profile upgraded in place from Wake Speaker 1.33 (34)
+to Home Link 2.1 (36). Both installed APKs matched their release files. The
+package, signing certificate, first install time and existing microphone and
+notification permissions were preserved. After enabling voice in the foreground,
+the app showed “Waiting for wake replies” without another playback key entry.
+
+The standalone relay was stopped with its own toggle before Home Link requested
+Nearby Devices access. With that permission granted, the speaker and relay
+reported foreground ID 1 and Android listed one Home Link notification, including
+after leaving both activities. The old relay stayed stopped. The separate
+Monitor Remote notification with ID 2 was a display change alert.
+
+The old relay reported a Bluetooth timeout. The new one reached Tailscale and
+reported pairing pending. Verify the physical Bluetooth link before retiring the
+old app. The authenticated PC display status and phone update endpoints returned
+200. Phone display pairing, voice playback and a complete reboot remain untested.
+Keep the existing Galaxy recovery and startup handlers until their replacements
+are verified. Home Link received no secure settings grant.
