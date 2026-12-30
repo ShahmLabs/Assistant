@@ -676,11 +676,30 @@ The old relay reported a Bluetooth timeout. The new one reached Tailscale and
 reported pairing pending. Verify the physical Bluetooth link before retiring the
 old app. The authenticated PC display status and phone update endpoints returned
 200. Phone display pairing, voice playback and a complete reboot remain untested.
-Keep the existing Galaxy recovery and startup handlers until their replacements
-are verified. Home Link received no secure settings grant.
+At this stage the standalone Galaxy recovery and startup handlers were still
+installed and Home Link had no secure settings grant.
 
 ### Home Link 2.1.2 relay update, December 30
 
 The original installed relay had a configured device address. The combined 2.1 release used a placeholder. The corrected build drew the original target from private build settings. The old placeholder failed the Gradle configuration check. Release and debug builds succeeded, with 0 errors and 29 warnings in release lint.
 
 On the Galaxy, upgrading from build 37 to 38 restarted the enabled relay before any Home Link activity opened. The pairing warning cleared. The relay reported Tailscale ready and attempted the Bluetooth connection. A live Bluetooth session remains unconfirmed. Voice returned to waiting for wake replies, and both foreground services still shared notification 1. The old relay stayed off. The private PC feed advertised version 38 and served the same APK bytes installed on the phone.
+
+### Home Link 2.1.2 recovery and desktop activation, December 30
+
+The installed Galaxy A54 owner-profile APK matched the signed build 38 before
+the approved WRITE_SECURE_SETTINGS grant. Android confirmed the grant. The
+combined Galaxy Recovery screen showed Watching before the standalone watcher
+was paused with its own control. A second check showed the speaker, relay and
+recovery running under Home Link. All three used foreground ID 1 and Android
+listed one Home Link notification. The standalone recovery service was absent.
+This verifies service startup and notification sharing. Recovery across a
+reboot, display pairing and the physical Bluetooth link still need separate
+verification.
+
+The limited StartRouter and StartGateway tasks started Assistant.Router.exe
+and HomeLink.Gateway.exe from the protected installation. The old launchers
+exited. Gateway readiness passed, the router reported both queues idle and
+the Assistant health task returned 0. The loopback and private HTTPS update
+routes both advertised version 38 on HEAD. Both full GET responses matched
+the installed APK's SHA-256.
