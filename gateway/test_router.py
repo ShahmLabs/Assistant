@@ -78,6 +78,15 @@ class SubtitleTests(unittest.TestCase):
 
 
 class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
+    async def test_router_only_monitors_its_local_workloads(self):
+        before = asyncio.all_tasks()
+        ready = asyncio.Event()
+        with patch.object(router, 'watch_game', ready.wait), patch.object(router, 'watch_whisper', ready.wait):
+            async with router.lifespan(None):
+                started = asyncio.all_tasks() - before
+                self.assertEqual(len(started), 2)
+            self.assertTrue(all(task.cancelled() for task in started))
+
     async def test_large_profile_holds_subtitles_until_worker_recovery(self):
         large = dict(state='loaded', profile='large')
         normal = dict(state='unloaded', profile='normal')
@@ -646,18 +655,6 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RoutingTests(unittest.TestCase):
-    @patch('router.subprocess.run')
-    def test_kuma_rechecks_only_failed_probes(self, run):
-        run.return_value.stdout = b''
-        router.recheck_kuma()
-        self.assertEqual(run.call_count, 1)
-        run.reset_mock()
-        run.return_value.stdout = b'118\n86\n12\n34\n35\n'
-        with patch.object(router.Path, 'read_bytes', return_value=b'{"monitors":[{"monitor_id":34},{"monitor_id":35}]}'):
-            router.recheck_kuma()
-        self.assertCountEqual([c.args[0][-1].split('\\')[-1] for c in run.call_args_list[1:]],
-                              ['CheckHealth', 'VerifyInferenceReadiness', 'CollectHealth'])
-
     def test_language_preserves_tools(self):
         messages = [{'role': 'system', 'content': 'Desktop'}, {'role': 'tool', 'content': 'literal'}]
         router.set_reply_language(messages)
