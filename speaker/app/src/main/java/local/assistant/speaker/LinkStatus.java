@@ -3,6 +3,7 @@ package local.assistant.speaker;
 import android.app.*;
 import android.content.*;
 import java.util.LinkedHashMap;
+import java.util.function.Consumer;
 
 public final class LinkStatus {
     private static final int ID = 1;
@@ -10,6 +11,12 @@ public final class LinkStatus {
     private static final LinkedHashMap<Service,String> active = new LinkedHashMap<>();
     private static boolean playing;
     private static String monitor;
+    private static Consumer<String> observer;
+
+    static synchronized void watch(Consumer<String> listener) {
+        observer = listener;
+        if (observer != null) observer.accept(summary());
+    }
 
     public static synchronized void start(Service service, String text) {
         NotificationManager manager = service.getSystemService(NotificationManager.class);
@@ -21,6 +28,7 @@ public final class LinkStatus {
             active.remove(service);
             throw error;
         }
+        if (observer != null) observer.accept(summary());
     }
 
     public static synchronized void update(Service service, String text, boolean speaking) {
@@ -31,6 +39,7 @@ public final class LinkStatus {
     }
 
     public static synchronized void monitor(Context context, String text) {
+        if (text.equals(monitor)) return;
         monitor = text;
         refresh(context);
     }
@@ -43,16 +52,18 @@ public final class LinkStatus {
     }
 
     private static void refresh(Context context) {
+        if (observer != null) observer.accept(summary());
         if (!active.isEmpty()) context.getSystemService(NotificationManager.class).notify(ID, build(context));
     }
 
     static synchronized String summary() {
-        return String.join(" · ", active.values());
+        String services = String.join(" · ", active.values());
+        if (monitor == null) return services;
+        return services.isEmpty() ? monitor : services + " · " + monitor;
     }
 
     private static Notification build(Context context) {
         String text = summary();
-        if (monitor != null) text += " · " + monitor;
         Notification.Builder b = new Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_audio).setContentTitle("Home Link").setContentText(text)
             .setStyle(new Notification.BigTextStyle().bigText(text)).setOnlyAlertOnce(true).setOngoing(true)

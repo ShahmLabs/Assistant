@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class Speaker extends Service {
-    static final String BASE = "https://" + BuildConfig.ASSISTANT_HOST + ":9446/plugins/awac-voice/";
+    static final String BASE = BuildConfig.PC_URL + "/plugins/awac-voice/";
     static volatile String status = "Disabled";
     static volatile boolean running;
     static volatile String lastMic = "";

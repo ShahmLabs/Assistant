@@ -1,5 +1,6 @@
 package local.monitorremote;
 
+import local.assistant.speaker.BuildConfig;
 import local.assistant.speaker.R;
 
 import android.app.Activity;
@@ -31,7 +32,7 @@ public class MainActivity extends Activity {
         off.setOnClickListener(v->refresh(false));
         refresh.setOnClickListener(v->refresh(null));
         findViewById(R.id.connection).setOnClickListener(v->configure());
-        if (!getSharedPreferences("connection",MODE_PRIVATE).contains("key")) configure();
+        if (!paired()) configure();
         else MonitorJob.schedule(this);
         if(Build.VERSION.SDK_INT>=33 && !getPreferences(MODE_PRIVATE).getBoolean("asked",false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("asked",true).apply();
@@ -57,33 +58,30 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private boolean paired() {
+        android.content.SharedPreferences prefs=getSharedPreferences("connection",MODE_PRIVATE);
+        return BuildConfig.ASSISTANT_HOST.equalsIgnoreCase(prefs.getString("host","")) && prefs.contains("key");
+    }
+
     private void configure() {
         android.content.SharedPreferences prefs=getSharedPreferences("connection",MODE_PRIVATE);
         LinearLayout fields=new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(24*getResources().getDisplayMetrics().density);
         fields.setPadding(pad,0,pad,0);
-        EditText host=new EditText(this),key=new EditText(this);
-        host.setHint("Server hostname without port");
-        host.setSingleLine();
-        host.setText(prefs.getString("host",""));
+        EditText key=new EditText(this);
         key.setHint("64-character remote key");
         key.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        fields.addView(host);
         fields.addView(key);
         android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this)
-            .setTitle("HTTPS connection on port 9444").setView(fields)
+            .setTitle("Connect display").setMessage(BuildConfig.ASSISTANT_HOST).setView(fields)
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null).show();
         dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            String address=host.getText().toString().trim();
             String secret=key.getText().toString().trim();
-            if(!android.util.Patterns.DOMAIN_NAME.matcher(address).matches()){
-                host.setError("Enter a hostname or IP address"); return;
-            }
             if(!secret.matches("[A-Za-z0-9_+/=-]{64}")){
                 key.setError("Enter the server's 64-character key"); return;
             }
-            prefs.edit().putString("host",address).putString("key",secret).apply();
+            prefs.edit().putString("host",BuildConfig.ASSISTANT_HOST).putString("key",secret).apply();
             dialog.dismiss();
             MonitorJob.schedule(this);
             refresh(null);
@@ -98,6 +96,12 @@ public class MainActivity extends Activity {
 
     private void refresh(Boolean command) {
         if(!visible) return;
+        if(!paired()) {
+            controls(false);
+            power.setText("Not connected");
+            status.setText("Open Connection to pair the display");
+            return;
+        }
         if(busy) {
             if(command!=null && on.isEnabled()) {
                 queued=command;

@@ -182,10 +182,10 @@ public class Main extends Activity {
                     button.setEnabled(true);
                     button.setText("Check for updates on PC");
                     if (latest <= installed) {
-                        Toast.makeText(this,"Wake Speaker is up to date",Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this,"Home Link is up to date",Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    new android.app.AlertDialog.Builder(this).setTitle("Update Wake Speaker?")
+                    new android.app.AlertDialog.Builder(this).setTitle("Update Home Link?")
                         .setMessage("Download the APK from your PC. Confirm the update in Android, then enable the speaker again.")
                         .setNegativeButton("Later",null)
                         .setPositiveButton("Download",(d,w) -> {

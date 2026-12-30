@@ -64,7 +64,11 @@ For recovery, recreate D:/AI/Assistant/packages/speech/venv with Python 3.13 and
 
 ### Home Link
 
-Home Link 2.0 (35) upgrades Wake Speaker in place. The launcher opens the five feature controls. Use **Wake Speaker** for audio settings and **Monitor Remote** for display pairing. The voice, reconnect, relay and Loop ADB services share an ongoing notification. Stopping voice leaves the other enabled services running. A critical ADB warning can appear separately.
+Home Link 2.1 (36) upgrades Wake Speaker in place. The launcher opens the five feature controls. Use **Wake Speaker** for audio settings and **Monitor Remote** for display pairing. The voice, reconnect, relay and Loop ADB services share an ongoing notification. Stopping voice leaves the other enabled services running. A critical ADB warning can appear separately.
+
+Voice and display use the same private PC address on HTTPS port 9446. The app uses the host configured at build time. Pair the display with its separate remote key. A saved key for another host requires pairing again.
+
+Keep the existing OpenClaw root handler. The additional Tailscale Serve mount for the HLV display listener is installed with `tailscale serve --bg --https=9446 --set-path=/home-link/display/ http://127.0.0.1:28896`. Check that the voice health page still returns 200 and that an unauthenticated display status request returns 401. Remove only this mount with `tailscale serve --https=9446 --set-path=/home-link/display/ off`. The standalone Monitor Remote app still uses port 9444 until migration is complete.
 
 Install over Wake Speaker to retain its settings. Reopen the app and enable the speaker in the foreground. Standalone app preferences stay with their original packages. Verify monitor pairing, stop the old relay before enabling its replacement and keep only one startup handler for Loop ADB. Leave standalone Galaxy Reconnect enabled until the owner decides whether to extend its secure-settings permission to the combined package.
 

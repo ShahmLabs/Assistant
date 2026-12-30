@@ -10,13 +10,6 @@ import android.widget.*;
 public final class Hub extends Activity {
     private LinearLayout list;
     private TextView state;
-    private final Runnable refresh = new Runnable() {
-        @Override public void run() {
-            String summary = LinkStatus.summary();
-            state.setText(summary.isEmpty() ? "No background services active" : summary);
-            state.postDelayed(this, 2000);
-        }
-    };
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -66,6 +59,14 @@ public final class Hub extends Activity {
         list.addView(button, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
     }
 
-    @Override protected void onResume() { super.onResume(); refresh.run(); }
-    @Override protected void onPause() { state.removeCallbacks(refresh); super.onPause(); }
+    @Override protected void onResume() {
+        super.onResume();
+        LinkStatus.watch(text -> runOnUiThread(() ->
+            state.setText(text.isEmpty() ? "No background services active" : text)));
+    }
+
+    @Override protected void onPause() {
+        LinkStatus.watch(null);
+        super.onPause();
+    }
 }

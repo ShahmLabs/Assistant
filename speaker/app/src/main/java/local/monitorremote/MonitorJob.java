@@ -45,9 +45,7 @@ public final class MonitorJob extends JobService {
         latest=status;
         SharedPreferences prefs=c.getSharedPreferences("monitor",MODE_PRIVATE);
         boolean online=status.connected();
-        if(prefs.contains("online") && prefs.getBoolean("online",false)!=online)
-            local.assistant.speaker.LinkStatus.monitor(c, online?"PC reconnected":status.message);
-        SharedPreferences.Editor edit=prefs.edit().putBoolean("online",online);
+        String summary=online?"Display "+status.power:status.message;
         if(online && status.changes!=null) {
             long last=prefs.getLong("last",0);
             String power=prefs.getString("power","unknown");
@@ -63,10 +61,10 @@ public final class MonitorJob extends JobService {
                 }
                 power=next;
             }
-            if(transitions.length()>0) local.assistant.speaker.LinkStatus.monitor(c, "Display "+transitions);
-            edit.putLong("last",last).putString("power",power);
+            if(transitions.length()>0) summary="Display "+transitions;
+            if(last!=prefs.getLong("last",0)) prefs.edit().putLong("last",last).putString("power",power).apply();
         }
-        edit.apply();
+        local.assistant.speaker.LinkStatus.monitor(c,summary);
         return status;
     }
 }

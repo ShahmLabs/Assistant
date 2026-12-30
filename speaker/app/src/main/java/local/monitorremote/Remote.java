@@ -1,5 +1,7 @@
 package local.monitorremote;
 
+import local.assistant.speaker.BuildConfig;
+
 import android.content.Context;
 import org.json.*;
 import java.io.*;
@@ -11,8 +13,8 @@ final class Remote {
         android.content.SharedPreferences prefs=context.getSharedPreferences("connection",Context.MODE_PRIVATE);
         String host=prefs.getString("host","");
         String key=prefs.getString("key","");
-        if (host.isEmpty() || key.isEmpty()) throw new IOException("Set up connection first");
-        URL url=new URL("https://"+host+":9444/"+path);
+        if (!BuildConfig.ASSISTANT_HOST.equalsIgnoreCase(host) || key.isEmpty()) throw new IOException("Set up connection first");
+        URL url=new URL(BuildConfig.PC_URL+"/home-link/display/"+path);
         HttpsURLConnection c=(HttpsURLConnection)url.openConnection();
         c.setInstanceFollowRedirects(false);
         c.setUseCaches(false);

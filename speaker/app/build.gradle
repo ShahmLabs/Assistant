@@ -16,6 +16,7 @@ android {
         def configuredHost = System.getenv('ASSISTANT_HOST') ?: localSettings.getProperty('ASSISTANT_HOST', 'pc.example.invalid')
         if (!(configuredHost ==~ /[A-Za-z0-9.-]+/)) throw new GradleException('Invalid ASSISTANT_HOST')
         buildConfigField 'String', 'ASSISTANT_HOST', '"' + configuredHost + '"'
+        buildConfigField 'String', 'PC_URL', '"https://' + configuredHost + ':9446"'
         applicationId 'local.assistant.speaker'
         minSdk 31
         targetSdk 35
@@ -26,8 +27,8 @@ android {
         if (!(bindAddress ==~ /[A-Za-z0-9.-]+/)) throw new GradleException('Invalid RELAY_BIND_IP')
         buildConfigField 'String', 'RELAY_BIND_IP', '"' + bindAddress + '"'
         buildConfigField 'String', 'TRUSTED_PC', '"' + trustedPc + '"'
-        versionCode 35
-        versionName '2.0'
+        versionCode 36
+        versionName '2.1'
     }
     buildTypes {
         release { ndk { abiFilters 'arm64-v8a' } }
