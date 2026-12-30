@@ -93,7 +93,7 @@ if ($desktop -and (Test-Path "$root\desktop\mcp.json")) {
             Where-Object OwningProcess -In $desktop.Id)
     } catch { $connected = $false }
 }
-$awacUnavailable = !$awac -or !$capacity.controllerReady -or $capacity.fault
+$awacUnavailable = !$awac -or $capacity.fault -or (!$capacity.controllerReady -and $capacity.blocker -ne 'model switching')
 $planned = $false
 if ($Monitor -and !$capacity.fault -and ($awacUnavailable -or $capacity.mode -in 'maintenance','training' -or
         $capacity.blocker -eq 'AWAC telemetry unavailable')) {

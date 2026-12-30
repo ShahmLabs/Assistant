@@ -204,10 +204,22 @@ def capacity():
         if (progress.get('state') not in ('loading', 'unloading')
                 or not isinstance(elapsed, (int, float)) or not 0 <= elapsed <= 240):
             raise
-        controller = _request('AWAC-Production', 'status', timeout=4)
-        if controller != {'mode': 'normal', 'ready': True, 'fault': False, 'target': None}:
-            raise
-        return {'controllerReady': True, 'fault': False, 'active': None, 'blocker': 'model switching',
+        try:
+            controller = _request('AWAC-Production', 'status', timeout=4)
+        except RuntimeError as exc:
+            # The production pipe can also be busy. Require fresh progress on the independent pipe.
+            if not isinstance(exc.__cause__, TimeoutError) and getattr(exc.__cause__, 'winerror', None) not in (121, 231):
+                raise
+            latest = awac_residency_progress()
+            if (latest.get('state') != progress['state'] or not isinstance(latest.get('elapsed_seconds'), (int, float))
+                    or not elapsed < latest['elapsed_seconds'] <= 240):
+                raise
+            elapsed = latest['elapsed_seconds']
+            controller = None
+        else:
+            if controller != {'mode': 'normal', 'ready': True, 'fault': False, 'target': None}:
+                raise
+        return {'controllerReady': controller is not None, 'fault': False, 'active': None, 'blocker': 'model switching',
                 'transition': progress['state'], 'elapsedSeconds': elapsed}
     resources = status['resources']
     host, gpu = resources['host'], resources['nvidia']

@@ -892,6 +892,21 @@ class RoutingTests(unittest.TestCase):
                 host[field] -= 1
                 self.assertIsNone(self.choose())
 
+    def test_monitor_requires_advancing_progress_when_status_times_out(self):
+        busy = RuntimeError('busy')
+        busy.__cause__ = TimeoutError()
+        progress = {'state': 'loading', 'elapsed_seconds': 32}
+        with patch.object(router, 'awac_status', side_effect=busy), patch.object(
+                router, '_request', side_effect=busy), patch.object(router, 'awac_residency_progress') as read:
+            read.side_effect = [progress, dict(progress, elapsed_seconds=36)]
+            snapshot = router.capacity()
+            self.assertEqual(snapshot['blocker'], 'model switching')
+            self.assertFalse(snapshot['controllerReady'])
+            for elapsed in (32, 241):
+                read.side_effect = [progress, dict(progress, elapsed_seconds=elapsed)]
+                with self.assertRaises(RuntimeError):
+                    router.capacity()
+
     def test_monitor_distinguishes_a_live_handoff_from_a_dead_pipe(self):
         progress = {'state': 'loading', 'stage': 'load:rtx-27b', 'elapsed_seconds': 31}
         ready = {'mode': 'normal', 'ready': True, 'fault': False, 'target': None}
