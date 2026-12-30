@@ -9,35 +9,6 @@ import httpx
 import router
 
 
-class GameDisplayTests(unittest.TestCase):
-    def test_switch_and_restore_only_our_change(self):
-        import tempfile
-        from pathlib import Path
-        import win32api
-        import win32con
-        with tempfile.TemporaryDirectory() as folder, patch.object(router, 'ROOT', Path(folder)), \
-                patch.object(win32api, 'GetMonitorInfo', return_value={'Device': 'screen'}), \
-                patch.object(win32api, 'EnumDisplaySettings') as current, \
-                patch.object(win32api, 'ChangeDisplaySettingsEx') as change:
-            (Path(folder) / 'state').mkdir()
-            applied = []
-            def switch(device, mode, flags):
-                if flags != win32con.CDS_TEST:
-                    applied.append((device, mode.DisplayFrequency, flags))
-                return 0
-            change.side_effect = switch
-            current.return_value.DisplayFrequency = 60
-            router.game_display(True)
-            router.game_display(False)
-            self.assertEqual(applied, [])
-            current.return_value.DisplayFrequency = 100
-            router.game_display(True)
-            router.game_display(True)
-            router.game_display(False)
-            router.game_display(False)
-            self.assertEqual(applied, [('screen', 60, 0), ('screen', 100, 0)])
-
-
 class GamePriorityTests(unittest.TestCase):
     def test_restore_owned_priorities_after_restart_and_ignore_reused_pid(self):
         import tempfile
@@ -125,7 +96,7 @@ class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
         game = [(1, 42, 'Client-Win64-Shipping.exe', None)]
         with patch.object(router, 'ROOT') as root, patch.object(router, 'WHISPER_PAUSE') as pause, \
                 patch.object(router, 'GamePriority') as policy, \
-                patch.object(router, 'game_mode', False), patch.object(router, 'game_display') as display, \
+                patch.object(router, 'game_mode', False), \
                 patch.object(router, 'gaming_step', return_value='normal') as step, \
                 patch.object(router, 'awac_residency_progress', return_value={'state': 'unloaded'}), \
                 patch.object(router, 'run_game_task') as task, \
@@ -136,7 +107,6 @@ class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
             pause.exists.side_effect = [False, True, True]
             with self.assertRaises(asyncio.CancelledError):
                 await router.watch_game()
-            self.assertEqual([call.args for call in display.call_args_list], [(True,), (False,)])
             self.assertEqual([c.args[1] for c in policy.return_value.update.call_args_list],
                              [{42}, {42}, set()])
             self.assertEqual(task.call_count, 2)

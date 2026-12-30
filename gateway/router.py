@@ -978,34 +978,6 @@ game_mode = False
 WHISPER_PAUSE = Path(r'C:\ProgramData\HomeLab\AWAC\gaming-whispersubs-pause.json')
 
 
-def game_display(playing):
-    import win32api
-    import win32con
-    marker = ROOT / 'state' / 'gaming-display.txt'
-    if playing:
-        device = win32api.GetMonitorInfo(win32api.MonitorFromWindow(0, 1))['Device']
-    elif marker.exists():
-        device = marker.read_text()
-    else:
-        return
-    mode = win32api.EnumDisplaySettings(device, -1)
-    if playing and mode.DisplayFrequency != 100:
-        return
-    if not playing and mode.DisplayFrequency != 60:
-        marker.unlink()
-        return
-    mode.DisplayFrequency = 60 if playing else 100
-    mode.Fields = win32con.DM_DISPLAYFREQUENCY
-    if win32api.ChangeDisplaySettingsEx(device, mode, win32con.CDS_TEST) != 0:
-        raise RuntimeError('Unsupported refresh rate')
-    if playing:
-        marker.write_text(device)
-    if win32api.ChangeDisplaySettingsEx(device, mode, 0) != 0:
-        raise RuntimeError('Refresh rate change failed')
-    if not playing:
-        marker.unlink()
-
-
 def run_game_task():
     subprocess.run([r'C:\Windows\System32\schtasks.exe', '/Run', '/TN',
                     r'\HomeLab\Applications\AWAC\ReleaseGamingMemory'],
@@ -1055,7 +1027,7 @@ async def watch_game():
     saved = pending.read_text().strip() if pending.exists() else None
     if saved and not re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k)', saved):
         saved = None
-    display_state = task_state = None
+    task_state = None
     next_profile_check = 0
     last_seen = time.monotonic() if saved else float('-inf')
     while True:
@@ -1068,12 +1040,6 @@ async def watch_game():
                 priority.update(processes, games)
             except Exception:
                 log.exception('WuWa background priority update failed')
-            if display_state != playing:
-                try:
-                    game_display(playing)
-                    display_state = playing
-                except Exception:
-                    log.exception('WuWa refresh rate change failed')
             if playing:
                 last_seen = time.monotonic()
             # AWAC already handles solo 4B scaling. Only move an idle large profile.
