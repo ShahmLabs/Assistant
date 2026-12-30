@@ -915,7 +915,9 @@ async def speech(request):
 
 
 async def health(request):
-    return JSONResponse({'status': 'busy' if line else 'up', 'gaming': game_mode, 'waiting': max(0, len(line)-1),
+    return JSONResponse({'status': 'busy' if line else 'up', 'gaming': game_mode,
+                         'largeModel': large_model if time.monotonic() - last_model_probe < 30 else None,
+                         'waiting': max(0, len(line)-1),
                          'speech': 'busy' if speech_line else 'up', 'speechWaiting': max(0, len(speech_line)-1),
                          'speechCached': speech_worker is not None and speech_worker.returncode is None,
                          'speechFloorMiB': MIN_HEADROOM_MIB})
@@ -1002,16 +1004,26 @@ def sync_subtitles(paused):
             resume.unlink()
 
 
+large_model = None
+last_model_probe = 0.0
+
+
 async def watch_whisper():
+    global large_model, last_model_probe
     previous = None
+    retry_at = 0.0
     while True:
         try:
             profile = await asyncio.to_thread(awac_residency_progress)
             large = profile['state'] == 'loaded' and profile['profile'] == 'large'
+            large_model = large
+            last_model_probe = time.monotonic()
             paused = WHISPER_PAUSE.exists()
             # AWAC removes its receipt only after the worker is healthy and admission is open.
             await asyncio.to_thread(sync_subtitles, large or paused)
-            if large != previous and large != paused and not game_mode:
+            if large != paused and not game_mode and (large != previous or time.monotonic() >= retry_at):
+                retry_at = time.monotonic() + 90
+                previous = large
                 await asyncio.to_thread(run_game_task)
             previous = large
         except Exception as exc:

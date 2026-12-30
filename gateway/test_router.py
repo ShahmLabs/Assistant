@@ -91,6 +91,18 @@ class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(run.call_count, 2)
             self.assertEqual([c.args[0] for c in sync.call_args_list], [True, True, True, False])
 
+    async def test_missing_pause_receipt_retries_with_backoff(self):
+        profile = dict(state='loaded', profile='large')
+        with patch.object(router, 'awac_residency_progress', return_value=profile), \
+                patch.object(router, 'WHISPER_PAUSE') as receipt, patch.object(router, 'run_game_task') as run, \
+                patch.object(router, 'sync_subtitles'), patch.object(router, 'time') as clock, \
+                patch.object(asyncio, 'sleep', side_effect=[None, None, asyncio.CancelledError]):
+            clock.monotonic.side_effect = [0, 0, 10, 10, 100, 100, 100]
+            receipt.exists.return_value = False
+            with self.assertRaises(asyncio.CancelledError):
+                await router.watch_whisper()
+            self.assertEqual(run.call_count, 2)
+
     async def test_launch_pause_then_exit_restore(self):
         import win32ts
         game = [(1, 42, 'Client-Win64-Shipping.exe', None)]
