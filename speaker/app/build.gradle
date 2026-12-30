@@ -27,8 +27,14 @@ android {
         if (!(bindAddress ==~ /[A-Za-z0-9.-]+/)) throw new GradleException('Invalid RELAY_BIND_IP')
         buildConfigField 'String', 'RELAY_BIND_IP', '"' + bindAddress + '"'
         buildConfigField 'String', 'TRUSTED_PC', '"' + trustedPc + '"'
-        versionCode 36
-        versionName '2.1'
+        def relayMac = (System.getenv('RELAY_MAC') ?: localSettings.getProperty('RELAY_MAC', '')).toUpperCase(Locale.ROOT)
+        if (!(relayMac ==~ /(?:[0-9A-F]{2}:){5}[0-9A-F]{2}/) || relayMac.startsWith('02:00:00:00:00:') ||
+                relayMac in ['00:00:00:00:00:00', 'FF:FF:FF:FF:FF:FF']) {
+            throw new GradleException('Set RELAY_MAC to the paired device address in local.properties')
+        }
+        buildConfigField 'String', 'RELAY_MAC', '"' + relayMac + '"'
+        versionCode 38
+        versionName '2.1.2'
     }
     buildTypes {
         release { ndk { abiFilters 'arm64-v8a' } }

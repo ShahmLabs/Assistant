@@ -64,7 +64,9 @@ For recovery, recreate D:/AI/Assistant/packages/speech/venv with Python 3.13 and
 
 ### Home Link
 
-Home Link 2.1 (36) upgrades Wake Speaker in place. The launcher opens the five feature controls. Use **Wake Speaker** for audio settings and **Monitor Remote** for display pairing. The voice, reconnect, relay and Loop ADB services share an ongoing notification. Stopping voice leaves the other enabled services running. A critical ADB warning can appear separately.
+Home Link 2.1.2 (38) upgrades Wake Speaker in place. The launcher opens the five feature controls. Use **Wake Speaker** for audio settings and **Monitor Remote** for display pairing. The voice, reconnect, relay and Loop ADB services share an ongoing notification. Stopping voice leaves the other enabled services running. A critical ADB warning can appear separately.
+
+Set RELAY_MAC in the ignored speaker/local.properties file to the Bluetooth address of the paired Flipper. The build rejects an absent or placeholder target. Keep the local address out of version control. The enabled relay can restart after an update when Nearby Devices is still allowed. Voice requires reopening its screen and enabling it in the foreground.
 
 Voice and display use the same private PC address on HTTPS port 9446. The app uses the host configured at build time. Pair the display with its separate remote key. A saved key for another host requires pairing again.
 

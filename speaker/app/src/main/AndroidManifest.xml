@@ -41,7 +41,8 @@
         </receiver>
         <service android:name="local.assistant.relay.Relay" android:foregroundServiceType="connectedDevice" android:exported="false"/>
         <receiver android:name="local.assistant.relay.Main$Boot" android:exported="false">
-            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
         </receiver>
         <service android:name="local.loopadb.GuardService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

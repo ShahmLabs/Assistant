@@ -21,7 +21,8 @@ public class Main extends Activity {
 
     public static class Boot extends BroadcastReceiver {
         public void onReceive(Context c, Intent intent) {
-            if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction()) && allowed(c)
+            if ((Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())
+                    || Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) && allowed(c)
                     && c.getSharedPreferences("relay", 0).getBoolean("enabled", false))
                 c.startForegroundService(new Intent(c, Relay.class));
         }

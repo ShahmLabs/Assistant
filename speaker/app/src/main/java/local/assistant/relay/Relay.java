@@ -16,7 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 
 public class Relay extends Service {
-    static final String MAC = "02:00:00:00:00:01";
+    static final String MAC = BuildConfig.RELAY_MAC;
     static volatile boolean running;
     static volatile String bluetooth = "Waiting for Flipper", network = "Waiting for Tailscale";
     private volatile boolean stopped;

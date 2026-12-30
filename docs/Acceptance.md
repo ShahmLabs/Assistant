@@ -678,3 +678,9 @@ old app. The authenticated PC display status and phone update endpoints returned
 200. Phone display pairing, voice playback and a complete reboot remain untested.
 Keep the existing Galaxy recovery and startup handlers until their replacements
 are verified. Home Link received no secure settings grant.
+
+### Home Link 2.1.2 relay update, December 30
+
+The original installed relay had a configured device address. The combined 2.1 release used a placeholder. The corrected build drew the original target from private build settings. The old placeholder failed the Gradle configuration check. Release and debug builds succeeded, with 0 errors and 29 warnings in release lint.
+
+On the Galaxy, upgrading from build 37 to 38 restarted the enabled relay before any Home Link activity opened. The pairing warning cleared. The relay reported Tailscale ready and attempted the Bluetooth connection. A live Bluetooth session remains unconfirmed. Voice returned to waiting for wake replies, and both foreground services still shared notification 1. The old relay stayed off. The private PC feed advertised version 38 and served the same APK bytes installed on the phone.
