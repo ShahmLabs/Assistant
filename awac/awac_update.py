@@ -34,7 +34,7 @@ def main():
     options = parser.parse_args()
     code = STATE / 'code-direct-27b-v1'
     patch = Path(__file__).resolve().with_name('awac-resident.patch')
-    with tempfile.TemporaryDirectory(dir='D:/AI/Assistant/packages') as directory:
+    with tempfile.TemporaryDirectory(prefix='awac-update-') as directory:
         stage = Path(directory)
         if options.gaming:
             for name in gaming_pins:
