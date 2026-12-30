@@ -238,7 +238,9 @@ export function registerSpeaker(api, speech, phrases) {
     if (req.method !== 'GET') { res.writeHead(405).end(); return true; }
     res.writeHead(200, {'Content-Type':'application/vnd.android.package-archive',
       'Cache-Control':'no-store','Content-Length':statSync(apk).size,'Content-Disposition':'attachment; filename="Home-Link.apk"'});
-    createReadStream(apk).on('error',()=>res.destroy()).pipe(res);
+    const download=createReadStream(apk);
+    res.once('close',()=>download.destroy());
+    download.on('error',()=>res.destroy()).pipe(res);
     return true;
   }});
   function authorize(req) {

@@ -1,12 +1,50 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { selectContext, reader, shortVoiceRequest, localClock, stopCommand, registerTurns, consult } from './turns.mjs';
-import { needsProgress, localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
+import { registerSpeaker, needsProgress, localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
 import plugin, { createBridge, phrases } from './index.mjs';
+
+test('Home Link closes the APK file when a download is interrupted', async () => {
+  const previous=process.env.OPENCLAW_STATE_DIR;
+  const dir=mkdtempSync(join(tmpdir(),'home-link-'));
+  const packages=join(dir,'packages'), apk=join(packages,'WakeSpeaker.apk');
+  mkdirSync(packages);
+  writeFileSync(apk,Buffer.alloc(256*1024));
+  let handler, release, source;
+  try {
+    process.env.OPENCLAW_STATE_DIR=join(dir,'state');
+    registerSpeaker({
+      registerHttpRoute(route) { if (route.path.endsWith('/app.apk')) handler=route.handler; },
+      lifecycle:{onDispose(fn){release=fn;}}
+    });
+    const response=new PassThrough();
+    response.writeHead=code=>assert.equal(code,200);
+    response.once('pipe',file=>{source=file;});
+    const closed=once(response,'close');
+    response.once('data',()=>response.destroy());
+    await handler({method:'GET'},response);
+    await closed;
+    assert.equal(source.destroyed,true);
+  } finally {
+    if (source && !source.closed) {
+      const closed=once(source,'close');
+      source.destroy();
+      await closed;
+    }
+    release?.();
+    if (previous===undefined) delete process.env.OPENCLAW_STATE_DIR;
+    else process.env.OPENCLAW_STATE_DIR=previous;
+    unlinkSync(apk);
+    rmdirSync(packages);
+    rmdirSync(dir);
+  }
+});
 
 test('Talk detects one prompt over quiet and steady loud backgrounds', async t => {
   let ms;
