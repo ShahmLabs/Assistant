@@ -486,6 +486,12 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await standby(), 204)
                 convert.assert_not_awaited()
                 guard.return_value = None
+                with patch.object(router, 'idle_headroom_mib', side_effect=[12000, 10751]):
+                    self.assertEqual(await standby(), 204)
+                with patch.object(router, 'idle_headroom_mib', return_value=1024):
+                    for mode in ('prime', 'warm'):
+                        self.assertEqual((await client.post('/v1/speech/' + mode, content=b'1')).status_code, 204)
+                convert.assert_not_awaited()
                 self.assertEqual(await standby(), 200)
                 convert.assert_awaited_once()
                 with patch.dict(self.capacity['residency'], target='large', state='loaded',

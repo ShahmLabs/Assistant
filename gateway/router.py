@@ -879,6 +879,8 @@ async def speech(request):
             available = min(host['available_ram_bytes'], host['commit_headroom_bytes']) >> 20
             warm = speech_worker is not None and speech_worker.returncode is None
             if preloading:
+                # Memory can fall while the AWAC telemetry request is in flight.
+                available = min(available, idle_headroom_mib())
                 utilization = resources['nvidia']['gpu_utilization_pct']
                 residency = status['residency']
                 # A resident non-RP model already paid its loading cost.
