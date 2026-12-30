@@ -9,9 +9,19 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $log = 'Microsoft-Windows-TaskScheduler/Operational'
 if (!(Get-WinEvent -ListLog $log).IsEnabled) { throw 'Task Scheduler history is required for exit monitoring.' }
 $settings = New-ScheduledTaskSettingsSet -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-$tasks = [ordered]@{
-    Router = New-ScheduledTaskAction -Execute "$labMcp\.venv\Scripts\pythonw.exe" -Argument "-B $PSScriptRoot\router.py" -WorkingDirectory $root
-    Gateway = New-ScheduledTaskAction -Execute "$labMcp\.venv\Scripts\pythonw.exe" -Argument "-B $PSScriptRoot\gateway.pyw" -WorkingDirectory $root
+$serviceDir = 'C:\Program Files\HomeLab\Maintenance\Coordinator'
+$tasks = [ordered]@{}
+foreach ($role in 'Router','Gateway') {
+    $name = if ($role -eq 'Router') { 'Assistant.Router.exe' } else { 'HomeLink.Gateway.exe' }
+    $script = if ($role -eq 'Router') { 'router.py' } else { 'gateway.pyw' }
+    $exe = Join-Path $serviceDir $name
+    if ((Test-Path -LiteralPath $exe -PathType Leaf) -and
+        $PSScriptRoot -in 'D:\Projects\Assistant\gateway','D:\Projects\ShahmLabs\Assistant\gateway' -and
+        [IO.Path]::GetFullPath($labMcp) -eq 'D:\Projects\LabMCP') {
+        $tasks[$role] = New-ScheduledTaskAction -Execute $exe -WorkingDirectory $root
+    } else {
+        $tasks[$role] = New-ScheduledTaskAction -Execute "$labMcp\.venv\Scripts\pythonw.exe" -Argument "-B $PSScriptRoot\$script" -WorkingDirectory $root
+    }
 }
 foreach ($role in $tasks.Keys) {
     $name = "Start$role"
