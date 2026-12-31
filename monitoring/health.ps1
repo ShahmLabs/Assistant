@@ -2,6 +2,24 @@ param([switch]$Monitor)
 $ErrorActionPreference = 'Stop'
 $labMcp = $env:LABMCP_SOURCE ?? 'D:/Projects/LabMCP'
 $root = ($env:ASSISTANT_ROOT ?? 'D:\AI\Assistant')
+function Read-RouterProbe([ValidateSet('--status','--awac-maintenance')][string]$Mode) {
+    $start = [Diagnostics.ProcessStartInfo]::new("$labMcp\.venv\Scripts\python.exe")
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($arg in '-B', "$PSScriptRoot\..\router.py", $Mode) { $start.ArgumentList.Add($arg) }
+    $probe = [Diagnostics.Process]::Start($start)
+    try {
+        $output = $probe.StandardOutput.ReadToEndAsync()
+        $probe.BeginErrorReadLine()
+        if (!$probe.WaitForExit(30000)) {
+            $probe.Kill()
+            return $null
+        }
+        if ($probe.ExitCode -eq 0) { $output.GetAwaiter().GetResult() | ConvertFrom-Json }
+    } finally { $probe.Dispose() }
+}
 function Read-Probe($Request) {
     try {
         $response = $Request.GetAwaiter().GetResult()
@@ -69,9 +87,7 @@ for ($attempt=0; $attempt -lt 2; $attempt++) {
         }
     }
     if (!$attempt -or !$capacity) {
-        $capacity = try {
-            & "$labMcp\.venv\Scripts\python.exe" -B "$PSScriptRoot\..\router.py" --status 2>$null | ConvertFrom-Json
-        } catch { $null }
+        $capacity = try { Read-RouterProbe '--status' } catch { $null }
     }
     if ($awac -and $capacity) { break }
 }
@@ -98,8 +114,8 @@ $planned = $false
 if ($Monitor -and !$capacity.fault -and ($awacUnavailable -or $capacity.mode -in 'maintenance','training' -or
         $capacity.blocker -eq 'AWAC telemetry unavailable')) {
     $planned = try {
-        $result = & "$labMcp\.venv\Scripts\python.exe" -B "$PSScriptRoot\..\router.py" --awac-maintenance 2>$null
-        $LASTEXITCODE -eq 0 -and $result -ceq 'true'
+        $result = Read-RouterProbe '--awac-maintenance'
+        $result -is [bool] -and $result
     } catch { $false }
 }
 $inference = if ($planned) { 'planned AWAC maintenance' }

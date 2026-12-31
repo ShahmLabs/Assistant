@@ -11,7 +11,28 @@ try {
     $env:OPENCLAW_STATE_DIR = "$root\state"
     $env:OPENCLAW_GATEWAY_TOKEN = Get-Content "$root\state\gateway.key"
     $env:AWAC_ASSISTANT_KEY = Get-Content "$root\state\assistant.key"
-    & 'C:\Program Files\nodejs\node.exe' "$root\runtime\node_modules\openclaw\openclaw.mjs" @args
+    $node = 'C:\Program Files\nodejs\node.exe'
+    $entry = "$root\runtime\node_modules\openclaw\openclaw.mjs"
+    if ($args -contains '--json') {
+        $start = [Diagnostics.ProcessStartInfo]::new($node)
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $start.ArgumentList.Add($entry)
+        foreach ($arg in $args) { $start.ArgumentList.Add($arg) }
+        $child = [Diagnostics.Process]::Start($start)
+        try {
+            $errors = $child.StandardError.ReadToEndAsync()
+            $text = $child.StandardOutput.ReadToEnd()
+            $child.WaitForExit()
+            $diagnostic = $errors.GetAwaiter().GetResult()
+            if ($diagnostic) { Write-Error -Message $diagnostic -ErrorAction Continue }
+            if ($text) { $text }
+            exit $child.ExitCode
+        } finally { $child.Dispose() }
+    }
+    & $node $entry @args
 } finally {
     foreach ($name in $previous.Keys) {
         [Environment]::SetEnvironmentVariable($name, $previous[$name])

@@ -53,8 +53,9 @@ def main():
         del password, otp
         monitor_id = configure(api)
         print(f'Verified monitor {monitor_id}. Checking delivery...')
-        subprocess.run([r'C:\Program Files\PowerShell\7\pwsh.exe', '-NoProfile', '-File',
-                        str(Path(__file__).with_name('health.ps1')), '-Monitor'], check=True, timeout=100)
+        subprocess.run([r'C:\Program Files\PowerShell\7\pwsh.exe', '-NoProfile', '-NonInteractive', '-File',
+                        str(Path(__file__).with_name('health.ps1')), '-Monitor'], check=True, timeout=100,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
         for _ in range(6):
             beats = api.get_monitor_beats(monitor_id, 1)
             if any(b.get('msg') == 'Assistant ready' and b.get('status') == 1 for b in beats):
