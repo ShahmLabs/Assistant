@@ -799,6 +799,8 @@ async def speech(request):
     if game_mode and preloading:
         return Response(status_code=204)
     if mode == 'standby':
+        if current_large_model():
+            return Response(status_code=204)
         # Phone heartbeats are not voice activity. Let the idle timer expire
         # under pressure and reserve space for a cold load before polling AWAC.
         cached = speech_worker is not None and speech_worker.returncode is None
@@ -888,6 +890,8 @@ async def speech(request):
                 if not warm:
                     threshold += PRELOAD_MARGIN_MIB
                 if mode == 'standby':
+                    if current_large_model() or loaded_non_rp(residency):
+                        return Response(status_code=204)
                     # The worker can expire while the telemetry request is in flight.
                     threshold = max(threshold, STANDBY_RETAIN_MIB if warm else STANDBY_LOAD_MIB)
                 if available < MIN_HEADROOM_MIB:
@@ -922,7 +926,7 @@ async def speech(request):
 
 async def health(request):
     return JSONResponse({'status': 'busy' if line else 'up', 'gaming': game_mode,
-                         'largeModel': large_model if time.monotonic() - last_model_probe < 30 else None,
+                         'largeModel': current_large_model(),
                          'waiting': max(0, len(line)-1),
                          'speech': 'busy' if speech_line else 'up', 'speechWaiting': max(0, len(speech_line)-1),
                          'speechCached': speech_worker is not None and speech_worker.returncode is None,
@@ -1019,6 +1023,10 @@ def sync_subtitles(paused):
 
 large_model = None
 last_model_probe = 0.0
+
+
+def current_large_model():
+    return large_model if time.monotonic() - last_model_probe < 30 else None
 
 
 async def watch_whisper():

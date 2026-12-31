@@ -520,10 +520,21 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                     for mode in ('prime', 'warm'):
                         self.assertEqual((await client.post('/v1/speech/' + mode, content=b'1')).status_code, 204)
                 convert.assert_not_awaited()
-                self.assertEqual(await standby(), 200)
+                with patch.object(router, 'large_model', True), \
+                        patch.object(router, 'last_model_probe', router.time.monotonic()):
+                    with patch.object(router, 'awac_status', return_value=self.capacity) as probe:
+                        self.assertEqual(await standby(), 204)
+                        with patch.object(router, 'speech_worker', Mock(returncode=None)):
+                            self.assertEqual(await standby(), 204)
+                        probe.assert_not_called()
+                    self.assertEqual((await client.post('/v1/speech/warm', content=b'1')).status_code, 200)
+                    convert.reset_mock()
+                    with patch.object(router, 'last_model_probe', router.time.monotonic() - 31):
+                        self.assertEqual(await standby(), 200)
                 convert.assert_awaited_once()
                 with patch.dict(self.capacity['residency'], target='large', state='loaded',
                                 desired=True, pocketrisu=False):
+                    self.assertEqual(await standby(), 204)
                     resources['host']['commit_headroom_bytes'] = 5 << 30
                     self.assertEqual(await standby(), 204)
                     self.assertEqual((await client.post('/v1/speech/warm', content=b'1')).status_code, 200)
