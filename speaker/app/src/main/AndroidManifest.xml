@@ -55,7 +55,8 @@
         <activity android:name="local.loopadb.MainActivity" android:exported="false" android:theme="@style/AppTheme" android:windowSoftInputMode="adjustResize"/>
         <activity android:name="local.loopadb.boot.BootActivity" android:exported="false" android:theme="@style/AppTheme"/>
         <receiver android:name="local.loopadb.boot.BootReceiver" android:exported="false">
-            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
         </receiver>
         <service android:name="local.monitorremote.MonitorJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
     </application>

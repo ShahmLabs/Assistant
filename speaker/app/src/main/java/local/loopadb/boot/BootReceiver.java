@@ -15,7 +15,10 @@ public final class BootReceiver extends BroadcastReceiver {
     }
 
     @Override public void onReceive(Context context, Intent intent) {
-        if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction()) && enabled(context)) {
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
+            context.startForegroundService(new Intent(context, local.loopadb.GuardService.class)
+                    .setAction(Intent.ACTION_MY_PACKAGE_REPLACED));
+        } else if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction()) && enabled(context)) {
             request(context, true);
         }
     }

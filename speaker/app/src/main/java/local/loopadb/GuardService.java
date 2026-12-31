@@ -64,7 +64,15 @@ public final class GuardService extends Service {
         new Thread(() -> {
             try {
                 if ("local.loopadb.START".equals(action) && !restore()) return;
-                if (LocalAdb.listening()) guard();
+                if (!LocalAdb.listening()) return;
+                if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action) && !LocalAdb.authorized(this, false)) {
+                    notifications.notify(2, notification(ALERT, "ADB is on without monitoring",
+                            "Open Loop ADB to check authorization or turn ADB off."));
+                    return;
+                }
+                guard();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             } finally {
                 watching = false;
                 running = false;
