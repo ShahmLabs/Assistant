@@ -6,6 +6,7 @@ import sys
 
 import win32api
 import win32job
+from node_runtime import gateway_node
 from startup_limit import check_restarts
 
 root = Path(os.environ.get('ASSISTANT_ROOT', 'D:/AI/Assistant'))
@@ -25,7 +26,7 @@ env['PATH'] = os.pathsep.join([str(skills / 'bin'), str(skills / 'python/Scripts
                               env['PATH'], str(skills / 'node_modules/.bin'),
                               r'D:\AI\OpenCode\Runtime\node_modules\.bin',
                               str(Path(env['LOCALAPPDATA']) / 'Programs/Obsidian')])
-command = [r'C:\Program Files\nodejs\node.exe', root / 'runtime/node_modules/openclaw/openclaw.mjs',
+command = [gateway_node(root / 'packages/HomeLink'), root / 'runtime/node_modules/openclaw/openclaw.mjs',
            'gateway', 'run']
 # OpenClaw keeps its own rotating file logs.
 sys.exit(subprocess.call(command, env=env, cwd=root, creationflags=subprocess.CREATE_NO_WINDOW,
