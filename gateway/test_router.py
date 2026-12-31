@@ -100,6 +100,34 @@ class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(run.call_count, 2)
             self.assertEqual([c.args[0] for c in sync.call_args_list], [True, True, True, False])
 
+    async def test_gpu_recovery_survives_subtitle_outage(self):
+        profiles = [
+            dict(state='loading', profile='normal', target='large'),
+            dict(state='recovering', profile='normal', target='large'),
+            dict(state='unloaded', profile='normal', pressure_hold=True, context=131072),
+            dict(state='loaded', profile='large'),
+            dict(state='unloaded', profile='normal'),
+            dict(state='loading', profile='normal', target='rp'),
+        ]
+        reported = []
+
+        def unavailable(paused):
+            reported.append(router.large_model)
+            raise TimeoutError
+
+        with patch.object(router, 'awac_residency_progress', side_effect=profiles), \
+                patch.object(router, 'game_mode', False), patch.object(router, 'log'), \
+                patch.object(router, 'large_model', None), patch.object(router, 'last_model_probe', 0), \
+                patch.object(router, 'WHISPER_PAUSE') as receipt, patch.object(router, 'run_game_task') as run, \
+                patch.object(router, 'sync_subtitles', side_effect=unavailable) as sync, \
+                patch.object(asyncio, 'sleep', side_effect=[None] * 5 + [asyncio.CancelledError]):
+            receipt.exists.side_effect = [False, True, True, True, True, False]
+            with self.assertRaises(asyncio.CancelledError):
+                await router.watch_whisper()
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual([c.args[0] for c in sync.call_args_list], [True] * 5 + [False])
+            self.assertEqual(reported, [True] * 4 + [False, False])
+
     async def test_missing_pause_receipt_retries_with_backoff(self):
         profile = dict(state='loaded', profile='large')
         with patch.object(router, 'awac_residency_progress', return_value=profile), \

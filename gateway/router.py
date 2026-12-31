@@ -1003,7 +1003,9 @@ def sync_subtitles(paused):
         return
     with accounts.http('jellyfin') as client:
         tasks = accounts.authenticated_request('jellyfin', client, 'GET', 'ScheduledTasks', None, None)
-        task = next(t for t in tasks.raise_for_status().json() if t.get('Key') == 'WhisperSubsGenerator')
+        task = next((t for t in tasks.raise_for_status().json() if t.get('Key') == 'WhisperSubsGenerator'), None)
+        if task is None:
+            raise RuntimeError('WhisperSubs generator unavailable')
         path = 'ScheduledTasks/Running/' + task['Id']
         if paused:
             if task['State'] == 'Running':
@@ -1026,17 +1028,22 @@ async def watch_whisper():
     while True:
         try:
             profile = await asyncio.to_thread(awac_residency_progress)
-            large = profile['state'] == 'loaded' and profile['profile'] == 'large'
+            # Match HLV's needs_coding_gpu during load and pressure recovery.
+            large = (profile['state'] == 'loaded' and profile['profile'] == 'large'
+                     or profile['state'] in ('loading', 'recovering') and profile.get('target') == 'large'
+                     or profile.get('pressure_hold') is True and profile.get('context') in (65536, 131072))
             large_model = large
             last_model_probe = time.monotonic()
             paused = WHISPER_PAUSE.exists()
-            # AWAC removes its receipt only after the worker is healthy and admission is open.
-            await asyncio.to_thread(sync_subtitles, large or paused)
             if large != paused and not game_mode and (large != previous or time.monotonic() >= retry_at):
                 retry_at = time.monotonic() + 90
-                previous = large
-                await asyncio.to_thread(run_game_task)
+                try:
+                    await asyncio.to_thread(run_game_task)
+                except Exception as exc:
+                    log.warning(json.dumps(dict(time=time.time(), gpuTaskError=type(exc).__name__)))
             previous = large
+            # Keep subtitles held until the worker is healthy and admission is open.
+            await asyncio.to_thread(sync_subtitles, large or paused)
         except Exception as exc:
             log.warning(json.dumps(dict(time=time.time(), whisperSyncError=type(exc).__name__)))
         await asyncio.sleep(10)
