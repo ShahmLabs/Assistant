@@ -140,6 +140,27 @@ class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
                 await router.watch_whisper()
             self.assertEqual(run.call_count, 2)
 
+    async def test_restore_read_failure_does_not_kill_watcher(self):
+        import win32ts
+        for failure, expected in [(PermissionError(), 'residency-load-qwen4'), (UnicodeError(), None)]:
+            with (
+                self.subTest(failure=failure),
+                patch.object(router, 'ROOT') as root,
+                patch.object(router, 'WHISPER_PAUSE') as pause,
+                patch.object(router, 'GamePriority') as policy,
+                patch.object(router, 'game_mode', False),
+                patch.object(router, 'gaming_step', return_value=expected or 'normal') as step,
+                patch.object(win32ts, 'WTSEnumerateProcesses', return_value=[]),
+                patch.object(asyncio, 'sleep', side_effect=[None, asyncio.CancelledError]),
+            ):
+                (root / 'state' / 'gaming-restore.txt').read_text.side_effect = [failure, expected]
+                policy.return_value.games.return_value = {42}
+                pause.exists.return_value = True
+                with self.assertRaises(asyncio.CancelledError):
+                    await router.watch_game()
+                self.assertEqual(policy.return_value.update.call_count, 2)
+                step.assert_called_once_with(True, expected)
+
     async def test_launch_pause_then_exit_restore(self):
         import win32ts
         game = [(1, 42, 'Client-Win64-Shipping.exe', None)]
@@ -151,7 +172,7 @@ class GameWatcherTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(router, 'run_game_task') as task, \
                 patch.object(win32ts, 'WTSEnumerateProcesses', side_effect=[game, game, []]), \
                 patch.object(asyncio, 'sleep', side_effect=[None, None, asyncio.CancelledError]):
-            (root / 'state' / 'gaming-restore.txt').exists.return_value = False
+            (root / 'state' / 'gaming-restore.txt').read_text.side_effect = FileNotFoundError
             policy.return_value.games.side_effect = [{42}, {42}, set()]
             pause.exists.side_effect = [False, True, True]
             with self.assertRaises(asyncio.CancelledError):

@@ -1057,17 +1057,29 @@ async def watch_whisper():
         await asyncio.sleep(10)
 
 
+def read_game_restore(pending):
+    try:
+        saved = pending.read_text(encoding='ascii').strip()
+    except FileNotFoundError:
+        return None
+    except UnicodeError:
+        saved = ''
+    if re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k|qwen4(?:-64k)?)', saved):
+        return saved
+    log.warning('Ignoring invalid gaming restore profile')
+    return None
+
+
 async def watch_game():
     global game_mode
     import win32ts
     priority = GamePriority(ROOT / 'state')
     pending = ROOT / 'state' / 'gaming-restore.txt'
-    saved = pending.read_text().strip() if pending.exists() else None
-    if saved and not re.fullmatch(r'residency-load-(?:rp(?:-mtp[1-4])?|64k|128k|qwen4(?:-64k)?)', saved):
-        saved = None
+    saved = recorded = None
+    read_pending = True
     task_state = None
     next_profile_check = 0
-    last_seen = time.monotonic() if saved else float('-inf')
+    last_seen = float('-inf')
     while True:
         delay = 3
         try:
@@ -1082,6 +1094,12 @@ async def watch_game():
                 last_seen = time.monotonic()
             # AWAC already handles solo 4B scaling. Only move an idle large profile.
             game_mode = playing or time.monotonic() - last_seen < 15
+            if read_pending:
+                saved = recorded = read_game_restore(pending)
+                read_pending = False
+                if saved:
+                    last_seen = time.monotonic()
+                    game_mode = True
             paused = WHISPER_PAUSE.exists()
             if not playing and task_state is not False:
                 if paused:
@@ -1090,10 +1108,12 @@ async def watch_game():
                 next_profile_check = 0
             if playing and task_state is not True and not line and not speech_line:
                 # Let AWAC finish its 4B handoff before the pause task takes the update lock.
-                previous = saved
                 saved = await asyncio.to_thread(gaming_step, True, saved)
-                if saved and saved != 'normal' and saved != previous:
-                    pending.write_text(saved)
+                if saved and saved != 'normal' and saved != recorded:
+                    temporary = pending.with_suffix('.tmp')
+                    temporary.write_text(saved, encoding='ascii')
+                    temporary.replace(pending)
+                    recorded = saved
                 if saved and (paused or (await asyncio.to_thread(awac_residency_progress))['state'] == 'unloaded'):
                     if not paused:
                         await asyncio.to_thread(run_game_task)
@@ -1102,8 +1122,9 @@ async def watch_game():
                 saved = await asyncio.to_thread(gaming_step, False, saved, paused=paused)
                 if saved:
                     next_profile_check = time.monotonic() + 30
-                else:
-                    pending.unlink(missing_ok=True)
+            if recorded and not saved:
+                pending.unlink(missing_ok=True)
+                recorded = None
         except Exception as exc:
             log.warning(json.dumps(dict(time=time.time(), gamingError=type(exc).__name__)))
             delay = 15
