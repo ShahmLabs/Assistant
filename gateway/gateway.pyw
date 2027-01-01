@@ -26,8 +26,8 @@ env['PATH'] = os.pathsep.join([str(skills / 'bin'), str(skills / 'python/Scripts
                               env['PATH'], str(skills / 'node_modules/.bin'),
                               r'D:\AI\OpenCode\Runtime\node_modules\.bin',
                               str(Path(env['LOCALAPPDATA']) / 'Programs/Obsidian')])
-command = [gateway_node(root / 'packages/HomeLink'), root / 'runtime/node_modules/openclaw/openclaw.mjs',
-           'gateway', 'run']
+command = [gateway_node(root / 'packages/HomeLink'), '--memory-saver-mode',
+           root / 'runtime/node_modules/openclaw/openclaw.mjs', 'gateway', 'run']
 # OpenClaw keeps its own rotating file logs.
 sys.exit(subprocess.call(command, env=env, cwd=root, creationflags=subprocess.CREATE_NO_WINDOW,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
