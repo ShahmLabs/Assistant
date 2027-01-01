@@ -10,12 +10,13 @@ import { selectContext, reader, shortVoiceRequest, localClock, stopCommand, regi
 import { registerSpeaker, needsProgress, localLaunch, mentionedApps, latest, voiceApp, streamReply } from './speaker.mjs';
 import plugin, { createBridge, phrases } from './index.mjs';
 
-test('Home Link closes the APK file when a download is interrupted', async () => {
+test('Home Link checks the release before advertising or streaming it and closes interrupted downloads', async () => {
   const previous=process.env.OPENCLAW_STATE_DIR;
   const dir=mkdtempSync(join(tmpdir(),'home-link-'));
   const packages=join(dir,'packages'), apk=join(packages,'WakeSpeaker.apk');
   mkdirSync(packages);
   writeFileSync(apk,Buffer.alloc(256*1024));
+  const version=apk+'.version';
   let handler, release, source;
   try {
     process.env.OPENCLAW_STATE_DIR=join(dir,'state');
@@ -23,8 +24,34 @@ test('Home Link closes the APK file when a download is interrupted', async () =>
       registerHttpRoute(route) { if (route.path.endsWith('/app.apk')) handler=route.handler; },
       lifecycle:{onDispose(fn){release=fn;}}
     });
+    async function check(method,expected) {
+      const response=new PassThrough();
+      let status,headers;
+      response.writeHead=(code,values)=>{status=code;headers=values;return response;};
+      assert.equal(await handler({method},response),true);
+      assert.equal(status,expected);
+      assert.equal(headers?.['X-Version-Code'],expected===200?'39':undefined);
+      assert.equal(response.readableLength,0);
+    }
+    await check('POST',405);
+    await check('HEAD',503);
+    for (const value of ['0','39\nbad','2147483648']) {
+      writeFileSync(version,value);
+      await check('GET',503);
+    }
+    writeFileSync(version,'39\n');
+    unlinkSync(apk);
+    await check('HEAD',503);
+    await check('GET',503);
+    writeFileSync(apk,'');
+    await check('HEAD',503);
+    writeFileSync(apk,Buffer.alloc(256*1024));
+    await check('HEAD',200);
     const response=new PassThrough();
-    response.writeHead=code=>assert.equal(code,200);
+    response.writeHead=(code,headers)=>{
+      assert.equal(code,200);
+      assert.equal(headers['Content-Length'],256*1024);
+    };
     response.once('pipe',file=>{source=file;});
     const closed=once(response,'close');
     response.once('data',()=>response.destroy());
@@ -41,6 +68,7 @@ test('Home Link closes the APK file when a download is interrupted', async () =>
     if (previous===undefined) delete process.env.OPENCLAW_STATE_DIR;
     else process.env.OPENCLAW_STATE_DIR=previous;
     unlinkSync(apk);
+    unlinkSync(version);
     rmdirSync(packages);
     rmdirSync(dir);
   }

@@ -1,9 +1,9 @@
 import { acknowledgementText, post, reader, speakDirectly, shortVoiceRequest, rememberAction, wakeRun, stopCommand } from './turns.mjs';
-import { readFileSync, createReadStream, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { join } from 'node:path';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { zstdDecompressSync } from 'node:zlib';
 
 export function mentionedApps(text,apps) {
@@ -229,18 +229,30 @@ export function registerSpeaker(api, speech, phrases) {
     res.end(req.method==='HEAD' ? undefined : readFileSync(new URL('./note.html',import.meta.url)));
     return true;
   }});
-  api.registerHttpRoute({ path: path + '/app.apk', auth:'plugin', handler(req,res) {
-    if (req.method === 'HEAD') {
-      const code = readFileSync(apk + '.version','utf8').trim();
-      res.writeHead(200, {'X-Version-Code':code,'Cache-Control':'no-store'}).end();
-      return true;
-    }
-    if (req.method !== 'GET') { res.writeHead(405).end(); return true; }
-    res.writeHead(200, {'Content-Type':'application/vnd.android.package-archive',
-      'Cache-Control':'no-store','Content-Length':statSync(apk).size,'Content-Disposition':'attachment; filename="Home-Link.apk"'});
-    const download=createReadStream(apk);
-    res.once('close',()=>download.destroy());
-    download.on('error',()=>res.destroy()).pipe(res);
+  api.registerHttpRoute({ path: path + '/app.apk', auth:'plugin', async handler(req,res) {
+    if (!['GET','HEAD'].includes(req.method)) { res.writeHead(405).end(); return true; }
+    let file;
+    try {
+      const code = (await readFile(apk + '.version','utf8')).trim();
+      if (!/^[1-9][0-9]{0,9}$/.test(code) || Number(code)>2147483647) throw new Error('Invalid version');
+      file = await open(apk,'r');
+      const info = await file.stat();
+      if (!info.isFile() || !info.size) throw new Error('Missing package');
+      if (res.destroyed) return true;
+      res.writeHead(200, {'Content-Type':'application/vnd.android.package-archive',
+        'Cache-Control':'no-store','X-Version-Code':code,'Content-Length':info.size,
+        'Content-Disposition':'attachment; filename="Home-Link.apk"'});
+      if (req.method==='HEAD') res.end();
+      else {
+        const download=file.createReadStream();
+        res.once('close',()=>download.destroy());
+        download.on('error',()=>res.destroy()).pipe(res);
+        file=undefined; // The stream owns the open handle until completion or disconnect.
+      }
+    } catch {
+      if (res.headersSent) res.destroy();
+      else if (!res.destroyed) res.writeHead(503,{'Cache-Control':'no-store','Retry-After':'30'}).end();
+    } finally { await file?.close(); }
     return true;
   }});
   function authorize(req) {
