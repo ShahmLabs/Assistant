@@ -15,7 +15,17 @@ public final class LinkStatus {
 
     static synchronized void watch(Consumer<String> listener) {
         observer = listener;
-        if (observer != null) observer.accept(summary());
+        if (observer == null) return;
+        observer.accept(summary());
+        if (active.isEmpty()) return;
+
+        // Android can dismiss the shared notification while its services remain active.
+        Service service = active.keySet().iterator().next();
+        NotificationManager manager = service.getSystemService(NotificationManager.class);
+        for (var item : manager.getActiveNotifications()) {
+            if (item.getId() == ID && item.getTag() == null) return;
+        }
+        manager.notify(ID, build(service));
     }
 
     public static synchronized void start(Service service, String text) {
