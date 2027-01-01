@@ -56,12 +56,6 @@ def recognizer():
         num_threads=6, model_type="nemo_transducer", provider="cpu")
 
 
-@cache
-def prepare_playback(engine):
-    # Initialize the phonemizer and ONNX buffers once. Discard the synthetic samples.
-    engine.create('Ready.', voice='af_heart', speed=1.03)
-
-
 # Keep synthesized audio only, in memory, at the interruption microphone rate.
 reference = np.empty(0, dtype='float32')
 last_audio = 0
@@ -84,7 +78,12 @@ def convert(mode, data, phrase):
     global reference, last_audio
     if mode == b'P' or time.monotonic() - last_audio > 16:
         reference = np.empty(0, dtype='float32')
+    if mode == b'B':
+        # A standby heartbeat needs recognition only. Start playback during actual listening.
+        recognizer()
+        return b'ready'
     if mode == b'R':
+        playback()
         recognizer()
         return b'ready'
     if mode in (b'T', b'P', b'I'):
@@ -116,17 +115,14 @@ def convert(mode, data, phrase):
         # An empty pipe frame means failure. Silence is a valid negative detection.
         return text.encode('utf-8') or b' '
     pending = playback()
-    if mode in (b'W', b'B'):
-        recognizer()
     if mode == b'W':
+        recognizer()
         # Talk can start recognizing while the playback engine finishes loading.
         return b'ready'
     session, engine = pending.result()
     phrase.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
     session.phrase = phrase
-    if mode == b'B':
-        prepare_playback(engine)
-    if mode in (b'K', b'B'):
+    if mode == b'K':
         return b'ready'
     text = data.decode("utf-8").strip()
     segments = []
