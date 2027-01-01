@@ -289,7 +289,7 @@ def choose(body, event):
 
         for row in sorted(models.values(), key=strength, reverse=True):
             name = row['name']
-            if game_mode and name != MODELS['4b']:
+            if (game_mode or event.get('owner') == 'desktop') and name != MODELS['4b']:
                 continue
             if encoding and name != MODELS['27b']:
                 continue

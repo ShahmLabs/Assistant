@@ -797,7 +797,7 @@ class RoutingTests(unittest.TestCase):
         self.body = {'messages': [{'role': 'user', 'content': 'Test'}], 'max_tokens': 512}
         self.capabilities = ['completion', 'tools', 'vision']
 
-    def choose(self, guarded=False, native=False):
+    def choose(self, guarded=False, native=False, owner='assistant'):
         def handle(req):
             if req.url.path == '/api/ps':
                 return httpx.Response(200, json={'models': self.rows, 'awac_resident_epoch': guarded})
@@ -809,8 +809,14 @@ class RoutingTests(unittest.TestCase):
         client = httpx.Client(base_url=router.OLLAMA_LOOPBACK, transport=httpx.MockTransport(handle))
         with patch.object(router, 'awac_status', return_value=self.status), patch.object(
                 router.httpx, 'Client', return_value=client):
-            self.event = {'native': native}
+            self.event = {'native': native, 'owner': owner}
             return router.choose(self.body, self.event)[0]
+
+    def test_desktop_only_uses_4b(self):
+        self.assertEqual(self.choose(owner='desktop'), self.small)
+        self.rows = [self.large]
+        self.assertIsNone(self.choose(owner='desktop'))
+        self.assertEqual(self.choose(), self.large)
 
     def test_game_mode_prefers_4b_while_large_is_still_resident(self):
         with patch.object(router, 'game_mode', True):
